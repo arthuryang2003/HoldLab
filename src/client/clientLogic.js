@@ -1,0 +1,216 @@
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) {
+    module.exports = factory(require('../shared/protocol'));
+  } else {
+    root.HoldLabClientLogic = factory(root.HoldLabProtocol);
+  }
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (protocol) {
+  'use strict';
+
+  /**
+   * Parse an invite address `IP:PORT/ROOMCODE` or a reconnect code
+   * `IP:PORT/ROOMCODE#playerToken`. An optional `ws://` prefix is tolerated.
+   */
+  function parseJoinInput(raw) {
+    const text = String(raw == null ? '' : raw).trim();
+    if (!text) return { ok: false, error: '请输入邀请地址，例如 192.168.1.5:37890/AB12CD' };
+    let body = text.replace(/^wss?:\/\//i, '');
+    let playerToken = null;
+    const hashIdx = body.indexOf('#');
+    if (hashIdx >= 0) {
+      playerToken = body.slice(hashIdx + 1).trim() || null;
+      body = body.slice(0, hashIdx).trim();
+    }
+    const m = /^([A-Za-z0-9.\-]+):(\d{1,5})\/([A-Za-z0-9]+)\/?$/.exec(body);
+    if (!m) {
+      return { ok: false, error: '邀请地址格式应为 IP:端口/房间码，例如 192.168.1.5:37890/AB12CD' };
+    }
+    const port = Number(m[2]);
+    if (!(port >= 1 && port <= 65535)) return { ok: false, error: '端口应在 1 到 65535 之间' };
+    const host = m[1];
+    const roomCode = m[3].toUpperCase();
+    return {
+      ok: true,
+      host,
+      port,
+      roomCode,
+      playerToken,
+      isReconnect: !!playerToken,
+      wsUrl: `ws://${host}:${port}`,
+      inviteText: `${host}:${port}/${roomCode}`
+    };
+  }
+
+  function buildReconnectCode(inviteText, playerToken) {
+    if (!inviteText || !playerToken) return '';
+    return `${inviteText}#${playerToken}`;
+  }
+
+  function formatPotOddsText(potOdds) {
+    if (!potOdds) return '';
+    return `底池赔率 ${potOdds.ratioText} · 所需权益 ${potOdds.requiredEquityDisplay}`;
+  }
+
+  function potOddsTextFor(pot, callAmount) {
+    return formatPotOddsText(protocol.computePotOdds(pot, callAmount));
+  }
+
+  /** Clamp a raw slider/input value into the legal street-total range. */
+  function clampTarget(legalActions, raw) {
+    if (!legalActions) return 0;
+    const min = legalActions.minTargetStreetBet;
+    const max = legalActions.maxTargetStreetBet;
+    const n = Math.floor(Number(raw));
+    if (raw === '' || raw === null || raw === undefined || !Number.isFinite(n)) return min;
+    return Math.min(max, Math.max(min, n));
+  }
+
+  /**
+   * Sync slider/number input/quick buttons. Returns the clamped value to show
+   * in all three controls plus the live preview for that value.
+   */
+  function syncBetTarget(legalActions, raw) {
+    const value = clampTarget(legalActions, raw);
+    return { value, preview: protocol.computeBetPreview(legalActions, value) };
+  }
+
+  function seatName(view, seatIndex) {
+    if (!view || seatIndex === null || seatIndex === undefined) return '';
+    const seat = (view.seats || [])[seatIndex];
+    return seat ? seat.nickname : `座位 ${seatIndex + 1}`;
+  }
+
+  function describeSeatTags(seat) {
+    if (!seat) return [];
+    const tags = [];
+    if (seat.isHost) tags.push({ text: '房主', kind: 'host' });
+    tags.push(seat.connected ? { text: '在线', kind: 'online' } : { text: '断线', kind: 'offline' });
+    if (seat.folded) tags.push({ text: '已弃牌', kind: 'folded' });
+    if (seat.allIn) tags.push({ text: '全下', kind: 'allin' });
+    return tags;
+  }
+
+  function turnText(view) {
+    if (!view) return '';
+    if (view.phase === 'waiting' || !view.handId) return '等待房主开始一手';
+    if (view.phase === 'hand_over') return '本手结束';
+    if (view.phase === 'showdown') return '摊牌中';
+    if (view.actingSeat === null || view.actingSeat === undefined) return '';
+    if (view.actingSeat === view.viewerSeat) return '轮到你行动';
+    return `等待 ${seatName(view, view.actingSeat)} 行动`;
+  }
+
+  /**
+   * Derive everything the table screen needs from a SeatView.
+   * opts.pending: an action has been sent and no new state has arrived yet.
+   */
+  function deriveTableState(view, opts) {
+    const options = opts || {};
+    const pending = !!options.pending;
+    const seats = (view && view.seats) || [];
+    const me = view ? seats[view.viewerSeat] || null : null;
+    const opponents = seats.filter((s) => s && view && s.seatIndex !== view.viewerSeat);
+    const la = view ? view.legalActions : null;
+    const isMyTurn = !!(view && la && view.actingSeat === view.viewerSeat);
+    const canAct = isMyTurn && !pending;
+
+    let checkCall = { enabled: false, text: '过牌', actionType: null };
+    let potOddsText = '';
+    if (la) {
+      if (la.canCheck) {
+        checkCall = { enabled: canAct, text: '过牌', actionType: 'check' };
+      } else if (la.canCall) {
+        const allInCall = la.myStack !== undefined && la.callAmount >= la.myStack;
+        checkCall = {
+          enabled: canAct,
+          text: allInCall ? `跟注 ${la.callAmount}（全下）` : `跟注 ${la.callAmount}`,
+          actionType: 'call'
+        };
+        potOddsText = formatPotOddsText(la.potOdds || protocol.computePotOdds(view.pot, la.callAmount));
+      }
+    }
+
+    const betAllowed = !!(la && (la.canBet || la.canRaise));
+    const quickTargets = betAllowed ? protocol.computeQuickBetTargets(la, view.pot, view.currentBet) : [];
+    const slider = betAllowed
+      ? { min: la.minTargetStreetBet, max: la.maxTargetStreetBet, step: 1, defaultValue: la.minTargetStreetBet }
+      : null;
+
+    return {
+      me,
+      opponents,
+      isMyTurn,
+      canAct,
+      pending,
+      phaseLabel: view ? protocol.PHASE_LABELS[view.phase] || view.phase : '',
+      turnText: turnText(view),
+      potText: `底池 ${view ? view.pot || 0 : 0}`,
+      fold: { enabled: !!(canAct && la && la.canFold), text: '弃牌' },
+      checkCall,
+      bet: { enabled: canAct && betAllowed, verb: la && la.canRaise ? '加注到' : '下注' },
+      potOddsText,
+      quickTargets,
+      slider,
+      actionBarEnabled: canAct
+    };
+  }
+
+  /** Build the action message for a confirmed action. */
+  function buildActionMessage(view, actionType, targetStreetBet, actionId) {
+    const msg = {
+      type: protocol.CLIENT_MSG.ACTION,
+      handId: view.handId,
+      actionId: actionId || protocol.newActionId(),
+      actionType
+    };
+    if (actionType === 'bet' || actionType === 'raise') msg.targetStreetBet = targetStreetBet;
+    return msg;
+  }
+
+  function describeSettlement(view) {
+    const st = view && view.settlement;
+    if (!st) return null;
+    const nameOf = (i) => seatName(view, i);
+    const winnersSet = new Set();
+    (st.pots || []).forEach((p) => (p.winners || []).forEach((w) => winnersSet.add(w)));
+    const winners = Array.from(winnersSet).map(nameOf);
+    const pots = (st.pots || []).map((p, idx) => {
+      const label = idx === 0 ? '主池' : `边池 ${idx}`;
+      const ws = (p.winners || []).map(nameOf).join('、') || '—';
+      return `${label} ${p.amount} → ${ws}`;
+    });
+    const showdown = (st.showdown || []).map((s) => ({
+      name: nameOf(s.seatIndex),
+      holeCards: s.holeCards || [],
+      handName: s.handName || '',
+      bestFive: s.bestFive || []
+    }));
+    const changes = Object.keys(st.netChange || {}).map((k) => {
+      const v = st.netChange[k];
+      return { name: nameOf(Number(k)), value: v, text: v > 0 ? `+${v}` : `${v}` };
+    });
+    return {
+      title: `${winners.join('、') || '—'} 赢得本手`,
+      reasonText: st.reason === 'showdown' ? '摊牌比牌' : '对手弃牌',
+      winners,
+      pots,
+      showdown,
+      changes
+    };
+  }
+
+  return {
+    parseJoinInput,
+    buildReconnectCode,
+    formatPotOddsText,
+    potOddsTextFor,
+    clampTarget,
+    syncBetTarget,
+    seatName,
+    describeSeatTags,
+    turnText,
+    deriveTableState,
+    buildActionMessage,
+    describeSettlement
+  };
+});

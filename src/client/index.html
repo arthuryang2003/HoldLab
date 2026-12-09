@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src ws: wss:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <title>HoldLab 德州教学桌</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <!-- 大厅 -->
+  <section id="lobby" class="screen">
+    <header class="brand">
+      <h1>HoldLab</h1>
+      <p>德州扑克好友教学桌 · 局域网双人联机</p>
+    </header>
+    <div class="lobby-cards">
+      <form id="form-create" class="card" autocomplete="off">
+        <h2>创建牌桌</h2>
+        <label>昵称<input id="create-nick" maxlength="12" value="房主" required></label>
+        <div class="row">
+          <label>小盲<input id="create-sb" type="number" min="1" value="10" required></label>
+          <label>大盲<input id="create-bb" type="number" min="1" value="20" required></label>
+        </div>
+        <div class="row">
+          <label>初始筹码<input id="create-stack" type="number" min="1" value="2000" required></label>
+          <label>端口<input id="create-port" type="number" min="1" max="65535" value="37890" required></label>
+        </div>
+        <button type="submit" class="btn primary" id="btn-create">创建并入座</button>
+        <p class="hint">创建后把邀请地址发给好友即可加入。</p>
+      </form>
+      <form id="form-join" class="card" autocomplete="off">
+        <h2>加入牌桌</h2>
+        <label>昵称<input id="join-nick" maxlength="12" value="好友" required></label>
+        <label>邀请地址<input id="join-invite" placeholder="192.168.1.5:37890/AB12CD" required></label>
+        <button type="submit" class="btn primary" id="btn-join">加入</button>
+        <p class="hint">也可以粘贴重连口令（末尾带 <code>#口令</code>），回到原来的座位。</p>
+      </form>
+      <div class="card">
+        <h2>查看示例牌桌</h2>
+        <p class="hint">离线示例：盲注 10/20，对手加注到 40，你在大盲已投入 20。可以试试下注栏，提交只会在本地预览，不联网。</p>
+        <button type="button" class="btn" id="btn-sample">打开示例牌桌</button>
+      </div>
+    </div>
+    <p id="lobby-error" class="lobby-error" role="alert"></p>
+  </section>
+
+  <!-- 牌桌 -->
+  <section id="table-screen" class="screen hidden">
+    <div class="table-main">
+      <div id="conn-bar" class="conn-bar">
+        <span id="conn-text">未连接</span>
+        <button type="button" class="btn small" id="btn-reconnect" hidden>重新连接</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn small ghost" id="btn-leave">返回大厅</button>
+      </div>
+
+      <div class="felt-wrap">
+        <div class="felt">
+          <div id="opponents" class="seat-row top"></div>
+
+          <div class="center">
+            <div class="phase-line"><span id="phase-label"></span><span id="turn-text" class="turn-text"></span></div>
+            <div id="board" class="board"></div>
+            <div id="pot" class="pot">底池 0</div>
+          </div>
+
+          <div id="my-seat" class="seat-row bottom"></div>
+        </div>
+      </div>
+
+      <div id="action-bar" class="action-bar disabled">
+        <div class="action-left">
+          <div class="action-buttons">
+            <button type="button" class="btn danger" id="btn-fold">弃牌</button>
+            <button type="button" class="btn" id="btn-checkcall">过牌</button>
+          </div>
+          <div id="pot-odds" class="pot-odds"></div>
+        </div>
+        <div class="action-sizing" id="sizing">
+          <div id="quick-bets" class="quick-bets"></div>
+          <div class="slider-row">
+            <input type="range" id="bet-slider" min="0" max="0" step="1" value="0">
+            <input type="number" id="bet-input" min="0" step="1" value="0">
+          </div>
+        </div>
+        <div class="action-confirm">
+          <div class="preview">
+            <div id="preview-main" class="preview-main">—</div>
+            <div id="preview-detail" class="preview-detail"></div>
+          </div>
+          <button type="button" class="btn primary big" id="btn-confirm">确认</button>
+        </div>
+      </div>
+    </div>
+
+    <aside class="sidebar">
+      <div class="panel" id="room-panel">
+        <h3>房间</h3>
+        <div class="kv"><span>邀请地址</span><code id="invite-text">—</code><button type="button" class="btn small" id="btn-copy-invite">复制</button></div>
+        <div class="kv"><span>盲注</span><span id="blinds-text">—</span></div>
+        <div class="kv"><span>手数</span><span id="hand-text">—</span></div>
+        <button type="button" class="btn primary" id="btn-start" hidden>开始一手</button>
+      </div>
+      <div class="panel">
+        <h3>重连口令</h3>
+        <div class="kv"><code id="reconnect-code" class="wrap">—</code><button type="button" class="btn small" id="btn-copy-token">复制</button></div>
+        <p class="hint">断线或重开窗口后，在「加入牌桌」粘贴此口令即可回到原座位。</p>
+      </div>
+      <div class="panel" id="settlement-panel" hidden>
+        <h3>结算</h3>
+        <div id="settlement"></div>
+      </div>
+      <div class="panel log-panel">
+        <h3>行动记录</h3>
+        <ol id="action-log" class="action-log"></ol>
+      </div>
+    </aside>
+  </section>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="../shared/protocol.js"></script>
+  <script src="../shared/sampleViews.js"></script>
+  <script src="clientLogic.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,627 @@
+'use strict';
+
+const protocol = require('../shared/protocol');
+const { createShuffledDeck } = require('./deck');
+const { evaluateHand, compareScores } = require('./evaluator');
+
+const { ERROR_CODES, ACTION_TYPES, PHASES } = protocol;
+const BETTING_PHASES = new Set([PHASES.PREFLOP, PHASES.FLOP, PHASES.TURN, PHASES.RIVER]);
+const MAX_LOG = 200;
+const VIEW_LOG = 60;
+const MAX_ACTION_IDS = 5000;
+
+function fmtCards(cards) {
+  return cards.map((c) => protocol.formatCard(c).display).join(' ');
+}
+
+function clone(obj) {
+  return JSON.parse(JSON.stringify(obj));
+}
+
+function fail(code, message) {
+  return { ok: false, code, message };
+}
+
+/**
+ * No-limit Texas Hold'em engine. Seats are an array (2–8 capable); v0.1 is
+ * verified for heads-up. All amounts are integer chips.
+ */
+class PokerEngine {
+  constructor(config = {}, options = {}) {
+    this.config = {
+      smallBlind: config.smallBlind ?? protocol.DEFAULT_CONFIG.smallBlind,
+      bigBlind: config.bigBlind ?? protocol.DEFAULT_CONFIG.bigBlind,
+      startingStack: config.startingStack ?? protocol.DEFAULT_CONFIG.startingStack,
+      maxSeats: config.maxSeats ?? protocol.DEFAULT_CONFIG.maxSeats
+    };
+    this.deckFactory = typeof options.deckFactory === 'function' ? options.deckFactory : null;
+
+    this.seats = new Array(this.config.maxSeats).fill(null);
+    this.handId = 0;
+    this.phase = PHASES.WAITING;
+    this.buttonSeat = null;
+    this.sbSeat = null;
+    this.bbSeat = null;
+    this.actingSeat = null;
+    this.board = [];
+    this.deck = [];
+    this.deckPos = 0;
+    this.currentBet = 0;
+    this.minRaiseIncrement = this.config.bigBlind;
+    this.fullRaiseCount = 0;
+    this.settlement = null;
+    this.actionLog = [];
+    this.logSeq = 0;
+    this.processedActionIds = new Set();
+    this.handStartStacks = {};
+  }
+
+  // ---------------------------------------------------------------- seating
+
+  addPlayer(seatIndex, { nickname, isHost = false } = {}) {
+    if (!Number.isInteger(seatIndex) || seatIndex < 0 || seatIndex >= this.seats.length) {
+      throw new Error(`无效座位: ${seatIndex}`);
+    }
+    if (this.seats[seatIndex]) throw new Error(`座位 ${seatIndex} 已被占用`);
+    this.seats[seatIndex] = {
+      seatIndex,
+      nickname: nickname || `玩家${seatIndex + 1}`,
+      isHost: !!isHost,
+      connected: true,
+      stack: this.config.startingStack,
+      streetBet: 0,
+      totalCommitted: 0,
+      folded: false,
+      allIn: false,
+      inHand: false,
+      holeCards: null,
+      lastAction: null,
+      hasActed: false,
+      lastFullRaiseSeen: 0
+    };
+    return this.seats[seatIndex];
+  }
+
+  removePlayer(seatIndex) {
+    if (this.isHandInProgress()) throw new Error('手牌进行中，不能移除玩家');
+    this.seats[seatIndex] = null;
+  }
+
+  setPlayerConnected(seatIndex, connected) {
+    const p = this.seats[seatIndex];
+    if (p) p.connected = !!connected;
+  }
+
+  isHandInProgress() {
+    return this.phase !== PHASES.WAITING && this.phase !== PHASES.HAND_OVER;
+  }
+
+  canStartHand() {
+    return !this.isHandInProgress() && this.occupiedSeats().length >= 2;
+  }
+
+  occupiedSeats() {
+    return this.seats.filter(Boolean).map((p) => p.seatIndex);
+  }
+
+  /** Next seat index after `from` (clockwise) satisfying pred, or null. */
+  nextSeat(from, pred) {
+    const n = this.seats.length;
+    for (let i = 1; i <= n; i++) {
+      const idx = (from + i) % n;
+      const p = this.seats[idx];
+      if (p && pred(p)) return idx;
+    }
+    return null;
+  }
+
+  // ---------------------------------------------------------------- logging
+
+  log(seatIndex, text) {
+    this.logSeq += 1;
+    this.actionLog.push({ seq: this.logSeq, handId: this.handId, street: this.phase, seatIndex, text });
+    if (this.actionLog.length > MAX_LOG) this.actionLog.splice(0, this.actionLog.length - MAX_LOG);
+  }
+
+  // ---------------------------------------------------------------- hand flow
+
+  startHand() {
+    if (!this.canStartHand()) {
+      return fail(ERROR_CODES.CANNOT_START || 'CANNOT_START', '当前无法开始新一手（需至少两人入座且无进行中的手牌）');
+    }
+    this.handId += 1;
+    this.board = [];
+    this.settlement = null;
+    this.currentBet = 0;
+    this.minRaiseIncrement = this.config.bigBlind;
+    this.fullRaiseCount = 0;
+    this.phase = PHASES.PREFLOP;
+
+    const deck = this.deckFactory ? this.deckFactory(this.handId) : createShuffledDeck();
+    if (!Array.isArray(deck) || deck.length < 52) throw new Error('deckFactory 必须返回 52 张牌');
+    this.deck = deck.slice();
+    this.deckPos = 0;
+
+    // Button rotation
+    if (this.buttonSeat === null || !this.seats[this.buttonSeat] && this.handId === 1) {
+      this.buttonSeat = this.seats[0] ? 0 : this.nextSeat(0, () => true);
+    } else {
+      this.buttonSeat = this.nextSeat(this.buttonSeat, () => true);
+    }
+
+    // Refill & reset players
+    for (const p of this.seats) {
+      if (!p) continue;
+      if (p.stack <= 0) {
+        p.stack = this.config.startingStack;
+        this.log(p.seatIndex, `${p.nickname} 补码 ${this.config.startingStack}`);
+      }
+      p.streetBet = 0;
+      p.totalCommitted = 0;
+      p.folded = false;
+      p.allIn = false;
+      p.inHand = true;
+      p.holeCards = null;
+      p.lastAction = null;
+      p.hasActed = false;
+      p.lastFullRaiseSeen = 0;
+    }
+    this.handStartStacks = {};
+    for (const p of this.seats) if (p) this.handStartStacks[p.seatIndex] = p.stack;
+
+    const players = this.occupiedSeats();
+    if (players.length === 2) {
+      this.sbSeat = this.buttonSeat;
+      this.bbSeat = this.nextSeat(this.buttonSeat, (p) => p.inHand);
+    } else {
+      this.sbSeat = this.nextSeat(this.buttonSeat, (p) => p.inHand);
+      this.bbSeat = this.nextSeat(this.sbSeat, (p) => p.inHand);
+    }
+
+    // Deal hole cards: starting with SB (button in heads-up), two at a time.
+    const dealOrder = [this.sbSeat];
+    let s = this.sbSeat;
+    for (let i = 1; i < players.length; i++) {
+      s = this.nextSeat(s, (p) => p.inHand);
+      dealOrder.push(s);
+    }
+    for (const seat of dealOrder) {
+      this.seats[seat].holeCards = [this.deck[this.deckPos], this.deck[this.deckPos + 1]];
+      this.deckPos += 2;
+    }
+
+    this.log(null, `第 ${this.handId} 手开始，按钮位 ${this.seats[this.buttonSeat].nickname}`);
+    this.postBlind(this.sbSeat, this.config.smallBlind, '小盲');
+    this.postBlind(this.bbSeat, this.config.bigBlind, '大盲');
+    this.currentBet = Math.max(this.seats[this.sbSeat].streetBet, this.seats[this.bbSeat].streetBet);
+
+    this.actingSeat = this.findNextActor(this.bbSeat);
+    this.advanceIfRoundComplete();
+    return { ok: true };
+  }
+
+  postBlind(seat, amount, label) {
+    const p = this.seats[seat];
+    const put = Math.min(amount, p.stack);
+    this.commit(p, put);
+    const allInText = p.allIn ? '（全下）' : '';
+    p.lastAction = `${label} ${put}`;
+    this.log(seat, `${p.nickname} ${label} ${put}${allInText}`);
+  }
+
+  commit(p, amount) {
+    p.stack -= amount;
+    p.streetBet += amount;
+    p.totalCommitted += amount;
+    if (p.stack === 0) p.allIn = true;
+  }
+
+  needsToAct(p) {
+    return p.inHand && !p.folded && !p.allIn && (!p.hasActed || p.streetBet < this.currentBet);
+  }
+
+  findNextActor(from) {
+    return this.nextSeat(from, (p) => this.needsToAct(p));
+  }
+
+  livePlayers() {
+    return this.seats.filter((p) => p && p.inHand && !p.folded);
+  }
+
+  /** Called after any state change; progresses streets / ends hand as needed. */
+  advanceIfRoundComplete() {
+    // eslint-disable-next-line no-constant-condition
+    while (true) {
+      const live = this.livePlayers();
+      if (live.length <= 1) {
+        this.finishByFold(live[0]);
+        return;
+      }
+      const active = live.filter((p) => !p.allIn);
+      const lone = active.length === 1 && active[0].streetBet >= this.currentBet;
+      if (active.length === 0 || lone) {
+        this.actingSeat = null;
+        this.runOutAndShowdown();
+        return;
+      }
+      if (this.actingSeat !== null && this.needsToAct(this.seats[this.actingSeat])) return;
+      const next = this.actingSeat === null ? null : this.findNextActor(this.actingSeat);
+      if (next !== null) {
+        this.actingSeat = next;
+        return;
+      }
+      // Betting round complete
+      if (this.phase === PHASES.RIVER) {
+        this.actingSeat = null;
+        this.showdown();
+        return;
+      }
+      this.dealNextStreet();
+      this.actingSeat = this.findNextActor(this.buttonSeat);
+      if (this.actingSeat === null) continue; // loop handles run-out
+      // If only one player can act and nobody bets, still let them act
+      // (handled above via `lone` check before dealing).
+      return;
+    }
+  }
+
+  resetStreet() {
+    for (const p of this.seats) {
+      if (!p || !p.inHand) continue;
+      p.streetBet = 0;
+      p.hasActed = false;
+      p.lastFullRaiseSeen = 0;
+    }
+    this.currentBet = 0;
+    this.minRaiseIncrement = this.config.bigBlind;
+    this.fullRaiseCount = 0;
+  }
+
+  dealNextStreet() {
+    this.resetStreet();
+    if (this.phase === PHASES.PREFLOP) {
+      this.phase = PHASES.FLOP;
+      const cards = this.deck.slice(4 + this.extraHoleOffset(), 7 + this.extraHoleOffset());
+      this.board.push(...cards);
+      this.log(null, `翻牌 ${fmtCards(cards)}`);
+    } else if (this.phase === PHASES.FLOP) {
+      this.phase = PHASES.TURN;
+      const card = this.deck[7 + this.extraHoleOffset()];
+      this.board.push(card);
+      this.log(null, `转牌 ${fmtCards([card])}`);
+    } else if (this.phase === PHASES.TURN) {
+      this.phase = PHASES.RIVER;
+      const card = this.deck[8 + this.extraHoleOffset()];
+      this.board.push(card);
+      this.log(null, `河牌 ${fmtCards([card])}`);
+    }
+    for (const p of this.seats) {
+      if (p && p.inHand && !p.folded && !p.allIn) p.lastAction = null;
+    }
+  }
+
+  /** Board starts right after the hole cards: deck[4] for heads-up. */
+  extraHoleOffset() {
+    const dealt = this.seats.filter((p) => p && p.inHand).length;
+    return (dealt - 2) * 2;
+  }
+
+  runOutAndShowdown() {
+    while (this.board.length < 5) this.dealNextStreet();
+    this.showdown();
+  }
+
+  /** Returns uncalled excess to the top contributor. */
+  refundUncalled() {
+    const contributors = this.seats.filter((p) => p && p.inHand);
+    if (contributors.length < 2) return;
+    const sorted = contributors.slice().sort((a, b) => b.totalCommitted - a.totalCommitted);
+    const top = sorted[0];
+    const excess = top.totalCommitted - sorted[1].totalCommitted;
+    if (excess > 0) {
+      top.totalCommitted -= excess;
+      top.streetBet = Math.max(0, top.streetBet - excess);
+      top.stack += excess;
+      if (top.stack > 0) top.allIn = false;
+      this.log(top.seatIndex, `${top.nickname} 未被跟注退回 ${excess}`);
+    }
+  }
+
+  potTotal() {
+    return this.seats.reduce((sum, p) => sum + (p && p.inHand ? p.totalCommitted : 0), 0);
+  }
+
+  /** Builds main/side pots from totalCommitted levels. */
+  buildPots() {
+    const inHand = this.seats.filter((p) => p && p.inHand);
+    const levels = [...new Set(inHand.filter((p) => !p.folded).map((p) => p.totalCommitted))]
+      .filter((v) => v > 0)
+      .sort((a, b) => a - b);
+    const pots = [];
+    let prev = 0;
+    for (const level of levels) {
+      let amount = 0;
+      for (const p of inHand) amount += Math.max(0, Math.min(p.totalCommitted, level) - prev);
+      const eligibleSeats = inHand.filter((p) => !p.folded && p.totalCommitted >= level).map((p) => p.seatIndex);
+      if (amount > 0) pots.push({ amount, eligibleSeats, winners: [] });
+      prev = level;
+    }
+    // Folded chips above the highest live level (shouldn't happen after refund) go to last pot.
+    let leftover = 0;
+    for (const p of inHand) leftover += Math.max(0, p.totalCommitted - prev);
+    if (leftover > 0 && pots.length) pots[pots.length - 1].amount += leftover;
+    return pots;
+  }
+
+  /** Seats ordered clockwise starting left of the button (odd-chip order). */
+  oddChipOrder(seats) {
+    const n = this.seats.length;
+    return seats.slice().sort((a, b) => {
+      const da = (a - this.buttonSeat - 1 + n) % n;
+      const db = (b - this.buttonSeat - 1 + n) % n;
+      return da - db;
+    });
+  }
+
+  finishByFold(winner) {
+    this.actingSeat = null;
+    this.refundUncalled();
+    const pot = this.potTotal();
+    winner.stack += pot;
+    this.log(winner.seatIndex, `${winner.nickname} 赢得 ${pot}`);
+    const eligible = [winner.seatIndex];
+    this.endHand({
+      reason: 'fold',
+      pots: [{ amount: pot, eligibleSeats: eligible, winners: eligible.slice() }],
+      payouts: { [winner.seatIndex]: pot },
+      showdown: []
+    });
+  }
+
+  showdown() {
+    this.actingSeat = null;
+    this.phase = PHASES.SHOWDOWN;
+    this.refundUncalled();
+    const live = this.livePlayers();
+    const results = {};
+    const showdownList = [];
+    for (const p of this.oddChipOrder(live.map((x) => x.seatIndex)).map((i) => this.seats[i])) {
+      const r = evaluateHand(p.holeCards.concat(this.board));
+      results[p.seatIndex] = r;
+      showdownList.push({ seatIndex: p.seatIndex, holeCards: p.holeCards.slice(), handName: r.handName, bestFive: r.bestFive });
+      this.log(p.seatIndex, `${p.nickname} 亮牌 ${fmtCards(p.holeCards)}（${r.handName}）`);
+    }
+    const pots = this.buildPots();
+    const payouts = {};
+    for (const pot of pots) {
+      let best = null;
+      let winners = [];
+      for (const seat of pot.eligibleSeats) {
+        const sc = results[seat].score;
+        const cmp = best ? compareScores(sc, best) : 1;
+        if (cmp > 0) {
+          best = sc;
+          winners = [seat];
+        } else if (cmp === 0) winners.push(seat);
+      }
+      winners = this.oddChipOrder(winners);
+      pot.winners = winners;
+      const share = Math.floor(pot.amount / winners.length);
+      let remainder = pot.amount - share * winners.length;
+      for (const seat of winners) {
+        const amt = share + (remainder > 0 ? 1 : 0);
+        if (remainder > 0) remainder -= 1;
+        payouts[seat] = (payouts[seat] || 0) + amt;
+      }
+    }
+    for (const [seat, amt] of Object.entries(payouts)) {
+      const p = this.seats[seat];
+      p.stack += amt;
+      this.log(p.seatIndex, `${p.nickname} 赢得 ${amt}`);
+    }
+    this.endHand({ reason: 'showdown', pots, payouts, showdown: showdownList });
+  }
+
+  endHand({ reason, pots, payouts, showdown }) {
+    const netChange = {};
+    for (const p of this.seats) {
+      if (!p || !p.inHand) continue;
+      netChange[p.seatIndex] = p.stack - (this.handStartStacks[p.seatIndex] ?? p.stack);
+      if (p.stack > 0) p.allIn = false;
+    }
+    this.settlement = { handId: this.handId, reason, pots, payouts, netChange, showdown };
+    this.phase = PHASES.HAND_OVER;
+    this.actingSeat = null;
+  }
+
+  // ---------------------------------------------------------------- actions
+
+  computeLegalActions(seat) {
+    const p = this.seats[seat];
+    if (!p || !BETTING_PHASES.has(this.phase) || this.actingSeat !== seat) return null;
+    const toCall = Math.max(0, this.currentBet - p.streetBet);
+    const callAmount = Math.min(toCall, p.stack);
+    const maxTarget = p.streetBet + p.stack;
+    const opponentsCanAct = this.seats.some(
+      (o) => o && o !== p && o.inHand && !o.folded && !o.allIn
+    );
+    const raiseOpen = !p.hasActed || p.lastFullRaiseSeen < this.fullRaiseCount;
+    const canAggress = opponentsCanAct && raiseOpen && p.stack > toCall;
+    const canBet = canAggress && this.currentBet === 0;
+    const canRaise = canAggress && this.currentBet > 0;
+    let minTarget = 0;
+    if (canBet) minTarget = Math.min(this.config.bigBlind, maxTarget);
+    else if (canRaise) minTarget = Math.min(this.currentBet + this.minRaiseIncrement, maxTarget);
+    return {
+      canFold: true,
+      canCheck: toCall === 0,
+      canCall: toCall > 0,
+      callAmount,
+      canBet,
+      canRaise,
+      minTargetStreetBet: canBet || canRaise ? minTarget : 0,
+      maxTargetStreetBet: canBet || canRaise ? maxTarget : 0,
+      myStreetBet: p.streetBet,
+      myStack: p.stack,
+      potOdds: protocol.computePotOdds(this.potTotal(), callAmount)
+    };
+  }
+
+  applyAction(seatIndex, action = {}) {
+    const { handId, actionId, actionType, targetStreetBet } = action;
+    if (actionId && this.processedActionIds.has(actionId)) return { ok: true, duplicate: true };
+    if (this.handId === 0) return fail(ERROR_CODES.NO_HAND, '还没有开始的手牌');
+    if (handId !== this.handId) return fail(ERROR_CODES.STALE_HAND, '该动作属于已结束的手牌');
+    if (!BETTING_PHASES.has(this.phase)) return fail(ERROR_CODES.NO_HAND, '当前没有进行中的下注轮');
+    if (this.actingSeat !== seatIndex) return fail(ERROR_CODES.NOT_YOUR_TURN, '还没轮到你行动');
+
+    const p = this.seats[seatIndex];
+    const legal = this.computeLegalActions(seatIndex);
+    let logText;
+
+    switch (actionType) {
+      case ACTION_TYPES.FOLD: {
+        p.folded = true;
+        p.lastAction = '弃牌';
+        logText = `${p.nickname} 弃牌`;
+        break;
+      }
+      case ACTION_TYPES.CHECK: {
+        if (!legal.canCheck) return fail(ERROR_CODES.ILLEGAL_ACTION, '需要跟注，不能过牌');
+        p.lastAction = '过牌';
+        logText = `${p.nickname} 过牌`;
+        break;
+      }
+      case ACTION_TYPES.CALL: {
+        if (!legal.canCall) return fail(ERROR_CODES.ILLEGAL_ACTION, '无需跟注，请选择过牌');
+        this.commit(p, legal.callAmount);
+        const allIn = p.allIn ? '（全下）' : '';
+        p.lastAction = `跟注 ${legal.callAmount}${allIn}`;
+        logText = `${p.nickname} 跟注 ${legal.callAmount}${allIn}`;
+        break;
+      }
+      case ACTION_TYPES.BET:
+      case ACTION_TYPES.RAISE: {
+        const isBet = actionType === ACTION_TYPES.BET;
+        if (isBet ? !legal.canBet : !legal.canRaise) {
+          return fail(ERROR_CODES.ILLEGAL_ACTION, isBet ? '当前不能下注' : '当前不能加注');
+        }
+        const target = Number(targetStreetBet);
+        if (!Number.isInteger(target)) return fail(ERROR_CODES.BAD_AMOUNT, '金额必须是整数');
+        if (target < legal.minTargetStreetBet || target > legal.maxTargetStreetBet) {
+          return fail(
+            ERROR_CODES.BAD_AMOUNT,
+            `金额需在 ${legal.minTargetStreetBet} 到 ${legal.maxTargetStreetBet} 之间`
+          );
+        }
+        const add = target - p.streetBet;
+        const raiseSize = target - this.currentBet;
+        this.commit(p, add);
+        if (raiseSize >= this.minRaiseIncrement) {
+          this.minRaiseIncrement = raiseSize;
+          this.fullRaiseCount += 1;
+        }
+        this.currentBet = Math.max(this.currentBet, target);
+        const allIn = p.allIn ? '（全下）' : '';
+        if (isBet) {
+          p.lastAction = `下注 ${target}${allIn}`;
+          logText = `${p.nickname} 下注 ${target}${allIn}`;
+        } else {
+          p.lastAction = `加注到 ${target}${allIn}`;
+          logText = `${p.nickname} 加注到 ${target}（再投入 ${add}）${allIn}`;
+        }
+        break;
+      }
+      default:
+        return fail(ERROR_CODES.ILLEGAL_ACTION, `未知动作: ${actionType}`);
+    }
+
+    p.hasActed = true;
+    p.lastFullRaiseSeen = this.fullRaiseCount;
+    if (actionId) {
+      this.processedActionIds.add(actionId);
+      if (this.processedActionIds.size > MAX_ACTION_IDS) {
+        const first = this.processedActionIds.values().next().value;
+        this.processedActionIds.delete(first);
+      }
+    }
+    this.log(seatIndex, logText);
+    this.advanceIfRoundComplete();
+    return { ok: true };
+  }
+
+  // ---------------------------------------------------------------- views
+
+  getSeatView(viewerSeat, meta = {}) {
+    const revealShowdown =
+      this.settlement && this.settlement.reason === 'showdown' && this.settlement.handId === this.handId;
+    const seats = this.seats.map((p) => {
+      if (!p) return null;
+      const hasCards = !!(p.inHand && p.holeCards && !p.folded);
+      let holeCards = null;
+      if (p.holeCards && p.inHand) {
+        if (p.seatIndex === viewerSeat) holeCards = p.holeCards.slice();
+        else if (revealShowdown && !p.folded) holeCards = p.holeCards.slice();
+      }
+      return {
+        seatIndex: p.seatIndex,
+        nickname: p.nickname,
+        isHost: p.isHost,
+        connected: p.connected,
+        stack: p.stack,
+        streetBet: p.streetBet,
+        totalCommitted: p.totalCommitted,
+        folded: p.folded,
+        allIn: p.allIn,
+        isButton: this.handId > 0 && p.seatIndex === this.buttonSeat,
+        hasCards,
+        holeCards,
+        lastAction: p.lastAction
+      };
+    });
+    return {
+      roomId: meta.roomId ?? null,
+      roomCode: meta.roomCode ?? null,
+      inviteAddress: meta.inviteAddress ?? null,
+      inviteText: meta.inviteText ?? null,
+      ...meta,
+      config: { ...this.config },
+      handId: this.handId,
+      phase: this.phase,
+      buttonSeat: this.buttonSeat,
+      actingSeat: this.actingSeat,
+      pot: this.potTotal(),
+      currentBet: this.currentBet,
+      minRaiseIncrement: this.minRaiseIncrement,
+      board: this.board.slice(),
+      viewerSeat,
+      seats,
+      legalActions: this.computeLegalActions(viewerSeat),
+      settlement: this.settlement ? clone(this.settlement) : null,
+      actionLog: this.actionLog.slice(-VIEW_LOG).map((e) => ({ ...e }))
+    };
+  }
+
+  getState() {
+    return clone({
+      config: this.config,
+      seats: this.seats,
+      handId: this.handId,
+      phase: this.phase,
+      buttonSeat: this.buttonSeat,
+      sbSeat: this.sbSeat,
+      bbSeat: this.bbSeat,
+      actingSeat: this.actingSeat,
+      board: this.board,
+      deck: this.deck,
+      currentBet: this.currentBet,
+      minRaiseIncrement: this.minRaiseIncrement,
+      fullRaiseCount: this.fullRaiseCount,
+      settlement: this.settlement,
+      actionLog: this.actionLog,
+      processedActionIds: [...this.processedActionIds]
+    });
+  }
+}
+
+module.exports = { PokerEngine };

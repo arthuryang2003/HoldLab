@@ -1,0 +1,40 @@
+{
+  "name": "holdlab",
+  "version": "0.1.0",
+  "description": "HoldLab - 德州扑克好友教学桌首版联机原型",
+  "author": "arthuryang2003",
+  "license": "UNLICENSED",
+  "private": true,
+  "main": "src/main/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test \"tests/*.test.js\"",
+    "build:win": "electron-builder --win portable"
+  },
+  "dependencies": {
+    "ws": "^8.23.1"
+  },
+  "devDependencies": {
+    "electron": "^45.6.2",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "com.holdlab.desktop",
+    "productName": "HoldLab",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        "portable"
+      ]
+    },
+    "portable": {
+      "artifactName": "HoldLab.exe"
+    }
+  }
+}

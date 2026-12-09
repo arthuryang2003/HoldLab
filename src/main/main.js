@@ -1,0 +1,157 @@
+'use strict';
+const path = require('path');
+const { app, BrowserWindow, ipcMain, clipboard, Menu } = require('electron');
+
+const argv = process.argv.slice(1);
+const SMOKE = argv.includes('--smoke-test');
+const userDataArg = argv.find((a) => a.startsWith('--user-data='));
+if (userDataArg) {
+  const name = userDataArg.slice('--user-data='.length).replace(/[^A-Za-z0-9_.-]/g, '_') || 'default';
+  app.setPath('userData', path.join(app.getPath('appData'), `HoldLab-${name}`));
+}
+
+let mainWindow = null;
+let room = null;
+
+async function stopRoom() {
+  if (!room) return;
+  const r = room;
+  room = null;
+  try {
+    await r.stop();
+  } catch (err) {
+    console.error('[holdlab] stop room failed:', err);
+  }
+}
+
+function registerIpc() {
+  ipcMain.handle('holdlab:create-room', async (_e, opts) => {
+    // Lazy require so the window (and smoke test) works even without the server module.
+    const { RoomServer } = require('../server/roomServer');
+    await stopRoom();
+    const o = opts || {};
+    const config = {
+      port: Number.isFinite(Number(o.port)) ? Number(o.port) : 37890,
+      host: '0.0.0.0',
+      smallBlind: Number(o.smallBlind) || 10,
+      bigBlind: Number(o.bigBlind) || 20,
+      startingStack: Number(o.startingStack) || 2000
+    };
+    if (o.roomCode) config.roomCode = o.roomCode;
+    const r = new RoomServer(config);
+    const info = await r.start();
+    room = r;
+    return info;
+  });
+  ipcMain.handle('holdlab:stop-room', async () => {
+    await stopRoom();
+    return true;
+  });
+  ipcMain.handle('holdlab:copy-text', (_e, text) => {
+    clipboard.writeText(String(text == null ? '' : text));
+    return true;
+  });
+}
+
+function runSmoke(win) {
+  const errors = [];
+  let done = false;
+  const finish = (ok, detail) => {
+    if (done) return;
+    done = true;
+    process.stdout.write(ok ? 'SMOKE_OK\n' : `SMOKE_FAIL ${detail}\n`);
+    stopRoom().finally(() => app.exit(ok ? 0 : 1));
+  };
+  const wc = win.webContents;
+  wc.on('console-message', (...args) => {
+    // Electron >= 35 passes a details object; older versions pass (event, level, message, line, sourceId).
+    const e = args[0] || {};
+    let level = e.level;
+    let message = e.message;
+    if (level === undefined || typeof args[1] === 'number') {
+      level = args[1];
+      message = args[2];
+    }
+    if (level === 'error' || level === 3) errors.push(String(message));
+  });
+  wc.on('render-process-gone', (_e, d) => finish(false, `render-process-gone ${d && d.reason}`));
+  wc.on('preload-error', (_e, p, err) => errors.push(`preload ${err && err.message}`));
+  wc.on('did-fail-load', (_e, code, desc) => finish(false, `did-fail-load ${code} ${desc}`));
+  const timer = setTimeout(() => finish(false, 'timeout'), 15000);
+  wc.once('did-finish-load', () => {
+    setTimeout(async () => {
+      try {
+        const res = await wc.executeJavaScript(`(async () => {
+          const btn = document.getElementById('btn-sample');
+          if (!btn) return { ok: false, detail: 'no sample button' };
+          btn.click();
+          await new Promise((r) => setTimeout(r, 300));
+          const input = document.getElementById('bet-input');
+          if (input) { input.value = '80'; input.dispatchEvent(new Event('input', { bubbles: true })); }
+          await new Promise((r) => setTimeout(r, 200));
+          const text = document.body.innerText;
+          return {
+            ok: text.includes('加注到') && text.includes('加注到 80') && text.includes('再投入 60') && text.includes('跟注 20'),
+            hasBridge: !!window.holdlab,
+            pageErrors: (window.__holdlabErrors || []).slice(),
+            detail: text.slice(0, 200)
+          };
+        })()`);
+        clearTimeout(timer);
+        const allErrors = errors.concat(res.pageErrors || []);
+        if (!res.ok) return finish(false, `dom check failed: ${JSON.stringify(res.detail)}`);
+        if (!res.hasBridge) return finish(false, 'preload bridge missing');
+        if (allErrors.length) return finish(false, `renderer errors: ${allErrors.join(' | ')}`);
+        finish(true);
+      } catch (err) {
+        clearTimeout(timer);
+        finish(false, `executeJavaScript ${err && err.message}`);
+      }
+    }, 500);
+  });
+}
+
+function createWindow() {
+  mainWindow = new BrowserWindow({
+    width: 1280,
+    height: 820,
+    minWidth: 1024,
+    minHeight: 700,
+    title: 'HoldLab 德州教学桌',
+    backgroundColor: '#0f1a14',
+    autoHideMenuBar: true,
+    show: !SMOKE,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true
+    }
+  });
+  mainWindow.setMenuBarVisibility(false);
+  mainWindow.on('page-title-updated', (e) => e.preventDefault());
+  if (SMOKE) runSmoke(mainWindow);
+  mainWindow.loadFile(path.join(__dirname, '..', 'client', 'index.html'));
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+  });
+}
+
+Menu.setApplicationMenu(null);
+registerIpc();
+
+app.whenReady().then(createWindow);
+
+app.on('window-all-closed', () => {
+  stopRoom().finally(() => app.quit());
+});
+
+app.on('before-quit', () => {
+  if (room) {
+    try {
+      room.stop();
+    } catch (_) {
+      /* ignore */
+    }
+  }
+});
