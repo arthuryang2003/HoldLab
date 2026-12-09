@@ -194,7 +194,7 @@
   }
 
   /**
-   * Quick sizing targets (street totals) clamped to the legal range.
+   * Quick sizing targets (street totals) within the legal range.
    * pot: total pot including all current street bets.
    */
   function computeQuickBetTargets(legalActions, pot, currentBet) {
@@ -202,7 +202,7 @@
     const minT = legalActions.minTargetStreetBet;
     const maxT = legalActions.maxTargetStreetBet;
     const base = Math.max(currentBet || 0, legalActions.myStreetBet || 0);
-    const sizeTarget = (ratio) => Math.min(maxT, Math.max(minT, Math.round(base + (pot || 0) * ratio)));
+    const sizeTarget = (ratio) => Math.round(base + (pot || 0) * ratio);
 
     const candidates = [
       { id: 'third', label: '1/3 池', target: sizeTarget(1 / 3) },
@@ -213,7 +213,7 @@
 
     const seen = new Set([maxT]);
     const targets = candidates.filter((item) => {
-      if (seen.has(item.target)) return false;
+      if (item.target < minT || item.target > maxT || seen.has(item.target)) return false;
       seen.add(item.target);
       return true;
     });
