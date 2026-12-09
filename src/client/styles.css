@@ -189,15 +189,13 @@ code {
   background: rgba(255, 250, 240, 0.22);
 }
 
-.modal-card .btn.ghost,
-.settlement-card .btn.ghost {
+.modal-card .btn.ghost {
   background: rgba(255, 255, 255, 0.06);
   border-color: rgba(212, 175, 55, 0.38);
   color: var(--ink-soft);
 }
 
-.modal-card .btn.ghost:hover:not(:disabled),
-.settlement-card .btn.ghost:hover:not(:disabled) {
+.modal-card .btn.ghost:hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.12);
   color: var(--ink);
 }
@@ -855,11 +853,43 @@ input[type="range"] {
 .seat-bet-pill {
   padding: 0 6px;
   border-radius: var(--radius-pill);
-  background: var(--jade-soft);
-  border: 1px solid rgba(49, 151, 113, 0.4);
-  color: var(--jade-deep);
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: var(--hud-text);
   font-size: 11px;
   font-weight: 800;
+  white-space: nowrap;
+}
+
+.seat-bet-pill.is-bet {
+  background: var(--gold-soft);
+  border-color: var(--gold-border);
+  color: var(--gold-bright);
+}
+
+.seat-bet-pill.is-call {
+  background: var(--jade-soft);
+  border-color: rgba(85, 190, 153, 0.44);
+  color: #a5e8cf;
+}
+
+.seat-bet-pill.is-blind {
+  background: rgba(218, 202, 167, 0.13);
+  border-color: rgba(218, 202, 167, 0.37);
+  color: #e6d9bb;
+}
+
+.seat-bet-pill.is-raise {
+  background: linear-gradient(150deg, #94352e, #582322);
+  border-color: #e6a661;
+  color: #fff1c7;
+}
+
+.seat-bet-pill.is-allin {
+  background: linear-gradient(145deg, #fff2a5, #efb644);
+  border-color: #fff3bb;
+  color: #491e12;
+  box-shadow: 0 0 9px rgba(255, 209, 84, 0.48);
 }
 
 .seat-meta-row {
@@ -997,15 +1027,25 @@ input[type="range"] {
 }
 
 .action-bubble.raise {
-  background: linear-gradient(180deg, #835b26 0%, #684621 100%);
-  border-color: #d8b577;
-  color: #fff;
+  background: linear-gradient(140deg, #a14634, #7b1e29 70%);
+  border-color: #ffc677;
+  color: #fff0cb;
 }
 
-.action-bubble.allin {
+.action-bubble.allin:not(.raise) {
   background: linear-gradient(180deg, #843853 0%, #572739 100%);
   border-color: #ffe066;
   color: #fff;
+}
+
+.action-bubble.raise.reraise {
+  background: linear-gradient(135deg, #a74f28, #8e1328 64%, #5e1422);
+  border-color: #ffdf8c;
+  box-shadow: 0 0 11px rgba(255, 133, 72, 0.57);
+}
+
+.action-bubble.raise.allin {
+  border-color: #ffe066;
 }
 
 .action-bubble.call {
@@ -1245,6 +1285,15 @@ input[type="range"] {
   font-size: 12.5px;
 }
 
+.opponent-slot .is-revealed .playing-card {
+  width: 39px;
+  height: 52px;
+  font-size: 15px;
+  background: #fffaf0;
+  border-color: #edd098;
+  box-shadow: 0 0 7px rgba(237, 208, 152, 0.38);
+}
+
 .playing-card.red {
   color: var(--card-red);
 }
@@ -1264,63 +1313,87 @@ input[type="range"] {
     0 3px 8px rgba(24, 12, 38, 0.32);
 }
 
-/* ==================== 结算浮层与等待开局 ==================== */
+/* ==================== 本手结果与等待开局 ==================== */
 
-.settlement-overlay {
+.showdown-banner,
+.dealer-speech {
   position: absolute;
-  inset: 0;
-  z-index: 15;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(20, 13, 34, 0.44);
-  backdrop-filter: blur(3px);
-  padding: 16px;
-}
-
-.settlement-card {
-  width: min(460px, 94%);
-  padding: 18px 20px;
-  border-radius: var(--radius-lg);
-  background: linear-gradient(180deg, #202a39 0%, #101621 100%);
-  border: 2.5px solid var(--gold-bright);
-  box-shadow:
-    0 0 0 4px rgba(212, 175, 55, 0.22),
-    0 18px 44px rgba(18, 10, 34, 0.58);
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
+  z-index: 8;
+  pointer-events: none;
+  color: #fff1cd;
+  border: 1px solid #d5ab62;
+  background: linear-gradient(155deg, #332817f5, #141117f5 67%);
+  box-shadow: 0 0 13px rgba(241, 185, 79, 0.24), 0 4px 12px rgba(0, 0, 0, 0.44);
+  border-radius: 10px;
   animation: bubblePop 0.22s ease;
 }
 
-.settlement-card-head {
+.showdown-banner {
+  inset: var(--showdown-top, 40px) 8px auto;
+  width: fit-content;
+  margin-inline: auto;
   display: flex;
   align-items: center;
-  gap: 8px;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 3px 8px;
+  padding: 3px 8px;
 }
 
-.settlement-ov-title {
-  font-size: 20px;
-  font-weight: 900;
-  color: var(--champagne-deep);
-}
-
-.settlement-ov-reason {
-  padding: 2px 9px;
-  border-radius: var(--radius-pill);
-  background: var(--gold-soft);
-  color: var(--gold-deep);
-  font-size: 12px;
-  font-weight: 800;
-  margin-right: auto;
-}
-
-.settlement-ov-body {
+.showdown-winner {
   display: flex;
-  flex-direction: column;
-  gap: 8px;
-  font-size: 13.5px;
-  color: var(--ink);
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 2px 6px;
+  font-size: 12px;
+  text-align: center;
+}
+
+.showdown-winner + .showdown-winner {
+  padding-inline-start: 8px;
+  border-inline-start: 1px solid #d5ab6266;
+}
+
+.showdown-banner:has(.showdown-winner:nth-child(4)) .showdown-winner {
+  width: 174px;
+}
+
+.showdown-banner:has(.showdown-winner:nth-child(4)) .showdown-title {
+  flex-basis: 100%;
+}
+
+.showdown-best-five {
+  display: flex;
+  gap: 2px;
+}
+
+.showdown-best-five .playing-card {
+  flex-direction: row;
+  gap: 1px;
+  width: 25px;
+  height: 22px;
+  border-radius: 4px;
+  border: 1px solid #efca82;
+  background: #fffaf0;
+  box-shadow: 0 0 5px rgba(239, 202, 130, 0.55);
+  font-size: 11px;
+}
+
+.showdown-amount {
+  color: #ffdb85;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+}
+
+.dealer-speech {
+  left: var(--speech-x, 59%);
+  top: var(--speech-y, 13%);
+  max-width: min(300px, 43%);
+  padding: 5px 8px;
+  font-size: 12px;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
 }
 
 .settlement-pot {
@@ -1371,22 +1444,10 @@ input[type="range"] {
   color: var(--ink-soft);
 }
 
-.settlement-card-actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-top: 4px;
-}
-
-.settlement-card-actions .btn.champagne {
-  flex: 1 1 auto;
-}
-
 .waiting-cta {
   position: absolute;
-  left: 50%;
-  top: 63%;
-  transform: translateX(-50%);
+  right: var(--overlay-edge);
+  bottom: var(--start-bottom, var(--overlay-edge));
   z-index: 12;
 }
 
@@ -2028,6 +2089,11 @@ input[type="range"] {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .showdown-banner,
+  .dealer-speech {
+    animation: none;
+  }
+
   .action-bar,
   .raise-popover,
   .coach-panel {

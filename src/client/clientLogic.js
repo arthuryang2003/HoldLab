@@ -80,7 +80,7 @@
     const potAfterCall = (Number(pot) || 0) + (legalActions.callAmount || 0);
     const base = Math.max(currentBet || 0, legalActions.myStreetBet || 0);
     const allIn = legalActions.maxTargetStreetBet;
-    const seen = new Set([allIn]);
+    const seen = new Set();
     const targets = [];
     for (const [id, label, fraction] of [
       ['third', '1/3 池', 1 / 3],
@@ -88,8 +88,8 @@
       ['two_thirds', '2/3 池', 2 / 3],
       ['pot', '满池', 1]
     ]) {
-      const target = clampTarget(legalActions, Math.round(base + potAfterCall * fraction));
-      if (seen.has(target)) continue;
+      const target = Math.round(base + potAfterCall * fraction);
+      if (!(target >= legalActions.minTargetStreetBet && target < allIn) || seen.has(target)) continue;
       seen.add(target);
       targets.push({ id, label, target });
     }
@@ -111,6 +111,26 @@
     if (seat.folded) tags.push({ text: '已弃牌', kind: 'folded' });
     if (seat.allIn) tags.push({ text: '全下', kind: 'allin' });
     return tags;
+  }
+
+  function describeSeatAction(seat) {
+    const legacy = typeof seat?.lastAction === 'string' ? seat.lastAction.trim() : '';
+    const legacyTypes = [
+      ['盲', 'blind'], ['弃牌', 'fold'], ['过牌', 'check'],
+      ['跟注', 'call'], ['下注', 'bet']
+    ];
+    let type = seat?.lastActionType;
+    if (legacy.includes('加注')) type = 'raise';
+    else if (type !== 'raise' && !legacyTypes.some(([, kind]) => kind === type)) {
+      type = legacyTypes.find(([word]) => legacy.includes(word))?.[1] ?? null;
+    }
+    const isAllIn = Boolean(seat?.allIn || legacy.includes('全下'));
+    const isReRaise = type === 'raise' && (seat?.raiseLevel >= 3 || legacy.includes('再加注'));
+    const prefixes = { blind: '盲注', call: '跟注', bet: '下注', raise: isReRaise ? '再加注' : '加注' };
+    const prefix = isAllIn ? '全下' : prefixes[type] || '投入';
+    const amount = Number(seat?.streetBet);
+    const label = Number.isFinite(amount) && amount > 0 ? `${prefix} ${amount}` : '';
+    return { type, isAllIn, isReRaise, label };
   }
 
   function turnText(view) {
@@ -222,6 +242,37 @@
     };
   }
 
+  function describeSettlementWinners(view) {
+    const settlement = view?.settlement;
+    if (!settlement) return [];
+
+    const winners = new Set();
+    for (const pot of settlement.pots || []) {
+      for (const seatIndex of pot.winners || []) {
+        if (Number.isInteger(seatIndex) && seatIndex >= 0) winners.add(seatIndex);
+      }
+    }
+    const payouts = settlement.payouts || {};
+    for (const [key, amount] of Object.entries(payouts)) {
+      const seatIndex = Number(key);
+      if (String(seatIndex) === key && Number.isInteger(seatIndex) && seatIndex >= 0 && amount > 0) {
+        winners.add(seatIndex);
+      }
+    }
+    const showdown = new Map((settlement.showdown || []).map((entry) => [entry.seatIndex, entry]));
+    return Array.from(winners, (seatIndex) => {
+      const hand = showdown.get(seatIndex);
+      return {
+        seatIndex,
+        name: seatName(view, seatIndex),
+        handName: hand?.handName || '',
+        bestFive: hand?.bestFive || [],
+        payout: Number(payouts[seatIndex]) || 0,
+        netChange: settlement.netChange?.[seatIndex] ?? null
+      };
+    });
+  }
+
   /**
    * Format per-table player statistics for compact seat badges and the tagging modal.
    * stats: { handsPlayed, vpipHands, pfrHands, facedBetCount, foldedToBetCount }
@@ -329,10 +380,12 @@
     computeRaisePopoverTargets,
     seatName,
     describeSeatTags,
+    describeSeatAction,
     turnText,
     deriveTableState,
     buildActionMessage,
     describeSettlement,
+    describeSettlementWinners,
     formatPlayerStats,
     getOpponentArcPositions
   };
