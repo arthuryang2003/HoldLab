@@ -2,8 +2,9 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src ws: wss:; style-src 'self' 'unsafe-inline'; script-src 'self'">
-  <title>HoldLab 萌系 3D 德州牌桌</title>
+  <title>HoldLab · 德州扑克</title>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -12,17 +13,16 @@
     <div class="lobby-backdrop-decor" aria-hidden="true"></div>
 
     <header class="brand">
-      <div class="brand-badge">HoldLab v0.2 · 雀魂风 3D 德州</div>
-      <h1>HoldLab 萌系德州桌</h1>
-      <p>挑选你的 3D 动物形象与二次元荷官，即刻与 AI 实战开打或邀好友局域网切磋</p>
+      <div class="brand-badge">HoldLab v0.3 · 上海外滩 3D 私人扑克室</div>
+      <h1>HoldLab · 德州扑克</h1>
+      <p>上海外滩私人扑克室 · AI 实战与策略教学</p>
     </header>
 
     <div class="lobby-grid">
       <!-- 主卡片：AI 实战练习桌（直接开打） -->
       <form id="form-ai" class="card card-hero" autocomplete="off">
         <div class="card-head">
-          <span class="card-ribbon">推荐 · 一键开局</span>
-          <h2>AI 实战练习桌（直接开打）</h2>
+          <h2>AI 实战练习桌</h2>
           <p class="hint">立即与 1–7 名 AI 动物牌友上桌发牌，支持无限续局与对手打牌风格打标。</p>
         </div>
 
@@ -53,9 +53,9 @@
         </div>
 
         <div class="field-group">
-          <span class="field-label">3D 二次元荷官</span>
-          <div id="ai-dealer-picker" class="dealer-grid" role="radiogroup" aria-label="选择 3D 二次元荷官"></div>
-          <input type="hidden" id="ai-dealer" value="miku">
+          <span class="field-label">3D 荷官</span>
+          <div id="ai-dealer-picker" class="dealer-grid" role="radiogroup" aria-label="选择 3D 荷官"></div>
+          <input type="hidden" id="ai-dealer">
         </div>
 
         <div class="row row-3">
@@ -64,7 +64,7 @@
           <label>初始筹码<input id="ai-stack" type="number" min="20" value="2000" required></label>
         </div>
 
-        <button type="submit" class="btn sakura big" id="btn-ai-start">立即与 AI 开打</button>
+        <button type="submit" class="btn champagne big" id="btn-ai-start">立即与 AI 开打</button>
       </form>
 
       <!-- 右侧辅助卡片列 -->
@@ -143,10 +143,10 @@
   <!-- ==================== 牌桌界面 ==================== -->
   <section id="table-screen" class="screen hidden">
     <div class="table-main">
-      <!-- 顶部雀魂风工具栏 -->
+      <!-- 顶部工具栏 -->
       <header id="conn-bar" class="conn-bar">
         <span id="conn-text" class="conn-pill">未连接</span>
-        <button type="button" class="btn small sakura" id="btn-reconnect" hidden>重新连接</button>
+        <button type="button" class="btn small champagne" id="btn-reconnect" hidden>重新连接</button>
 
         <div class="top-badges">
           <span id="hud-hand-badge" class="hud-pill">未开始</span>
@@ -160,11 +160,12 @@
           <select id="dealer-select"></select>
         </label>
 
+        <button type="button" class="btn small ghost" id="btn-coach-toggle" aria-controls="coach-panel" aria-pressed="false">策略推荐：关</button>
         <button type="button" class="btn small ghost" id="btn-toggle-sidebar" title="展开/收起房间信息与行动记录">牌局面板</button>
         <button type="button" class="btn small ghost" id="btn-leave">返回大厅</button>
       </header>
 
-      <!-- 全幅 3D 舞台 + 雀魂风半透明萌系 HUD -->
+      <!-- 全幅 3D 舞台与牌桌 HUD -->
       <div class="stage-wrap" id="stage-wrap">
         <div id="scene3d-mount" class="scene3d-mount" aria-label="3D 牌桌舞台"></div>
 
@@ -191,7 +192,7 @@
             </div>
             <div id="settlement-ov-body" class="settlement-ov-body"></div>
             <div class="settlement-card-actions">
-              <button type="button" class="btn sakura big" id="btn-start">再来一手</button>
+              <button type="button" class="btn champagne big" id="btn-start">再来一手</button>
               <button type="button" class="btn ghost" id="btn-inspect-board">查看牌面</button>
             </div>
           </div>
@@ -199,39 +200,43 @@
 
         <!-- 等待开局 / 收起结算后的浮动快捷开局按钮 -->
         <div id="waiting-cta" class="waiting-cta" hidden>
-          <button type="button" class="btn sakura big" id="btn-start-float">开始一手</button>
+          <button type="button" class="btn champagne big" id="btn-start-float">开始一手</button>
         </div>
 
         <!-- 底部自己的座位 HUD -->
         <div id="my-seat" class="my-seat-layer"></div>
-      </div>
 
-      <!-- 底部下注操作栏 -->
-      <footer id="action-bar" class="action-bar disabled">
-        <div class="action-left">
-          <div class="action-buttons">
-            <button type="button" class="btn danger" id="btn-fold">弃牌</button>
-            <button type="button" class="btn jade" id="btn-checkcall">过牌</button>
-          </div>
+        <aside id="coach-panel" class="coach-panel" aria-labelledby="coach-title" hidden>
+          <h2 id="coach-title">策略推荐</h2>
+          <div id="coach-content"></div>
+        </aside>
+
+        <footer id="action-bar" class="action-bar" aria-label="牌桌行动" hidden>
+          <button type="button" class="btn danger" id="btn-fold">弃牌</button>
+          <button type="button" class="btn jade" id="btn-checkcall">过牌</button>
           <div id="pot-odds" class="pot-odds"></div>
-        </div>
+          <button type="button" class="btn gold-btn" id="btn-open-raise" aria-controls="raise-popover" aria-expanded="false">下注</button>
 
-        <div class="action-sizing" id="sizing">
-          <div id="quick-bets" class="quick-bets"></div>
-          <div class="slider-row">
-            <input type="range" id="bet-slider" min="0" max="0" step="1" value="0">
-            <input type="number" id="bet-input" min="0" step="1" value="0">
-          </div>
-        </div>
-
-        <div class="action-confirm">
-          <div class="preview">
-            <div id="preview-main" class="preview-main">—</div>
-            <div id="preview-detail" class="preview-detail"></div>
-          </div>
-          <button type="button" class="btn gold-btn big" id="btn-confirm">确认</button>
-        </div>
-      </footer>
+          <section id="raise-popover" class="raise-popover" aria-label="设置下注金额" hidden>
+            <div class="raise-heading">
+              <div class="preview" aria-live="polite">
+                <div id="preview-main" class="preview-main">—</div>
+                <div id="preview-detail" class="preview-detail"></div>
+              </div>
+              <button type="button" class="icon-close" id="btn-close-raise" aria-label="收起下注面板">×</button>
+            </div>
+            <div class="raise-body">
+              <div id="quick-bets" class="quick-bets" aria-label="快捷下注"></div>
+              <div id="raise-jar" class="raise-jar" role="slider" tabindex="0" aria-label="筹码罐，调节下注目标" aria-orientation="vertical" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"></div>
+            </div>
+            <div class="raise-amount">
+              <label for="bet-input">本轮投入总额</label>
+              <input type="number" id="bet-input" min="0" step="1" value="0" inputmode="numeric">
+              <button type="button" class="btn gold-btn" id="btn-confirm">确认</button>
+            </div>
+          </section>
+        </footer>
+      </div>
     </div>
 
     <!-- 右侧可折叠房间信息与行动记录面板 -->
@@ -241,7 +246,7 @@
         <div class="kv"><span>邀请地址</span><code id="invite-text">—</code><button type="button" class="btn small" id="btn-copy-invite">复制</button></div>
         <div class="kv"><span>盲注</span><span id="blinds-text">—</span></div>
         <div class="kv"><span>手数</span><span id="hand-text">—</span></div>
-        <button type="button" class="btn sakura" id="btn-start-sidebar" hidden>开始一手</button>
+        <button type="button" class="btn champagne" id="btn-start-sidebar" hidden>开始一手</button>
       </div>
 
       <div class="panel">
@@ -295,7 +300,7 @@
         <button type="button" class="btn ghost" id="btn-tag-clear">清除标签</button>
         <span class="spacer"></span>
         <button type="button" class="btn ghost" id="btn-tag-cancel">取消</button>
-        <button type="button" class="btn sakura" id="btn-tag-save">保存标签</button>
+        <button type="button" class="btn champagne" id="btn-tag-save">保存标签</button>
       </div>
     </div>
   </div>

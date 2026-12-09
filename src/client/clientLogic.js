@@ -74,6 +74,29 @@
     return { value, preview: protocol.computeBetPreview(legalActions, value) };
   }
 
+  function computeRaisePopoverTargets(legalActions, pot, currentBet) {
+    if (!legalActions || (!legalActions.canBet && !legalActions.canRaise)) return [];
+
+    const potAfterCall = (Number(pot) || 0) + (legalActions.callAmount || 0);
+    const base = Math.max(currentBet || 0, legalActions.myStreetBet || 0);
+    const allIn = legalActions.maxTargetStreetBet;
+    const seen = new Set([allIn]);
+    const targets = [];
+    for (const [id, label, fraction] of [
+      ['third', '1/3 池', 1 / 3],
+      ['half', '半池', 1 / 2],
+      ['two_thirds', '2/3 池', 2 / 3],
+      ['pot', '满池', 1]
+    ]) {
+      const target = clampTarget(legalActions, Math.round(base + potAfterCall * fraction));
+      if (seen.has(target)) continue;
+      seen.add(target);
+      targets.push({ id, label, target });
+    }
+    targets.push({ id: 'allin', label: '全下', target: allIn });
+    return targets;
+  }
+
   function seatName(view, seatIndex) {
     if (!view || seatIndex === null || seatIndex === undefined) return '';
     const seat = (view.seats || [])[seatIndex];
@@ -251,7 +274,7 @@
     const presets = {
       0: [],
       1: [
-        { left: 50, top: 15 }
+        { left: 24, top: 20 }
       ],
       2: [
         { left: 20, top: 22 },
@@ -259,7 +282,7 @@
       ],
       3: [
         { left: 13, top: 44 },
-        { left: 50, top: 14 },
+        { left: 26, top: 16 },
         { left: 87, top: 44 }
       ],
       4: [
@@ -269,28 +292,28 @@
         { left: 88, top: 48 }
       ],
       5: [
-        { left: 11, top: 52 },
-        { left: 20, top: 20 },
-        { left: 50, top: 12 },
-        { left: 80, top: 20 },
-        { left: 89, top: 52 }
+        { left: 12, top: 52 },
+        { left: 14, top: 34 },
+        { left: 27, top: 14 },
+        { left: 73, top: 14 },
+        { left: 88, top: 52 }
       ],
       6: [
         { left: 11, top: 55 },
         { left: 15, top: 25 },
-        { left: 36, top: 12 },
-        { left: 64, top: 12 },
+        { left: 29, top: 12 },
+        { left: 71, top: 12 },
         { left: 85, top: 25 },
         { left: 89, top: 55 }
       ],
       7: [
-        { left: 10, top: 57 },
-        { left: 13, top: 28 },
+        { left: 12, top: 69 },
+        { left: 12, top: 50 },
+        { left: 15, top: 31 },
         { left: 29, top: 12 },
-        { left: 50, top: 10 },
         { left: 71, top: 12 },
-        { left: 87, top: 28 },
-        { left: 90, top: 57 }
+        { left: 85, top: 31 },
+        { left: 88, top: 50 }
       ]
     };
     return presets[n] || [];
@@ -303,6 +326,7 @@
     potOddsTextFor,
     clampTarget,
     syncBetTarget,
+    computeRaisePopoverTargets,
     seatName,
     describeSeatTags,
     turnText,

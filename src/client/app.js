@@ -36,10 +36,16 @@
   ];
 
   const FALLBACK_DEALERS = [
-    { id: 'miku', name: '苍音·双马尾歌姬风', short: '苍音', desc: '双马尾歌姬风' },
-    { id: 'sakura', name: '樱咲·和服少女风', short: '樱咲', desc: '和服少女风' },
-    { id: 'yuki', name: '白雪·猫耳女仆风', short: '白雪', desc: '猫耳女仆风' }
+    { id: 'miku', name: '苍音', short: '苍音', desc: '高级荷官' },
+    { id: 'sakura', name: '樱咲', short: '樱咲', desc: '贵宾荷官' },
+    { id: 'yuki', name: '白雪', short: '白雪', desc: '首席荷官' }
   ];
+
+  function cleanDealerName(value) {
+    const name = String(value || '').replace(/（[^）]*）|\([^)]*\)/g, '').split('·')[0].trim();
+    const legacyStyle = /\u840c\u7cfb|\u96c0\u9b42|\u4e8c\u6b21\u5143|\u53d1\u724c\u5a18|\u98ce(?:\u683c)?$/;
+    return legacyStyle.test(name) ? '' : name;
+  }
 
   const FALLBACK_DIFFICULTIES = {
     beginner: '入门',
@@ -89,14 +95,10 @@
     if (!items.length) return fallback;
     if (kind === 'dealer') {
       return items.map((d) => {
-        const full = d.name || d.label || d.id;
-        const parts = String(full).split('·');
-        return {
-          id: d.id,
-          name: full,
-          short: d.short || parts[0] || full,
-          desc: d.desc || parts[1] || ''
-        };
+        const known = fbMap.get(d.id);
+        if (known) return known;
+        const name = [d.name, d.short, d.label, d.id].map(cleanDealerName).find(Boolean) || '荷官';
+        return { id: d.id, name, short: name, desc: '私人牌桌荷官' };
       });
     }
     if (kind === 'tag') {
@@ -214,6 +216,9 @@
     hudHandBadge: $('hud-hand-badge'),
     hudBlindsBadge: $('hud-blinds-badge'),
     dealerSelect: $('dealer-select'),
+    btnCoachToggle: $('btn-coach-toggle'),
+    coachPanel: $('coach-panel'),
+    coachContent: $('coach-content'),
     btnToggleSidebar: $('btn-toggle-sidebar'),
     btnLeave: $('btn-leave'),
 
@@ -242,9 +247,11 @@
     btnFold: $('btn-fold'),
     btnCheckCall: $('btn-checkcall'),
     potOdds: $('pot-odds'),
-    sizing: $('sizing'),
+    btnOpenRaise: $('btn-open-raise'),
+    btnCloseRaise: $('btn-close-raise'),
+    raisePopover: $('raise-popover'),
+    raiseJar: $('raise-jar'),
     quickBets: $('quick-bets'),
-    betSlider: $('bet-slider'),
     betInput: $('bet-input'),
     previewMain: $('preview-main'),
     previewDetail: $('preview-detail'),
@@ -294,6 +301,11 @@
     betRaw: '',
     betTarget: 0,
     lastTurnKey: null,
+    raiseOpen: false,
+    jarPointer: null,
+    coachOpen: false,
+    coachView: undefined,
+    coachTargetDetails: new Set(),
     toastTimer: null,
     closingIntentionally: false,
 
@@ -786,127 +798,350 @@
     }
   }
 
-  function updateSizingPreview() {
-    const view = state.view;
-    const la = view ? view.legalActions : null;
-    const canActOnline = isWsOpen();
-    const derived = logic.deriveTableState(view, { pending: state.pending || !canActOnline });
+  function setOverlayOpen(element, open) {
+    element.hidden = !open;
+    element.inert = !open;
+    element.classList.toggle('is-open', open);
+  }
 
-    if (!derived.bet.enabled || !la) {
-      if (el.previewMain) {
-        el.previewMain.textContent = state.pending ? '提交中…' : '—';
+  function setRaiseOpen(open, restoreFocus = false) {
+    state.raiseOpen = open;
+    setOverlayOpen(el.raisePopover, open);
+    el.btnOpenRaise.setAttribute('aria-expanded', String(open));
+    if (!open && state.jarPointer !== null) {
+      if (el.raiseJar.hasPointerCapture(state.jarPointer)) {
+        el.raiseJar.releasePointerCapture(state.jarPointer);
       }
-      if (el.previewDetail) {
-        el.previewDetail.textContent =
-          derived.isMyTurn && !state.pending && canActOnline ? '当前不可下注或加注' : '';
-      }
-      if (el.btnConfirm) el.btnConfirm.disabled = true;
-      return null;
+      state.jarPointer = null;
+    }
+    if (restoreFocus) el.btnOpenRaise.focus();
+  }
+
+  function updateSizingPreview(legalActions) {
+    const preview = protocol.computeBetPreview(legalActions, state.betRaw);
+    el.previewMain.textContent = preview.valid ? preview.buttonText : '金额无效';
+    el.previewDetail.textContent = preview.valid ? preview.detailText : preview.previewText;
+    el.btnConfirm.disabled = !preview.valid || !state.raiseOpen || state.pending || !isWsOpen();
+
+    const min = legalActions.minTargetStreetBet;
+    const max = legalActions.maxTargetStreetBet;
+    const value = logic.clampTarget(legalActions, state.betRaw);
+    const slots = el.raiseJar.children;
+    const litCount = min === max ? slots.length : Math.round(1 + (slots.length - 1) * (value - min) / (max - min));
+    for (let index = 0; index < slots.length; index += 1) {
+      slots[index].classList.toggle('lit', index < litCount);
     }
 
-    const preview = protocol.computeBetPreview(la, state.betRaw);
-    if (el.previewMain) el.previewMain.textContent = preview.buttonText;
-    if (el.previewDetail) el.previewDetail.textContent = preview.detailText;
-    if (el.btnConfirm) el.btnConfirm.disabled = !preview.valid || state.pending;
+    el.raiseJar.setAttribute('aria-valuemin', String(min));
+    el.raiseJar.setAttribute('aria-valuemax', String(max));
+    el.raiseJar.setAttribute('aria-valuenow', String(value));
+    for (const button of el.quickBets.children) {
+      const selected = preview.valid && Number(button.dataset.target) === value;
+      button.classList.toggle('selected', selected);
+      button.setAttribute('aria-pressed', String(selected));
+    }
     return preview;
   }
 
-  function applyBetTarget(rawValue, fromInput) {
-    const view = state.view;
-    const la = view ? view.legalActions : null;
-    if (!la || (!la.canBet && !la.canRaise)) return;
+  function applyBetTarget(rawValue, fromInput = false) {
+    const legalActions = state.view?.legalActions;
+    if (!legalActions || (!legalActions.canBet && !legalActions.canRaise)) return;
 
-    if (fromInput) {
-      state.betRaw = String(rawValue == null ? '' : rawValue).trim();
-      const parsed = Math.floor(Number(state.betRaw));
-      if (state.betRaw !== '' && Number.isFinite(parsed)) {
-        const clamped = logic.clampTarget(la, parsed);
-        state.betTarget = clamped;
-        if (el.betSlider) el.betSlider.value = String(clamped);
-      }
-    } else {
-      const synced = logic.syncBetTarget(la, rawValue);
-      state.betTarget = synced.value;
-      state.betRaw = String(synced.value);
-      if (el.betSlider) el.betSlider.value = String(synced.value);
-      if (el.betInput) el.betInput.value = String(synced.value);
-    }
-    updateSizingPreview();
+    const value = logic.clampTarget(legalActions, rawValue);
+    state.betRaw = fromInput ? String(rawValue).trim() : String(value);
+    state.betTarget = value;
+    if (!fromInput) el.betInput.value = state.betRaw;
+    return updateSizingPreview(legalActions);
   }
 
   function renderActionBar(view, derived) {
-    if (el.actionBar) {
-      el.actionBar.classList.toggle('disabled', !derived.actionBarEnabled);
-    }
-
-    if (el.btnFold) {
-      el.btnFold.textContent = derived.fold.text;
-      el.btnFold.disabled = !derived.fold.enabled;
-    }
-
-    if (el.btnCheckCall) {
-      el.btnCheckCall.textContent = derived.checkCall.text;
-      el.btnCheckCall.disabled = !derived.checkCall.enabled;
-      el.btnCheckCall.dataset.actionType = derived.checkCall.actionType || '';
-    }
-
-    if (el.potOdds) {
-      el.potOdds.textContent = derived.potOddsText || '';
-    }
-
-    const turnKey = turnKeyOf(view);
+    const canAct = derived.isMyTurn && derived.canAct;
+    const canSize = derived.bet.enabled;
+    const turnKey = canAct ? turnKeyOf(view) : null;
     const turnChanged = turnKey !== state.lastTurnKey;
     state.lastTurnKey = turnKey;
 
-    clearChildren(el.quickBets);
-    if (derived.slider) {
-      if (el.betSlider) {
-        el.betSlider.min = String(derived.slider.min);
-        el.betSlider.max = String(derived.slider.max);
-        el.betSlider.step = String(derived.slider.step);
-        el.betSlider.disabled = !derived.bet.enabled;
-      }
-      if (el.betInput) {
-        el.betInput.min = String(derived.slider.min);
-        el.betInput.max = String(derived.slider.max);
-        el.betInput.step = String(derived.slider.step);
-        el.betInput.disabled = !derived.bet.enabled;
-      }
+    setOverlayOpen(el.actionBar, canAct);
+    el.btnFold.disabled = !derived.fold.enabled;
+    el.btnCheckCall.textContent = derived.checkCall.text;
+    el.btnCheckCall.disabled = !derived.checkCall.enabled;
+    el.btnCheckCall.dataset.actionType = derived.checkCall.actionType || '';
+    el.potOdds.textContent = derived.potOddsText || '';
+    el.btnOpenRaise.hidden = !canSize;
+    if (turnChanged || !canSize) setRaiseOpen(false);
+    if (!canSize) return;
 
-      if (turnChanged || state.betRaw === '') {
-        state.betTarget = derived.slider.defaultValue;
-        state.betRaw = String(derived.slider.defaultValue);
-        if (el.betSlider) el.betSlider.value = state.betRaw;
-        if (el.betInput) el.betInput.value = state.betRaw;
-      }
+    const legalActions = view.legalActions;
+    el.btnOpenRaise.textContent = legalActions.canRaise ? '加注' : '下注';
+    el.btnConfirm.textContent = legalActions.canRaise ? '确认加注' : '确认下注';
+    el.betInput.min = derived.slider.min;
+    el.betInput.max = derived.slider.max;
+    el.betInput.step = derived.slider.step;
 
-      for (const item of derived.quickTargets) {
-        const btn = createEl('button', 'btn small', `${item.label} (${item.target})`);
-        btn.type = 'button';
-        btn.disabled = !derived.bet.enabled;
-        btn.addEventListener('click', () => {
-          applyBetTarget(item.target, false);
-        });
-        el.quickBets.appendChild(btn);
-      }
-    } else {
-      state.betTarget = 0;
-      state.betRaw = '';
-      if (el.betSlider) {
-        el.betSlider.min = '0';
-        el.betSlider.max = '0';
-        el.betSlider.value = '0';
-        el.betSlider.disabled = true;
-      }
-      if (el.betInput) {
-        el.betInput.min = '0';
-        el.betInput.max = '0';
-        el.betInput.value = '0';
-        el.betInput.disabled = true;
+    const targets = logic.computeRaisePopoverTargets(legalActions, view.pot, view.currentBet);
+    const signature = JSON.stringify(targets);
+    if (signature !== el.quickBets.dataset.targets) {
+      el.quickBets.dataset.targets = signature;
+      clearChildren(el.quickBets);
+      for (const item of targets) {
+        const button = createEl('button', 'btn small', item.label);
+        button.type = 'button';
+        button.dataset.target = item.target;
+        button.title = String(item.target);
+        button.addEventListener('click', () => applyBetTarget(item.target));
+        el.quickBets.appendChild(button);
       }
     }
 
-    updateSizingPreview();
+    if (turnChanged) {
+      applyBetTarget(derived.slider.defaultValue);
+    } else {
+      updateSizingPreview(legalActions);
+    }
+  }
+
+  function moveJarPointer(event) {
+    if (event.pointerId !== state.jarPointer || !state.raiseOpen) return;
+    const { minTargetStreetBet: min, maxTargetStreetBet: max } = state.view.legalActions;
+    const bounds = el.raiseJar.getBoundingClientRect();
+    if (!bounds.height) return;
+    const fraction = (bounds.bottom - event.clientY) / bounds.height;
+    applyBetTarget(Math.round(min + fraction * (max - min)));
+  }
+
+  function bindRaiseControls() {
+    for (let index = 0; index < 18; index += 1) {
+      const slot = createEl('span', 'jar-coin-slot');
+      slot.setAttribute('aria-hidden', 'true');
+      el.raiseJar.appendChild(slot);
+    }
+
+    el.btnOpenRaise.addEventListener('click', () => {
+      if (el.btnOpenRaise.hidden) return;
+      setRaiseOpen(!state.raiseOpen);
+      updateSizingPreview(state.view.legalActions);
+      if (state.raiseOpen) el.betInput.focus();
+    });
+    el.btnCloseRaise.addEventListener('click', () => setRaiseOpen(false, true));
+    el.betInput.addEventListener('input', () => applyBetTarget(el.betInput.value, true));
+    el.betInput.addEventListener('change', () => applyBetTarget(el.betInput.value));
+    el.btnConfirm.addEventListener('click', () => {
+      if (!state.raiseOpen || !state.view?.legalActions) return;
+      const preview = updateSizingPreview(state.view.legalActions);
+      if (preview.valid) submitAction(preview.actionType, preview.targetStreetBet);
+    });
+
+    el.raiseJar.addEventListener('pointerdown', (event) => {
+      if (!state.raiseOpen || event.button !== 0 || state.jarPointer !== null) return;
+      event.preventDefault();
+      el.raiseJar.focus();
+      el.raiseJar.setPointerCapture(event.pointerId);
+      state.jarPointer = event.pointerId;
+
+      const slots = Array.from(el.raiseJar.children);
+      const index = slots.indexOf(event.target.closest('.jar-coin-slot'));
+      if (index === -1) {
+        moveJarPointer(event);
+      } else {
+        const { minTargetStreetBet: min, maxTargetStreetBet: max } = state.view.legalActions;
+        applyBetTarget(Math.round(min + (max - min) * index / (slots.length - 1)));
+      }
+    });
+    el.raiseJar.addEventListener('pointermove', moveJarPointer);
+    const endJarPointer = (event) => {
+      if (event.pointerId === state.jarPointer) state.jarPointer = null;
+    };
+    el.raiseJar.addEventListener('pointerup', endJarPointer);
+    el.raiseJar.addEventListener('pointercancel', endJarPointer);
+    el.raiseJar.addEventListener('lostpointercapture', endJarPointer);
+
+    el.raiseJar.addEventListener('wheel', (event) => {
+      if (!state.raiseOpen || !event.deltaY) return;
+      event.preventDefault();
+      const step = state.view.config?.bigBlind || 1;
+      applyBetTarget(state.betTarget - Math.sign(event.deltaY) * step);
+    }, { passive: false });
+    el.raiseJar.addEventListener('keydown', (event) => {
+      const legalActions = state.view?.legalActions;
+      if (!state.raiseOpen || !legalActions) return;
+      const targets = {
+        ArrowUp: state.betTarget + 1,
+        ArrowRight: state.betTarget + 1,
+        ArrowDown: state.betTarget - 1,
+        ArrowLeft: state.betTarget - 1,
+        Home: legalActions.minTargetStreetBet,
+        End: legalActions.maxTargetStreetBet
+      };
+      if (!Object.hasOwn(targets, event.key)) return;
+      event.preventDefault();
+      applyBetTarget(targets[event.key]);
+    });
+  }
+
+  const coachCountFormat = new Intl.NumberFormat('zh-CN');
+  const coachPercentFormat = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 });
+
+  function coachPercent(value) {
+    if (value == null || value === '') return '—';
+    return typeof value === 'number' ? `${coachPercentFormat.format(value)}%` : String(value);
+  }
+
+  function renderCoachCards(cards) {
+    const list = createEl('div', 'coach-outs');
+    for (const card of cards || []) {
+      const info = protocol.formatCard(card);
+      list.appendChild(createEl('span', `coach-card ${info.color}`, info.display));
+    }
+    return list;
+  }
+
+  function renderCoachStrategy(section, strategy) {
+    const source = strategy.sourceLabel || strategy.source || '';
+    const sourceText = /gto/i.test(source) ? 'GTO 翻前参考' : '实战提示';
+    section.appendChild(createEl('span', 'coach-source', sourceText));
+    if (strategy.summary) section.appendChild(createEl('p', 'coach-summary', strategy.summary));
+
+    const actionNames = { fold: '弃牌', check: '过牌', call: '跟注', bet: '下注', raise: '加注', allin: '全下' };
+    for (const action of strategy.actions || []) {
+      const type = action.actionType || action.type || action.action;
+      const amount = action.targetStreetBet ?? action.amount;
+      const name = actionNames[type] || type || '推荐动作';
+      const label = action.label || (amount == null ? name : `${name}${type === 'raise' ? '到' : ''} ${amount}`);
+      const raw = Number.parseFloat(action.frequency ?? 0);
+      const percent = Number.parseFloat(action.frequencyPct ?? action.pct ??
+        (Math.abs(raw) <= 1 && !String(action.frequency).includes('%') ? raw * 100 : raw));
+      const frequency = Math.max(0, Math.min(100, percent || 0));
+      const row = createEl('div', 'coach-action');
+      row.append(createEl('span', '', label), createEl('span', '', coachPercent(frequency)));
+      const bar = createEl('progress', 'coach-frequency');
+      bar.max = 100;
+      bar.value = frequency;
+      bar.setAttribute('aria-label', label);
+      row.appendChild(bar);
+      section.appendChild(row);
+    }
+    if (strategy.reason) section.appendChild(createEl('p', 'coach-reason', strategy.reason));
+  }
+
+  function coachProbabilityColumns(view) {
+    if (view.phase === 'river' || view.board?.length >= 5) return [];
+    const river = { key: 'river', label: '到河牌' };
+    if (view.phase === 'preflop') return [{ key: 'nextStreet', label: '翻牌' }, river];
+    if (view.phase === 'flop') return [{ key: 'nextStreet', label: '转牌' }, river];
+    return [river];
+  }
+
+  function coachCombinationText(target, key) {
+    const data = target[key] || target.details?.[key] || target.combinations?.[key] || {};
+    const hits = target[`${key}Hits`] ?? target[`${key}HitCount`] ?? data.hits ?? data.hitCount;
+    const total = target[`${key}Total`] ?? target[`${key}TotalCount`] ?? data.total ?? data.totalCount;
+    if (hits == null || total == null || !Number.isFinite(Number(hits)) || !Number.isFinite(Number(total))) return '';
+    return `${coachCountFormat.format(hits)} / ${coachCountFormat.format(total)}`;
+  }
+
+  function renderCoachTargets(section, targets, columns) {
+    const table = createEl('table', 'coach-targets');
+    const head = table.createTHead().insertRow();
+    for (const label of ['目标牌型', ...(columns.length ? columns.map((column) => column.label) : ['状态'])]) {
+      const cell = createEl('th', '', label);
+      cell.scope = 'col';
+      head.appendChild(cell);
+    }
+    const body = table.createTBody();
+    for (const [index, target] of targets.entries()) {
+      const label = target.label || target.name || target.id;
+      const key = target.id ?? label ?? index;
+      const row = body.insertRow();
+      const button = createEl('button', 'coach-target-toggle', label);
+      button.type = 'button';
+      row.insertCell().appendChild(button);
+
+      if (target.achieved || !columns.length) {
+        const cell = row.insertCell();
+        cell.colSpan = columns.length || 1;
+        cell.textContent = target.statusText || (target.achieved ? '已成牌' : '未成');
+      } else {
+        for (const { key: street } of columns) {
+          row.insertCell().textContent = coachPercent(target[`${street}Pct`]);
+        }
+      }
+
+      const detail = body.insertRow();
+      detail.className = 'coach-target-detail';
+      detail.id = `coach-target-detail-${index}`;
+      const content = detail.insertCell();
+      content.colSpan = 1 + (columns.length || 1);
+      for (const column of columns.length ? columns : [{ key: 'river', label: '到河牌' }]) {
+        const count = coachCombinationText(target, column.key);
+        if (count) content.appendChild(createEl('div', '', `${column.label}命中 ${count}`));
+      }
+      if (target.outs?.length) content.appendChild(renderCoachCards(target.outs));
+      if (!content.hasChildNodes()) content.textContent = target.statusText || '暂无组合数';
+
+      button.setAttribute('aria-controls', detail.id);
+      detail.hidden = !state.coachTargetDetails.has(key);
+      button.setAttribute('aria-expanded', String(!detail.hidden));
+      row.addEventListener('click', () => {
+        detail.hidden = !detail.hidden;
+        button.setAttribute('aria-expanded', String(!detail.hidden));
+        if (detail.hidden) state.coachTargetDetails.delete(key);
+        else state.coachTargetDetails.add(key);
+      });
+    }
+    section.appendChild(table);
+  }
+
+  function renderCoachDraws(section, draws, columns) {
+    for (const draw of draws) {
+      const item = createEl('div', 'coach-draw');
+      item.appendChild(createEl('strong', '', `${draw.label} · ${draw.outsCount ?? draw.outs?.length ?? 0} 张补牌`));
+      const probabilities = columns
+        .filter(({ key }) => draw[`${key}Pct`] != null)
+        .map(({ key, label }) => `${label} ${coachPercent(draw[`${key}Pct`])}`);
+      if (probabilities.length) item.appendChild(createEl('p', '', probabilities.join(' · ')));
+      if (draw.outs?.length) item.appendChild(renderCoachCards(draw.outs));
+      section.appendChild(item);
+    }
+  }
+
+  function renderCoachPanel(view) {
+    if (!state.coachOpen || state.coachView === view) return;
+    if (state.coachView?.handId !== view?.handId) state.coachTargetDetails.clear();
+    state.coachView = view;
+    clearChildren(el.coachContent);
+
+    const coach = view?.coach;
+    if (!coach?.available) {
+      el.coachContent.appendChild(createEl('p', 'coach-empty', '发牌后将实时计算策略推荐与成牌概率'));
+      return;
+    }
+
+    const addSection = (title) => {
+      const section = createEl('section', 'coach-section');
+      section.appendChild(createEl('h3', '', title));
+      el.coachContent.appendChild(section);
+      return section;
+    };
+    const columns = coachProbabilityColumns(view);
+    if (coach.strategy) renderCoachStrategy(addSection('策略建议'), coach.strategy);
+    if (coach.potOdds) {
+      const odds = coach.potOdds;
+      const section = addSection('底池赔率');
+      section.appendChild(createEl('strong', '', `${odds.ratioText} · 所需权益 ${odds.requiredEquityDisplay}`));
+      const explanation = odds.explanation || `按当前价格跟注，盈亏平衡所需权益为 ${odds.requiredEquityDisplay}。`;
+      section.appendChild(createEl('p', 'coach-reason', explanation));
+    }
+    if (coach.targets?.length) renderCoachTargets(addSection('精确成牌概率'), coach.targets, columns);
+    if (coach.draws?.length) renderCoachDraws(addSection('当前听牌与补牌'), coach.draws, columns);
+  }
+
+  function setCoachOpen(open) {
+    state.coachOpen = open;
+    el.btnCoachToggle.textContent = open ? '策略推荐：开' : '策略推荐：关';
+    el.btnCoachToggle.classList.toggle('is-active', open);
+    el.btnCoachToggle.setAttribute('aria-pressed', String(open));
+    setOverlayOpen(el.coachPanel, open);
+    renderCoachPanel(state.view);
   }
 
   function renderSettlementContent(container, settlement) {
@@ -1038,16 +1273,16 @@
       const positions = logic.getOpponentArcPositions(derived.opponents.length);
       derived.opponents.forEach((opp, idx) => {
         const slot = createEl('div', 'opponent-slot');
-        const pos = positions[idx] || { left: 50, top: 15 };
-        slot.style.left = `${pos.left}%`;
+        const pos = positions[idx] || positions[0];
+        slot.style.setProperty('--seat-x', `${pos.left}%`);
+        slot.classList.toggle('coach-side', pos.left < 40 && pos.top >= 25);
         slot.style.top = `${pos.top}%`;
         slot.appendChild(renderSeatCard(opp, view, false));
         el.opponents.appendChild(slot);
       });
     } else if (view) {
       const slot = createEl('div', 'opponent-slot');
-      slot.style.left = '50%';
-      slot.style.top = '18%';
+      slot.style.top = '20%';
       slot.appendChild(createEl('div', 'seat-card empty-wait', '等待好友入座…'));
       el.opponents.appendChild(slot);
     }
@@ -1058,6 +1293,7 @@
     }
 
     renderActionBar(view, derived);
+    renderCoachPanel(view);
     renderSettlementAndSidebar(view, derived);
     sync3DView(view);
   }
@@ -1195,7 +1431,7 @@
     state.conn = { ...conn };
     state.closingIntentionally = false;
     state.mode = 'online';
-    state.pending = false;
+    state.pending = true;
     state.dismissedSettlementHandId = null;
     setConnectionStatus('连接中…', false, '');
 
@@ -1498,6 +1734,10 @@
     state.welcome = null;
     state.view = null;
     state.pending = false;
+    setRaiseOpen(false);
+    setCoachOpen(false);
+    state.coachView = undefined;
+    state.coachTargetDetails.clear();
     state.lastTurnKey = null;
     state.dismissedSettlementHandId = null;
     setLobbyError('');
@@ -1514,6 +1754,8 @@
 
   // ------------------------------------------------------------------ bind DOM
   initLobbyControls();
+  bindRaiseControls();
+  el.btnCoachToggle.addEventListener('click', () => setCoachOpen(!state.coachOpen));
 
   if (el.formAi) el.formAi.addEventListener('submit', handleAiQuickStart);
   if (el.formCreate) el.formCreate.addEventListener('submit', handleCreateSubmit);
@@ -1535,7 +1777,7 @@
         sendWs({ type: MSG_SET_DEALER, dealerAvatar });
       }
       const dl = DEALER_MAP.get(dealerAvatar);
-      showToast(`已切换荷官：${dl ? dl.name : dealerAvatar}`);
+      showToast(`已切换荷官：${dl ? dl.name : '荷官'}`);
     });
   }
 
@@ -1573,34 +1815,6 @@
     });
   }
 
-  if (el.betSlider) {
-    el.betSlider.addEventListener('input', () => {
-      applyBetTarget(el.betSlider.value, false);
-    });
-  }
-
-  if (el.betInput) {
-    el.betInput.addEventListener('input', () => {
-      applyBetTarget(el.betInput.value, true);
-    });
-    el.betInput.addEventListener('change', () => {
-      applyBetTarget(el.betInput.value, false);
-    });
-  }
-
-  if (el.btnConfirm) {
-    el.btnConfirm.addEventListener('click', () => {
-      const view = state.view;
-      if (!view || !view.legalActions) return;
-      const preview = protocol.computeBetPreview(view.legalActions, state.betRaw);
-      if (!preview.valid) {
-        showToast(preview.previewText);
-        return;
-      }
-      submitAction(preview.actionType, preview.targetStreetBet);
-    });
-  }
-
   if (el.btnCopyInvite) {
     el.btnCopyInvite.addEventListener('click', () => {
       copyToClipboard(currentInviteText(), '邀请地址');
@@ -1625,8 +1839,11 @@
   }
 
   window.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Escape' && el.tagModal && !el.tagModal.hidden) {
+    if (ev.key !== 'Escape') return;
+    if (!el.tagModal.hidden) {
       closeTagModal();
+    } else if (state.raiseOpen) {
+      setRaiseOpen(false, true);
     }
   });
 
