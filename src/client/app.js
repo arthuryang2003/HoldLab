@@ -231,16 +231,10 @@
     pot: $('pot'),
     mySeat: $('my-seat'),
 
-    // Settlement overlay & floating CTA
-    settlementOverlay: $('settlement-overlay'),
-    settlementOvTitle: $('settlement-ov-title'),
-    settlementOvReason: $('settlement-ov-reason'),
-    settlementOvBody: $('settlement-ov-body'),
-    btnCloseSettlement: $('btn-close-settlement'),
+    showdownBanner: $('showdown-banner'),
+    dealerSpeech: $('dealer-speech'),
     btnStart: $('btn-start'),
-    btnInspectBoard: $('btn-inspect-board'),
     waitingCta: $('waiting-cta'),
-    btnStartFloat: $('btn-start-float'),
 
     // Action bar
     actionBar: $('action-bar'),
@@ -315,7 +309,7 @@
     scene3dRetryTimer: null,
     scene3dRetries: 0,
 
-    dismissedSettlementHandId: null,
+    dealerSpeechFrame: null,
     playerTags: loadPlayerTags(),
     tagModalSeatIndex: null,
     tagModalSelectedTag: null
@@ -591,6 +585,53 @@
     };
   }
 
+  function layoutDealerSpeech(point, width, height) {
+    const speech = el.dealerSpeech;
+    if (speech.hidden) return;
+
+    const edge = 8;
+    const banner = el.showdownBanner;
+    const clampX = (x) => Math.max(edge, Math.min(width - speech.offsetWidth - edge, x));
+    const projected = visibleAnchor(point);
+    let x = clampX(projected ? point.x : width * 0.59);
+    let y = projected ? point.y : height * 0.13;
+    const bannerRight = banner.offsetLeft + banner.offsetWidth;
+    const bannerBottom = banner.offsetTop + banner.offsetHeight;
+    if (x < bannerRight + edge && x + speech.offsetWidth > banner.offsetLeft - edge &&
+        y < bannerBottom + edge && y + speech.offsetHeight > banner.offsetTop - edge) {
+      if (x >= width / 2 && bannerRight + speech.offsetWidth + 2 * edge <= width) {
+        x = bannerRight + edge;
+      } else {
+        y = bannerBottom + edge;
+      }
+    }
+    y = Math.max(edge, Math.min(height - speech.offsetHeight - edge, y));
+    speech.style.setProperty('--speech-x', `${x}px`);
+    speech.style.setProperty('--speech-y', `${y}px`);
+  }
+
+  function updateDealerSpeechProjection() {
+    state.dealerSpeechFrame = null;
+    if (el.dealerSpeech.hidden || state.mode !== 'online') return;
+    let point;
+    try {
+      point = window.HoldLab3D?.getAnchors?.()?.dealerSpeech;
+    } catch (_) {
+      // A missing or unavailable projection uses the percentage position.
+    }
+    layoutDealerSpeech(point, el.stageWrap.clientWidth, el.stageWrap.clientHeight);
+    state.dealerSpeechFrame = requestAnimationFrame(updateDealerSpeechProjection);
+  }
+
+  function layoutWaitingCta(width, height, edge, ownBounds) {
+    const cta = el.waitingCta;
+    if (cta.hidden) return;
+    const overlapsSeat = ownBounds && width - edge - cta.offsetWidth < ownBounds.right + edge &&
+      height - edge - cta.offsetHeight < ownBounds.bottom + edge;
+    const bottom = overlapsSeat ? height - ownBounds.top + edge : edge;
+    cta.style.setProperty('--start-bottom', `${bottom}px`);
+  }
+
   function syncStageAnchors() {
     const stageWrap = el.stageWrap;
     const width = stageWrap.clientWidth;
@@ -604,6 +645,7 @@
       // An unavailable projection leaves the percentage layout usable.
     }
     const webgl = state.scene3dWebgl || anchors?.webgl === true;
+    const dealerSpeech = anchors?.dealerSpeech;
     stageWrap.classList.toggle('webgl-active', webgl);
     if (anchors?.webgl !== true) anchors = null;
 
@@ -611,6 +653,8 @@
     const edge = 8;
     const phase = stageBounds(el.phaseLabel.parentElement, stage);
     const top = Math.max(edge, (phase?.bottom ?? 0) + edge);
+    el.showdownBanner.style.setProperty('--showdown-top', `${top}px`);
+    layoutDealerSpeech(dealerSpeech, width, height);
     const pot = el.pot;
     const dealerPot = anchors?.dealerPot;
     if (visibleAnchor(dealerPot)) {
@@ -641,9 +685,12 @@
     const handBounds = cards ? stageBounds(cards, stage) : ownBounds;
     const actionEdge = parseFloat(getComputedStyle(stageWrap).getPropertyValue('--overlay-edge')) || edge;
     const actionBounds = layoutStageActions(width, height, actionEdge, handBounds);
+    layoutWaitingCta(width, height, actionEdge, ownBounds);
     const potBounds = stageBounds(pot, stage);
     const obstacles = [stageBounds(el.coachPanel, stage), stageBounds(el.board, stage),
-      ownBounds, actionBounds, potBounds].filter(Boolean).map(box => ({ ...box, weight: 8 }));
+      stageBounds(el.showdownBanner, stage), stageBounds(el.dealerSpeech, stage),
+      stageBounds(el.waitingCta, stage), ownBounds, actionBounds, potBounds]
+      .filter(Boolean).map(box => ({ ...box, weight: 8 }));
     if (webgl && potBounds) {
       // Keep the central strip above the chips clear for the dealer.
       const dealerX = (potBounds.left + potBounds.right) / 2;
@@ -826,21 +873,25 @@
     return cardEl;
   }
 
-  function actionBubbleKind(text) {
-    const s = String(text || '');
-    if (s.includes('全下')) return 'allin';
-    if (s.includes('加注') || s.includes('下注')) return 'raise';
-    if (s.includes('弃牌')) return 'fold';
-    if (s.includes('跟注') || s.includes('过牌')) return 'call';
-    return '';
-  }
+  function renderActionBubble(seat, action) {
+    const { type, isAllIn, isReRaise, label } = action;
+    let text = String(seat.lastAction || '').trim();
+    if (type === 'raise') {
+      if (!text.includes('加注')) text = seat.streetBet > 0 ? `加注到 ${seat.streetBet}` : '加注';
+      if (isReRaise && !text.includes('再加注')) text = text.replace('加注', '再加注');
+      if (isAllIn && !text.includes('全下')) text += '（全下）';
+    } else if (isAllIn && !text.includes('全下')) {
+      text = label || '全下';
+    } else if (!text) {
+      text = label || { fold: '弃牌', check: '过牌' }[type];
+    }
+    if (!text) return null;
 
-  function formatActionBubbleText(text) {
-    const s = String(text || '').trim();
-    if (!s) return '';
-    if (s.includes('全下')) return `${s}!!`;
-    if (s.includes('加注') || s.includes('下注')) return `${s}!`;
-    return s;
+    const bubble = createEl('div', 'action-bubble', text);
+    if (type) bubble.classList.add(type === 'check' ? 'call' : type);
+    if (isAllIn) bubble.classList.add('allin');
+    if (isReRaise) bubble.classList.add('reraise');
+    return bubble;
   }
 
   function renderSeatCard(seat, view, isMe) {
@@ -849,7 +900,8 @@
     else classes.push('clickable');
     if (view && view.actingSeat === seat.seatIndex) classes.push('acting');
     if (seat.folded) classes.push('folded');
-    if (seat.allIn) classes.push('allin');
+    const action = logic.describeSeatAction(seat);
+    if (action.isAllIn) classes.push('allin');
 
     const card = createEl('div', classes.join(' '));
     if (!isMe) {
@@ -857,12 +909,8 @@
       card.addEventListener('click', () => openTagModal(seat.seatIndex));
     }
 
-    // Action speech bubble
-    if (seat.lastAction) {
-      const bKind = actionBubbleKind(seat.lastAction);
-      const bubble = createEl('div', `action-bubble${bKind ? ` ${bKind}` : ''}`, formatActionBubbleText(seat.lastAction));
-      card.appendChild(bubble);
-    }
+    const bubble = renderActionBubble(seat, action);
+    if (bubble) card.appendChild(bubble);
 
     const av = avatarInfo(seat.avatar, seat.seatIndex);
     const infoCol = createEl('div', 'seat-identity');
@@ -886,8 +934,11 @@
 
     const stackLine = createEl('div', 'seat-stack-line');
     stackLine.appendChild(createEl('span', 'seat-stack', `🪙 ${seat.stack}`));
-    if (seat.streetBet > 0) {
-      stackLine.appendChild(createEl('span', 'seat-bet-pill', `下注 ${seat.streetBet}`));
+    if (action.label) {
+      const pill = createEl('span', 'seat-bet-pill', action.label);
+      const kind = action.isAllIn ? 'allin' : action.type;
+      if (kind) pill.classList.add(`is-${kind}`);
+      stackLine.appendChild(pill);
     }
     infoCol.appendChild(stackLine);
 
@@ -927,9 +978,15 @@
     }
 
     // Cards wrap
-    const cardsWrap = createEl('div', 'cards');
-    if (Array.isArray(seat.holeCards) && seat.holeCards.length > 0) {
-      for (const c of seat.holeCards) {
+    const isShowdown = view?.phase === protocol.PHASES.HAND_OVER && view.settlement?.reason === 'showdown';
+    const revealed = isShowdown && !isMe && !seat.folded;
+    let holeCards = seat.holeCards;
+    if (revealed && !holeCards?.length) {
+      holeCards = view.settlement.showdown?.find((hand) => hand.seatIndex === seat.seatIndex)?.holeCards;
+    }
+    const cardsWrap = createEl('div', revealed && holeCards?.length ? 'cards is-revealed' : 'cards');
+    if (holeCards?.length) {
+      for (const c of holeCards) {
         cardsWrap.appendChild(renderCard(c, false));
       }
     } else if (seat.hasCards) {
@@ -1339,6 +1396,58 @@
     }
   }
 
+  function signedAmount(amount) {
+    return amount >= 0 ? `+${amount}` : String(amount);
+  }
+
+  function renderDealerSpeech(winners) {
+    const speech = el.dealerSpeech;
+    speech.hidden = !winners.length;
+    if (speech.hidden) {
+      if (state.dealerSpeechFrame !== null) cancelAnimationFrame(state.dealerSpeechFrame);
+      state.dealerSpeechFrame = null;
+      speech.textContent = '';
+      return;
+    }
+
+    const name = (DEALER_MAP.get(state.dealerAvatar) || DEALER_LIST[0]).short;
+    const first = winners[0];
+    const awards = winners.length === 1
+      ? `${first.name} 赢得底池 ${signedAmount(first.payout)}`
+      : `${winners.map((winner) => `${winner.name} ${signedAmount(winner.payout)}`).join('、')} 赢得底池`;
+    const message = `${name}：「恭喜 ${awards}！」`;
+    if (speech.textContent !== message) speech.textContent = message;
+    if (state.dealerSpeechFrame === null && typeof window.HoldLab3D?.getAnchors === 'function') {
+      state.dealerSpeechFrame = requestAnimationFrame(updateDealerSpeechProjection);
+    }
+  }
+
+  function renderShowdownBanner(view) {
+    const banner = el.showdownBanner;
+    const winners = view?.phase === protocol.PHASES.HAND_OVER ? logic.describeSettlementWinners(view) : [];
+    banner.hidden = !winners.length;
+    clearChildren(banner);
+    const showdown = view?.settlement?.reason === 'showdown';
+    for (const winner of winners) {
+      const summary = createEl('div', 'showdown-winner');
+      const title = showdown
+        ? `${winner.name}${winner.handName ? ` · 组成 ${winner.handName}！` : ''}`
+        : `对手弃牌 · ${winner.name} 赢得底池`;
+      summary.appendChild(createEl('strong', 'showdown-title', title));
+      if (showdown && winner.bestFive.length) {
+        const cards = createEl('div', 'showdown-best-five');
+        for (const card of winner.bestFive) cards.appendChild(renderCard(card, false));
+        summary.appendChild(cards);
+      }
+      const amount = showdown ? winner.netChange ?? winner.payout : winner.payout;
+      const amountEl = createEl('span', 'showdown-amount', signedAmount(amount));
+      if (showdown && winner.netChange !== null) amountEl.title = '本手净输赢';
+      summary.appendChild(amountEl);
+      banner.appendChild(summary);
+    }
+    renderDealerSpeech(winners);
+  }
+
   function renderSettlementAndSidebar(view, derived) {
     const blindsStr = view && view.config ? `${view.config.smallBlind} / ${view.config.bigBlind}` : '—';
     const handStr = view && view.handId ? `第 ${view.handId} 手` : '未开始';
@@ -1364,47 +1473,17 @@
       el.btnStartSidebar.disabled = !startReady;
     }
 
-    // Settlement overlay & sidebar settlement panel
     const settlement = logic.describeSettlement(view);
-    const isHandOver = !!(view && view.phase === protocol.PHASES.HAND_OVER && settlement);
-    const dismissed = isHandOver && state.dismissedSettlementHandId === view.handId;
-
-    if (!settlement) {
-      if (el.settlementPanel) el.settlementPanel.hidden = true;
-      clearChildren(el.settlement);
-      if (el.settlementOverlay) el.settlementOverlay.hidden = true;
-    } else {
-      if (el.settlementPanel) el.settlementPanel.hidden = false;
-      clearChildren(el.settlement);
-      el.settlement.appendChild(createEl('div', 'settlement-pot', `${settlement.title}（${settlement.reasonText}）`));
-      renderSettlementContent(el.settlement, settlement);
-
-      if (el.settlementOverlay) {
-        el.settlementOverlay.hidden = !isHandOver || dismissed;
-        if (!el.settlementOverlay.hidden) {
-          if (el.settlementOvTitle) el.settlementOvTitle.textContent = settlement.title;
-          if (el.settlementOvReason) el.settlementOvReason.textContent = settlement.reasonText;
-          renderSettlementContent(el.settlementOvBody, settlement);
-        }
-      }
+    el.settlementPanel.hidden = !settlement;
+    renderSettlementContent(el.settlement, settlement);
+    if (settlement) {
+      el.settlement.prepend(createEl('div', 'settlement-pot', `${settlement.title}（${settlement.reasonText}）`));
     }
 
-    // Primary #btn-start inside settlement overlay
-    if (el.btnStart) {
-      el.btnStart.hidden = !amHost;
-      el.btnStart.textContent = nextHandLabel;
-      el.btnStart.disabled = !startReady;
-    }
-
-    // Floating start button when waiting or when settlement overlay was dismissed
-    const showFloatingStart = amHost && canStartPhase && (!isHandOver || dismissed);
-    if (el.waitingCta) {
-      el.waitingCta.hidden = !showFloatingStart;
-    }
-    if (el.btnStartFloat) {
-      el.btnStartFloat.textContent = nextHandLabel;
-      el.btnStartFloat.disabled = !startReady;
-    }
+    renderShowdownBanner(view);
+    el.waitingCta.hidden = !(amHost && canStartPhase);
+    el.btnStart.textContent = nextHandLabel;
+    el.btnStart.disabled = !startReady;
 
     // Action log
     clearChildren(el.actionLog);
@@ -1583,7 +1662,6 @@
 
   function requestStartHand() {
     if (state.mode !== 'online' || !isWsOpen()) return;
-    state.dismissedSettlementHandId = null;
     sendWs({ type: protocol.CLIENT_MSG.START_HAND });
   }
 
@@ -1594,7 +1672,6 @@
     state.closingIntentionally = false;
     state.mode = 'online';
     state.pending = true;
-    state.dismissedSettlementHandId = null;
     setConnectionStatus('连接中…', false, '');
 
     let ws;
@@ -1662,11 +1739,7 @@
         }
         case protocol.SERVER_MSG.STATE: {
           state.pending = false;
-          const prevHandId = state.view ? state.view.handId : null;
           state.view = msg.view;
-          if (state.view && state.view.handId !== prevHandId) {
-            state.dismissedSettlementHandId = null;
-          }
           showScreen('table');
           renderTable();
           break;
@@ -1901,7 +1974,7 @@
     state.coachView = undefined;
     state.coachTargetDetails.clear();
     state.lastTurnKey = null;
-    state.dismissedSettlementHandId = null;
+    renderShowdownBanner(null);
     setLobbyError('');
     showScreen('lobby');
 
@@ -1935,6 +2008,10 @@
     el.dealerSelect.addEventListener('change', () => {
       const dealerAvatar = el.dealerSelect.value;
       set3DDealer(dealerAvatar);
+      if (!el.dealerSpeech.hidden) {
+        renderDealerSpeech(logic.describeSettlementWinners(state.view));
+        syncStageAnchors();
+      }
       if (isWsOpen()) {
         sendWs({ type: MSG_SET_DEALER, dealerAvatar });
       }
@@ -1954,18 +2031,7 @@
   }
 
   if (el.btnStart) el.btnStart.addEventListener('click', requestStartHand);
-  if (el.btnStartFloat) el.btnStartFloat.addEventListener('click', requestStartHand);
   if (el.btnStartSidebar) el.btnStartSidebar.addEventListener('click', requestStartHand);
-
-  const dismissSettlement = () => {
-    if (state.view && state.view.handId) {
-      state.dismissedSettlementHandId = state.view.handId;
-    }
-    if (el.settlementOverlay) el.settlementOverlay.hidden = true;
-    renderTable();
-  };
-  if (el.btnCloseSettlement) el.btnCloseSettlement.addEventListener('click', dismissSettlement);
-  if (el.btnInspectBoard) el.btnInspectBoard.addEventListener('click', dismissSettlement);
 
   if (el.btnFold) {
     el.btnFold.addEventListener('click', () => {

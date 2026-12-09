@@ -13,7 +13,7 @@
     <div class="lobby-backdrop-decor" aria-hidden="true"></div>
 
     <header class="brand">
-      <div class="brand-badge">HoldLab v0.3 · 上海外滩 3D 私人扑克室</div>
+      <div class="brand-badge">HoldLab v0.5 · 上海外滩 3D 私人扑克室</div>
       <h1>HoldLab · 德州扑克</h1>
       <p>上海外滩私人扑克室 · AI 实战与策略教学</p>
     </header>
@@ -179,25 +179,11 @@
         <div id="board" class="board"></div>
         <div id="pot" class="pot">底池 0</div>
 
-        <!-- 结算浮层（本手结束时展示 + 醒目再来一手） -->
-        <div id="settlement-overlay" class="settlement-overlay" hidden>
-          <div class="settlement-card">
-            <div class="settlement-card-head">
-              <div id="settlement-ov-title" class="settlement-ov-title">本手结算</div>
-              <span id="settlement-ov-reason" class="settlement-ov-reason"></span>
-              <button type="button" class="icon-close" id="btn-close-settlement" title="收起结算面板">×</button>
-            </div>
-            <div id="settlement-ov-body" class="settlement-ov-body"></div>
-            <div class="settlement-card-actions">
-              <button type="button" class="btn champagne big" id="btn-start">再来一手</button>
-              <button type="button" class="btn ghost" id="btn-inspect-board">查看牌面</button>
-            </div>
-          </div>
-        </div>
+        <div id="showdown-banner" class="showdown-banner" role="status" aria-label="本手结果" hidden></div>
+        <div id="dealer-speech" class="dealer-speech" hidden></div>
 
-        <!-- 等待开局 / 收起结算后的浮动快捷开局按钮 -->
         <div id="waiting-cta" class="waiting-cta" hidden>
-          <button type="button" class="btn champagne big" id="btn-start-float">开始一手</button>
+          <button type="button" class="btn champagne big" id="btn-start">开始一手</button>
         </div>
 
         <!-- 底部自己的座位 HUD -->
