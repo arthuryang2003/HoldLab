@@ -199,6 +199,103 @@
     };
   }
 
+  /**
+   * Format per-table player statistics for compact seat badges and the tagging modal.
+   * stats: { handsPlayed, vpipHands, pfrHands, facedBetCount, foldedToBetCount }
+   */
+  function formatPlayerStats(stats) {
+    const s = stats && typeof stats === 'object' ? stats : {};
+    const handsPlayed = Math.max(0, Math.floor(Number(s.handsPlayed) || 0));
+    const vpipHands = Math.max(0, Math.floor(Number(s.vpipHands) || 0));
+    const pfrHands = Math.max(0, Math.floor(Number(s.pfrHands) || 0));
+    const facedBetCount = Math.max(0, Math.floor(Number(s.facedBetCount) || 0));
+    const foldedToBetCount = Math.max(0, Math.floor(Number(s.foldedToBetCount) || 0));
+
+    const vpipPct = handsPlayed > 0 ? Math.min(100, Math.round((vpipHands / handsPlayed) * 100)) : null;
+    const pfrPct = handsPlayed > 0 ? Math.min(100, Math.round((pfrHands / handsPlayed) * 100)) : null;
+    const foldPct = facedBetCount > 0 ? Math.min(100, Math.round((foldedToBetCount / facedBetCount) * 100)) : null;
+
+    const vpipText = vpipPct === null ? '—' : `${vpipPct}%`;
+    const pfrText = pfrPct === null ? '—' : `${pfrPct}%`;
+    const foldToBetText = facedBetCount > 0 ? `${foldedToBetCount}/${facedBetCount} (${foldPct}%)` : '0/0';
+    const compactText = handsPlayed > 0 ? `VPIP ${vpipPct}%` : '';
+
+    return {
+      handsPlayed,
+      vpipHands,
+      pfrHands,
+      facedBetCount,
+      foldedToBetCount,
+      vpipPct,
+      pfrPct,
+      foldPct,
+      vpipText,
+      pfrText,
+      foldToBetText,
+      compactText,
+      summaryItems: [
+        { label: '已打手数', value: `${handsPlayed} 手` },
+        { label: '入池率 VPIP', value: vpipText },
+        { label: '翻前加注 PFR', value: pfrText },
+        { label: '面对下注弃牌', value: foldToBetText }
+      ]
+    };
+  }
+
+  /**
+   * Compute balanced arc positions (percentage left/top) for 1..7 opponents
+   * around the 3D table stage so seats never collide with the center board.
+   */
+  function getOpponentArcPositions(count) {
+    const n = Math.max(0, Math.min(7, Math.floor(Number(count) || 0)));
+    const presets = {
+      0: [],
+      1: [
+        { left: 50, top: 15 }
+      ],
+      2: [
+        { left: 20, top: 22 },
+        { left: 80, top: 22 }
+      ],
+      3: [
+        { left: 13, top: 44 },
+        { left: 50, top: 14 },
+        { left: 87, top: 44 }
+      ],
+      4: [
+        { left: 12, top: 48 },
+        { left: 26, top: 16 },
+        { left: 74, top: 16 },
+        { left: 88, top: 48 }
+      ],
+      5: [
+        { left: 11, top: 52 },
+        { left: 20, top: 20 },
+        { left: 50, top: 12 },
+        { left: 80, top: 20 },
+        { left: 89, top: 52 }
+      ],
+      6: [
+        { left: 11, top: 55 },
+        { left: 15, top: 25 },
+        { left: 36, top: 12 },
+        { left: 64, top: 12 },
+        { left: 85, top: 25 },
+        { left: 89, top: 55 }
+      ],
+      7: [
+        { left: 10, top: 57 },
+        { left: 13, top: 28 },
+        { left: 29, top: 12 },
+        { left: 50, top: 10 },
+        { left: 71, top: 12 },
+        { left: 87, top: 28 },
+        { left: 90, top: 57 }
+      ]
+    };
+    return presets[n] || [];
+  }
+
   return {
     parseJoinInput,
     buildReconnectCode,
@@ -211,6 +308,8 @@
     turnText,
     deriveTableState,
     buildActionMessage,
-    describeSettlement
+    describeSettlement,
+    formatPlayerStats,
+    getOpponentArcPositions
   };
 });
