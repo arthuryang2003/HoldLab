@@ -662,17 +662,17 @@
     const seatBoxes = slots.map((slot, index) => {
       const anchor = anchors?.seats?.[slot.dataset.seatIndex];
       const position = positions[index];
-      const targetX = visibleAnchor(anchor) ? anchor.x : width * position.left / 100;
-      const targetY = visibleAnchor(anchor) ? anchor.y : height * position.top / 100;
+      const useHeadAnchor = visibleAnchor(anchor) && Number.isFinite(anchor.headX) && Number.isFinite(anchor.headY);
+      const targetX = useHeadAnchor
+        ? anchor.headX
+        : visibleAnchor(anchor) ? anchor.x : width * position.left / 100;
+      const targetY = useHeadAnchor
+        ? anchor.headY - (slot.offsetHeight || 34) - 6
+        : visibleAnchor(anchor) ? anchor.y : height * position.top / 100;
       const box = placeOpponentAtAnchor(slot, targetX, targetY, area);
       const headCards = slot.querySelector('.showdown-head-cards');
       if (headCards) {
-        if (anchor && Number.isFinite(anchor.headY)) {
-          const offsetFromSlotTop = Math.max(12, box.top - anchor.headY + 8);
-          headCards.style.setProperty('--head-cards-bottom', `calc(100% + ${Math.round(offsetFromSlotTop)}px)`);
-        } else {
-          headCards.style.removeProperty('--head-cards-bottom');
-        }
+        headCards.style.removeProperty('--head-cards-bottom');
       }
       return box;
     });

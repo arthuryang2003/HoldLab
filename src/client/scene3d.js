@@ -3518,7 +3518,7 @@ function createSceneController() {
       const basePt = projectToContainer(pos);
 
       const headPos = seatAngleToPos(rec.angle);
-      headPos.y = 2.60;
+      headPos.y = 2.82;
       const headPt = projectToContainer(headPos);
 
       seats[seatIndex] = {

@@ -1116,8 +1116,8 @@ input[type="range"] {
 }
 
 .opponent-slot .action-bubble {
-  top: calc(100% + 5px);
-  bottom: auto;
+  bottom: calc(100% + 6px);
+  top: auto;
   left: 50%;
   right: auto;
   transform: translateX(-50%);
@@ -1360,12 +1360,12 @@ input[type="range"] {
 .opponent-slot .showdown-head-cards {
   position: absolute;
   left: 50%;
-  bottom: var(--head-cards-bottom, calc(100% + 78px));
+  bottom: var(--head-cards-bottom, calc(100% + 8px));
   transform: translateX(-50%);
   display: inline-flex;
   gap: 4px;
   pointer-events: none;
-  z-index: 10;
+  z-index: 12;
 }
 
 .playing-card.red {
