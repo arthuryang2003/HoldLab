@@ -20,10 +20,18 @@
 - **桌规随牌局执行。** 服务端保存每手生效的盲注级别、Ante 和 Straddle 配置，用于计算强制投入、翻前行动顺序和合法加注额。客户端和 AI 都从当前座位可执行的动作中选择。
 - **GTO 策略离线求解，对局中查表。** 首套针对无限注德州的常见翻前局面。查询时匹配底牌、人数、位置、有效筹码、前序行动、下注尺度及 Ante、Straddle 等条件，再返回动作、频率和来源。若该局面未收录，提示「暂无匹配策略」，牌局照常推进。初期教学计算可与牌局服务一起部署，策略查询单独返回，避免等待结果拖慢玩家行动。
 
+## 首版原型已落地的技术选择（里程碑 1）
+
+| 事项 | 当前实现 |
+| --- | --- |
+| 桌面框架与打包 | Electron（`contextIsolation: true`、`sandbox: true`、`nodeIntegration: false`，严格 CSP `default-src 'self'`），通过 `electron-builder --win portable` 打出单一便携版 `dist/HoldLab.exe`。 |
+| 通信协议与房间服务 | 房主主进程通过 IPC 按需启动 `src/server/roomServer.js`（Node.js + `ws` WebSocket，默认端口 `37890`，占用时顺延）。邀请地址格式为 `IP:PORT/ROOMCODE`，重连口令格式为 `IP:PORT/ROOMCODE#playerToken`。 |
+| 跨模块动作与视图契约 | `src/shared/protocol.js` 统一定义消息类型、`SeatView`、`computePotOdds`、`computeBetPreview` 与 `computeQuickBetTargets`。加注/下注统一提交本轮目标总额 `targetStreetBet` 并携带唯一 `actionId` 保证重连幂等；服务端按座位过滤下发 `SeatView`（仅下发本座位底牌或摊牌亮牌）。 |
+| 牌局引擎 | `src/engine/`（`deck.js`、`evaluator.js`、`game.js`）纯函数/确定性实现双人桌按钮位与盲注、翻前/翻后顺序、合法动作范围、弃牌收池、全下自动发牌、平分底池与摊牌比牌。 |
+
 ## 待定的技术选择
 
 | 事项 | 决定依据 |
 | --- | --- |
-| 异地连接 | 同一局域网可使用房主的局域网地址。异地直连需要可达的公网入口；房主网络无法直连时，可通过房主主动连接的中继转发。首版的接入方式和邀请地址格式待定。 |
-| 桌面框架与通信协议 | 用一手完整的下注交互验证滑杆、直接输入金额、动画和状态同步，再确定框架与传输方式。 |
+| 异地连接 | 同一局域网已支持房主局域网地址 `IP:PORT/ROOMCODE`。异地直连需要可达的公网入口；房主网络无法直连时，可通过房主主动连接的中继转发。异地接入方式将在里程碑 2 确定。 |
 | 首批策略数据 | 以朋友最常开的桌为样例，先选人数、筹码深度、前注配置和翻前下注尺度，再定求解工具及数据来源。 |
