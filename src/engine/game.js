@@ -4,11 +4,32 @@ const protocol = require('../shared/protocol');
 const { createShuffledDeck } = require('./deck');
 const { evaluateHand, compareScores } = require('./evaluator');
 
-const { ERROR_CODES, ACTION_TYPES, PHASES } = protocol;
+const { ERROR_CODES, ACTION_TYPES, PHASES, AVATARS, DEALER_AVATARS, AI_DIFFICULTIES } = protocol;
 const BETTING_PHASES = new Set([PHASES.PREFLOP, PHASES.FLOP, PHASES.TURN, PHASES.RIVER]);
+const VALID_AVATAR_IDS = new Set(AVATARS.map((a) => a.id));
+const VALID_DEALER_IDS = new Set(DEALER_AVATARS.map((d) => d.id));
+const VALID_DIFFICULTY_IDS = new Set(AI_DIFFICULTIES.map((d) => d.id));
 const MAX_LOG = 200;
 const VIEW_LOG = 60;
 const MAX_ACTION_IDS = 5000;
+
+function normalizeMaxSeats(raw) {
+  const n = Math.floor(Number(raw));
+  if (!Number.isFinite(n)) return protocol.DEFAULT_CONFIG.maxSeats;
+  return Math.max(2, Math.min(8, n));
+}
+
+function normalizeAvatar(raw, fallback = 'bear') {
+  return typeof raw === 'string' && VALID_AVATAR_IDS.has(raw) ? raw : fallback;
+}
+
+function normalizeDealerAvatar(raw, fallback = 'miku') {
+  return typeof raw === 'string' && VALID_DEALER_IDS.has(raw) ? raw : fallback;
+}
+
+function normalizeDifficulty(raw, fallback = 'standard') {
+  return typeof raw === 'string' && VALID_DIFFICULTY_IDS.has(raw) ? raw : fallback;
+}
 
 function fmtCards(cards) {
   return cards.map((c) => protocol.formatCard(c).display).join(' ');
@@ -32,7 +53,8 @@ class PokerEngine {
       smallBlind: config.smallBlind ?? protocol.DEFAULT_CONFIG.smallBlind,
       bigBlind: config.bigBlind ?? protocol.DEFAULT_CONFIG.bigBlind,
       startingStack: config.startingStack ?? protocol.DEFAULT_CONFIG.startingStack,
-      maxSeats: config.maxSeats ?? protocol.DEFAULT_CONFIG.maxSeats
+      maxSeats: normalizeMaxSeats(config.maxSeats ?? protocol.DEFAULT_CONFIG.maxSeats),
+      dealerAvatar: normalizeDealerAvatar(config.dealerAvatar ?? protocol.DEFAULT_CONFIG.dealerAvatar)
     };
     this.deckFactory = typeof options.deckFactory === 'function' ? options.deckFactory : null;
 
@@ -58,7 +80,7 @@ class PokerEngine {
 
   // ---------------------------------------------------------------- seating
 
-  addPlayer(seatIndex, { nickname, isHost = false } = {}) {
+  addPlayer(seatIndex, { nickname, isHost = false, isAI = false, aiDifficulty = null, avatar = 'bear' } = {}) {
     if (!Number.isInteger(seatIndex) || seatIndex < 0 || seatIndex >= this.seats.length) {
       throw new Error(`无效座位: ${seatIndex}`);
     }
@@ -67,6 +89,9 @@ class PokerEngine {
       seatIndex,
       nickname: nickname || `玩家${seatIndex + 1}`,
       isHost: !!isHost,
+      isAI: !!isAI,
+      aiDifficulty: isAI ? normalizeDifficulty(aiDifficulty, 'standard') : null,
+      avatar: normalizeAvatar(avatar, 'bear'),
       connected: true,
       stack: this.config.startingStack,
       streetBet: 0,
@@ -77,9 +102,36 @@ class PokerEngine {
       holeCards: null,
       lastAction: null,
       hasActed: false,
-      lastFullRaiseSeen: 0
+      lastFullRaiseSeen: 0,
+      _handVpip: false,
+      _handPfr: false,
+      stats: {
+        handsPlayed: 0,
+        vpipHands: 0,
+        pfrHands: 0,
+        facedBetCount: 0,
+        foldedToBetCount: 0
+      }
     };
     return this.seats[seatIndex];
+  }
+
+  setDealerAvatar(avatarId) {
+    if (typeof avatarId !== 'string' || !VALID_DEALER_IDS.has(avatarId)) {
+      return fail(ERROR_CODES.BAD_MESSAGE, `无效的荷官形象: ${avatarId}`);
+    }
+    this.config.dealerAvatar = avatarId;
+    return { ok: true, dealerAvatar: avatarId };
+  }
+
+  setPlayerAvatar(seatIndex, avatarId) {
+    const p = this.seats[seatIndex];
+    if (!p) return false;
+    if (typeof avatarId === 'string' && VALID_AVATAR_IDS.has(avatarId)) {
+      p.avatar = avatarId;
+      return true;
+    }
+    return false;
   }
 
   removePlayer(seatIndex) {
@@ -165,6 +217,9 @@ class PokerEngine {
       p.lastAction = null;
       p.hasActed = false;
       p.lastFullRaiseSeen = 0;
+      p._handVpip = false;
+      p._handPfr = false;
+      p.stats.handsPlayed += 1;
     }
     this.handStartStacks = {};
     for (const p of this.seats) if (p) this.handStartStacks[p.seatIndex] = p.stack;
@@ -318,7 +373,7 @@ class PokerEngine {
     const sorted = contributors.slice().sort((a, b) => b.totalCommitted - a.totalCommitted);
     const top = sorted[0];
     const excess = top.totalCommitted - sorted[1].totalCommitted;
-    if (excess > 0) {
+    if (excess > 0 && !top.folded) {
       top.totalCommitted -= excess;
       top.streetBet = Math.max(0, top.streetBet - excess);
       top.stack += excess;
@@ -477,6 +532,8 @@ class PokerEngine {
 
     const p = this.seats[seatIndex];
     const legal = this.computeLegalActions(seatIndex);
+    const facedBet = legal.callAmount > 0;
+    const isPreflop = this.phase === PHASES.PREFLOP;
     let logText;
 
     switch (actionType) {
@@ -538,6 +595,30 @@ class PokerEngine {
 
     p.hasActed = true;
     p.lastFullRaiseSeen = this.fullRaiseCount;
+    if (facedBet) {
+      p.stats.facedBetCount += 1;
+      if (actionType === ACTION_TYPES.FOLD) {
+        p.stats.foldedToBetCount += 1;
+      }
+    }
+    if (isPreflop) {
+      if (
+        actionType === ACTION_TYPES.CALL ||
+        actionType === ACTION_TYPES.BET ||
+        actionType === ACTION_TYPES.RAISE
+      ) {
+        if (!p._handVpip) {
+          p._handVpip = true;
+          p.stats.vpipHands += 1;
+        }
+      }
+      if (actionType === ACTION_TYPES.BET || actionType === ACTION_TYPES.RAISE) {
+        if (!p._handPfr) {
+          p._handPfr = true;
+          p.stats.pfrHands += 1;
+        }
+      }
+    }
     if (actionId) {
       this.processedActionIds.add(actionId);
       if (this.processedActionIds.size > MAX_ACTION_IDS) {
@@ -567,6 +648,10 @@ class PokerEngine {
         seatIndex: p.seatIndex,
         nickname: p.nickname,
         isHost: p.isHost,
+        isAI: !!p.isAI,
+        aiDifficulty: p.aiDifficulty || null,
+        avatar: p.avatar || 'bear',
+        stats: { ...p.stats },
         connected: p.connected,
         stack: p.stack,
         streetBet: p.streetBet,
@@ -586,6 +671,7 @@ class PokerEngine {
       inviteText: meta.inviteText ?? null,
       ...meta,
       config: { ...this.config },
+      dealerAvatar: this.config.dealerAvatar,
       handId: this.handId,
       phase: this.phase,
       buttonSeat: this.buttonSeat,

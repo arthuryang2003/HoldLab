@@ -39,6 +39,7 @@
     JOIN: 'join',
     START_HAND: 'start_hand',
     ACTION: 'action',
+    SET_DEALER: 'set_dealer',
     PING: 'ping'
   });
 
@@ -70,8 +71,39 @@
     smallBlind: 10,
     bigBlind: 20,
     startingStack: 2000,
-    maxSeats: 2
+    maxSeats: 2,
+    dealerAvatar: 'miku'
   });
+
+  const AVATARS = Object.freeze([
+    { id: 'bear', name: '布偶熊', emoji: '🐻', color: '#c68642' },
+    { id: 'shark', name: '波波鲨', emoji: '🦈', color: '#4da6d6' },
+    { id: 'lion', name: '毛球狮', emoji: '🦁', color: '#e6a23c' },
+    { id: 'shiba', name: '招财柴', emoji: '🐕', color: '#d9914c' },
+    { id: 'fox', name: '九尾狐', emoji: '🦊', color: '#e87a4a' },
+    { id: 'rabbit', name: '团子兔', emoji: '🐰', color: '#f2a6c2' }
+  ].map((item) => Object.freeze(item)));
+
+  const DEALER_AVATARS = Object.freeze([
+    { id: 'miku', name: '苍音（双马尾歌姬风）', accent: '#39c5bb', subtitle: '青葱双马尾 · 活力发牌娘' },
+    { id: 'sakura', name: '樱咲（和服少女风）', accent: '#f48fb1', subtitle: '绯樱振袖 · 雀魂风荷官' },
+    { id: 'yuki', name: '白雪（猫耳女仆风）', accent: '#90caf9', subtitle: '银发猫耳 · 优雅侍者' }
+  ].map((item) => Object.freeze(item)));
+
+  const AI_DIFFICULTIES = Object.freeze([
+    { id: 'beginner', name: '入门' },
+    { id: 'standard', name: '标准' },
+    { id: 'advanced', name: '进阶' }
+  ].map((item) => Object.freeze(item)));
+
+  const PLAYER_TAGS = Object.freeze([
+    { id: 'tag', label: '紧凶 TAG', color: '#e74c3c' },
+    { id: 'lag', label: '松凶 LAG', color: '#e67e22' },
+    { id: 'station', label: '跟注站', color: '#3498db' },
+    { id: 'rock', label: '岩石紧弱', color: '#7f8c8d' },
+    { id: 'maniac', label: '疯狂浪打', color: '#9b59b6' },
+    { id: 'fish', label: '娱乐玩家', color: '#2ecc71' }
+  ].map((item) => Object.freeze(item)));
 
   const DEFAULT_PORT = 37890;
 
@@ -206,6 +238,10 @@
     SUIT_COLORS,
     DEFAULT_CONFIG,
     DEFAULT_PORT,
+    AVATARS,
+    DEALER_AVATARS,
+    AI_DIFFICULTIES,
+    PLAYER_TAGS,
     formatCard,
     computePotOdds,
     computeBetPreview,

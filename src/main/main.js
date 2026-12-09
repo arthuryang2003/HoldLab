@@ -37,6 +37,12 @@ function registerIpc() {
       bigBlind: Number(o.bigBlind) || 20,
       startingStack: Number(o.startingStack) || 2000
     };
+    if (o.maxSeats !== undefined) config.maxSeats = Number(o.maxSeats);
+    if (o.aiCount !== undefined) config.aiCount = Number(o.aiCount);
+    if (o.aiDifficulty !== undefined) config.aiDifficulty = o.aiDifficulty;
+    if (o.dealerAvatar !== undefined) config.dealerAvatar = o.dealerAvatar;
+    if (o.autoStart !== undefined) config.autoStart = Boolean(o.autoStart);
+    if (o.aiDelayMs !== undefined) config.aiDelayMs = Number(o.aiDelayMs);
     if (o.roomCode) config.roomCode = o.roomCode;
     const r = new RoomServer(config);
     const info = await r.start();
