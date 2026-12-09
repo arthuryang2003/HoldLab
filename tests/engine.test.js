@@ -763,20 +763,23 @@ test('short stack may shove below the first full raise target after a short big 
   assert.equal(engine.fullRaiseCount, 0);
 });
 
-test('quick pot ratios keep legal raw amounts and reserve the maximum for all-in', () => {
-  const legal = { canRaise: true, minTargetStreetBet: 40, maxTargetStreetBet: 200 };
-  const twoThirds = { id: 'two_thirds', label: '2/3 池', target: 40 };
+test('quick pot ratios use the pot after calling and reserve the maximum for all-in', () => {
+  const legal = { canRaise: true, callAmount: 20, minTargetStreetBet: 40, maxTargetStreetBet: 200 };
+  const half = { id: 'half', label: '半池', target: 45 };
+  const twoThirds = { id: 'two_thirds', label: '2/3 池', target: 53 };
   const allIn = (target) => ({ id: 'allin', label: '全下', target });
+
+  // A player with no chips in this street faces 10/20 blinds.
   assert.deepEqual(protocol.computeQuickBetTargets(legal, 30, 20), [
-    twoThirds, { id: 'pot', label: '满池', target: 50 }, allIn(200)
+    half, twoThirds, { id: 'pot', label: '满池', target: 70 }, allIn(200)
   ]);
   assert.deepEqual(protocol.computeQuickBetTargets({ ...legal, maxTargetStreetBet: 45 }, 30, 20), [
-    twoThirds, allIn(45)
+    allIn(45)
   ]);
-  assert.deepEqual(protocol.computeQuickBetTargets({ ...legal, maxTargetStreetBet: 50 }, 30, 20), [
-    twoThirds, allIn(50)
+  assert.deepEqual(protocol.computeQuickBetTargets({ ...legal, maxTargetStreetBet: 70 }, 30, 20), [
+    half, twoThirds, allIn(70)
   ]);
-  assert.deepEqual(protocol.computeQuickBetTargets({ ...legal, minTargetStreetBet: 21 }, 2, 20), [
+  assert.deepEqual(protocol.computeQuickBetTargets({ ...legal, callAmount: 0, minTargetStreetBet: 21 }, 2, 20), [
     { id: 'third', label: '1/3 池', target: 21 }, { id: 'pot', label: '满池', target: 22 }, allIn(200)
   ]);
 });

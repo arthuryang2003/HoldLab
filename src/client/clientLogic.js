@@ -75,26 +75,7 @@
   }
 
   function computeRaisePopoverTargets(legalActions, pot, currentBet) {
-    if (!legalActions || (!legalActions.canBet && !legalActions.canRaise)) return [];
-
-    const potAfterCall = (Number(pot) || 0) + (legalActions.callAmount || 0);
-    const base = Math.max(currentBet || 0, legalActions.myStreetBet || 0);
-    const allIn = legalActions.maxTargetStreetBet;
-    const seen = new Set();
-    const targets = [];
-    for (const [id, label, fraction] of [
-      ['third', '1/3 池', 1 / 3],
-      ['half', '半池', 1 / 2],
-      ['two_thirds', '2/3 池', 2 / 3],
-      ['pot', '满池', 1]
-    ]) {
-      const target = Math.round(base + potAfterCall * fraction);
-      if (!(target >= legalActions.minTargetStreetBet && target < allIn) || seen.has(target)) continue;
-      seen.add(target);
-      targets.push({ id, label, target });
-    }
-    targets.push({ id: 'allin', label: '全下', target: allIn });
-    return targets;
+    return protocol.computeQuickBetTargets(legalActions, pot, currentBet);
   }
 
   function seatName(view, seatIndex) {

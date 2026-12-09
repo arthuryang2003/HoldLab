@@ -221,6 +221,9 @@
     coachContent: $('coach-content'),
     btnToggleSidebar: $('btn-toggle-sidebar'),
     btnLeave: $('btn-leave'),
+    leaveConfirmModal: $('leave-confirm-modal'),
+    btnLeaveCancel: $('btn-leave-cancel'),
+    btnLeaveConfirm: $('btn-leave-confirm'),
 
     stageWrap: $('stage-wrap'),
     scene3dMount: $('scene3d-mount'),
@@ -245,6 +248,7 @@
     btnCloseRaise: $('btn-close-raise'),
     raisePopover: $('raise-popover'),
     raiseJar: $('raise-jar'),
+    raiseLegalRange: $('raise-legal-range'),
     quickBets: $('quick-bets'),
     betInput: $('bet-input'),
     previewMain: $('preview-main'),
@@ -521,10 +525,18 @@
 
   function placeOpponent(slot, point, area, obstacles) {
     const gap = 8;
-    const halfWidth = slot.offsetWidth / 2;
-    const halfHeight = slot.offsetHeight / 2;
-    const xs = [point.x];
-    const ys = [point.y];
+    const card = slot.firstElementChild;
+    const bubble = card?.querySelector('.action-bubble');
+    const left = Math.min(0, bubble?.offsetLeft ?? 0);
+    const right = Math.max(slot.offsetWidth, (bubble?.offsetLeft ?? 0) + (bubble?.offsetWidth ?? 0));
+    const above = Math.max(0, -(bubble?.offsetTop ?? 0));
+    const halfWidth = (right - left) / 2;
+    const halfHeight = (slot.offsetHeight + above) / 2;
+    const shiftX = (left + right - slot.offsetWidth) / 2;
+    const shiftY = -above / 2;
+    const preferred = { x: point.x + shiftX, y: point.y + shiftY };
+    const xs = [preferred.x];
+    const ys = [preferred.y];
     for (const { left, right, top, bottom } of obstacles) {
       xs.push(left - halfWidth - gap, right + halfWidth + gap);
       ys.push(top - halfHeight - gap, bottom + halfHeight + gap);
@@ -543,7 +555,7 @@
           const dy = Math.min(y + halfHeight + gap, box.bottom) - Math.max(y - halfHeight - gap, box.top);
           overlap += Math.max(0, dx) * Math.max(0, dy) * (box.weight ?? 1);
         }
-        const distance = (x - point.x) ** 2 + (y - point.y) ** 2;
+        const distance = (x - preferred.x) ** 2 + (y - preferred.y) ** 2;
         if (overlap < bestOverlap || (overlap === bestOverlap && distance < bestDistance)) {
           best = { x, y };
           bestOverlap = overlap;
@@ -551,8 +563,8 @@
         }
       }
     }
-    slot.style.setProperty('--seat-x', `${best.x}px`);
-    slot.style.setProperty('--seat-y', `${best.y}px`);
+    slot.style.setProperty('--seat-x', `${best.x - shiftX}px`);
+    slot.style.setProperty('--seat-y', `${best.y - shiftY}px`);
     obstacles.push({
       left: best.x - halfWidth, right: best.x + halfWidth,
       top: best.y - halfHeight, bottom: best.y + halfHeight
@@ -687,6 +699,25 @@
     const actionBounds = layoutStageActions(width, height, actionEdge, handBounds);
     layoutWaitingCta(width, height, actionEdge, ownBounds);
     const potBounds = stageBounds(pot, stage);
+    const slots = Array.from(el.opponents.children);
+    const positions = logic.getOpponentArcPositions(slots.length);
+    const avatarBounds = slots.map((slot) => {
+      const anchor = anchors?.seats?.[slot.dataset.seatIndex];
+      if (!visibleAnchor(anchor)) return null;
+      // The scene projects the upper part of each avatar. Reserve the body below it.
+      const scale = Math.min(height, width * 0.9);
+      const halfWidth = scale * 0.075;
+      return { x: anchor.x, left: anchor.x - halfWidth, right: anchor.x + halfWidth,
+        top: anchor.y - scale * 0.065, bottom: anchor.y + scale * 0.16 };
+    });
+    if (!el.coachPanel.hidden) {
+      const coachRight = actionEdge + el.coachPanel.offsetWidth;
+      const available = avatarBounds.reduce((limit, avatar) => {
+        if (!avatar || avatar.left >= coachRight + edge || avatar.right <= actionEdge) return limit;
+        return Math.min(limit, height - actionEdge - avatar.bottom - edge);
+      }, 290);
+      el.coachPanel.style.setProperty('--coach-clearance', `${Math.max(48, available)}px`);
+    }
     const obstacles = [stageBounds(el.coachPanel, stage), stageBounds(el.board, stage),
       stageBounds(el.showdownBanner, stage), stageBounds(el.dealerSpeech, stage),
       stageBounds(el.waitingCta, stage), ownBounds, actionBounds, potBounds]
@@ -698,15 +729,18 @@
       obstacles.push({ left: dealerX - dealerHalfWidth, right: dealerX + dealerHalfWidth,
         top, bottom: potBounds.top, weight: 4 });
     }
+    for (const avatar of avatarBounds) {
+      if (avatar) obstacles.push({ ...avatar, weight: 16 });
+    }
 
-    const slots = Array.from(el.opponents.children);
-    const positions = logic.getOpponentArcPositions(slots.length);
     const area = { width, top, bottom: height - edge };
     slots.forEach((slot, index) => {
-      const anchor = anchors?.seats?.[slot.dataset.seatIndex];
+      const avatar = avatarBounds[index];
       const position = positions[index];
-      const point = visibleAnchor(anchor)
-        ? { x: anchor.x + (anchor.x < width / 2 ? -18 : 18), y: anchor.y + 12 }
+      const bubble = slot.querySelector('.action-bubble');
+      const point = avatar
+        ? { x: avatar.x + (avatar.x < width / 2 ? -14 : 14),
+          y: avatar.bottom + edge + slot.offsetHeight / 2 + Math.max(0, -(bubble?.offsetTop ?? 0)) }
         : { x: width * position.left / 100, y: height * position.top / 100 };
       placeOpponent(slot, point, area, obstacles);
     });
@@ -874,30 +908,28 @@
   }
 
   function renderActionBubble(seat, action) {
-    const { type, isAllIn, isReRaise, label } = action;
-    let text = String(seat.lastAction || '').trim();
-    if (type === 'raise') {
-      if (!text.includes('加注')) text = seat.streetBet > 0 ? `加注到 ${seat.streetBet}` : '加注';
-      if (isReRaise && !text.includes('再加注')) text = text.replace('加注', '再加注');
-      if (isAllIn && !text.includes('全下')) text += '（全下）';
-    } else if (isAllIn && !text.includes('全下')) {
-      text = label || '全下';
-    } else if (!text) {
-      text = label || { fold: '弃牌', check: '过牌' }[type];
-    }
+    const { type, isAllIn, isReRaise } = action;
+    const lastAction = String(seat.lastAction || '').trim();
+    const lastAmount = lastAction.match(/\d+/)?.[0];
+    const streetAmount = seat.streetBet > 0 ? seat.streetBet : lastAmount;
+    const kind = isAllIn ? 'allin' : isReRaise ? 'reraise' : type;
+    const prefix = {
+      allin: '🔥 全下', bet: '下注', raise: '▲ 加注到', reraise: '▲▲ 再加注到'
+    }[kind];
+    let text = lastAction;
+    if (prefix) text = streetAmount ? `${prefix} ${streetAmount}` : prefix;
+    else if (kind === 'call') text = lastAmount || streetAmount ? `跟注 ${lastAmount || streetAmount}` : '跟注';
+    else if (kind === 'check') text = '✓ 过牌';
+    else if (kind === 'fold') text = '弃牌';
     if (!text) return null;
 
-    const bubble = createEl('div', 'action-bubble', text);
-    if (type) bubble.classList.add(type === 'check' ? 'call' : type);
-    if (isAllIn) bubble.classList.add('allin');
-    if (isReRaise) bubble.classList.add('reraise');
-    return bubble;
+    return createEl('div', kind ? `action-bubble ${kind}` : 'action-bubble', text);
   }
 
   function renderSeatCard(seat, view, isMe) {
     const classes = ['seat-card'];
     if (isMe) classes.push('me');
-    else classes.push('clickable');
+    else classes.push('clickable', 'is-opponent');
     if (view && view.actingSeat === seat.seatIndex) classes.push('acting');
     if (seat.folded) classes.push('folded');
     const action = logic.describeSeatAction(seat);
@@ -912,47 +944,46 @@
     const bubble = renderActionBubble(seat, action);
     if (bubble) card.appendChild(bubble);
 
-    const av = avatarInfo(seat.avatar, seat.seatIndex);
-    const infoCol = createEl('div', 'seat-identity');
-
-    // Top row: avatar + name + stack
-    const topRow = createEl('div', 'seat-top-row');
-    const avCircle = createEl('div', 'avatar-circle', av.emoji);
-    avCircle.setAttribute('aria-label', av.name);
-    topRow.appendChild(avCircle);
-
     const nameLine = createEl('div', 'seat-name-line');
     nameLine.appendChild(createEl('span', 'seat-name', seat.nickname || `座位 ${seat.seatIndex + 1}`));
     if (seat.isButton) {
-      nameLine.appendChild(createEl('span', 'tag button', '庄'));
+      const dealer = createEl('span', isMe ? 'tag button' : 'dealer-dot', isMe ? '庄' : 'D');
+      dealer.setAttribute('aria-label', '庄家');
+      nameLine.appendChild(dealer);
     }
-    if (seat.isAI) {
-      const diffTxt = difficultyLabel(seat.aiDifficulty);
-      nameLine.appendChild(createEl('span', 'tag ai', diffTxt ? `${diffTxt}AI` : 'AI'));
-    }
-    infoCol.appendChild(nameLine);
 
-    const stackLine = createEl('div', 'seat-stack-line');
-    stackLine.appendChild(createEl('span', 'seat-stack', `🪙 ${seat.stack}`));
-    if (action.label) {
-      const pill = createEl('span', 'seat-bet-pill', action.label);
+    const topRow = createEl('div', 'seat-top-row');
+    const stack = createEl('span', 'seat-stack', `🪙 ${seat.stack}`);
+    const pill = action.label ? createEl('span', 'seat-bet-pill', action.label) : null;
+    if (pill) {
       const kind = action.isAllIn ? 'allin' : action.type;
       if (kind) pill.classList.add(`is-${kind}`);
-      stackLine.appendChild(pill);
-    }
-    infoCol.appendChild(stackLine);
-
-    topRow.appendChild(infoCol);
-
-    // Status & player tag row
-    const metaRow = createEl('div', 'seat-meta-row');
-    const statusTags = logic.describeSeatTags(seat);
-    for (const t of statusTags) {
-      if (!isMe && t.kind === 'online' && seat.isAI) continue;
-      metaRow.appendChild(createEl('span', `tag ${t.kind}`, t.text));
     }
 
-    if (!isMe) {
+    if (isMe) {
+      const av = avatarInfo(seat.avatar, seat.seatIndex);
+      const avCircle = createEl('div', 'avatar-circle', av.emoji);
+      avCircle.setAttribute('aria-label', av.name);
+      if (seat.isAI) {
+        const difficulty = difficultyLabel(seat.aiDifficulty);
+        nameLine.appendChild(createEl('span', 'tag ai', difficulty ? `${difficulty}AI` : 'AI'));
+      }
+      const infoCol = createEl('div', 'seat-identity');
+      const stackLine = createEl('div', 'seat-stack-line');
+      stackLine.appendChild(stack);
+      if (pill) stackLine.appendChild(pill);
+      infoCol.append(nameLine, stackLine);
+      topRow.append(avCircle, infoCol);
+
+      const plaque = createEl('div', 'seat-identity my-plaque');
+      const metaRow = createEl('div', 'seat-meta-row');
+      for (const tag of logic.describeSeatTags(seat)) {
+        metaRow.appendChild(createEl('span', `tag ${tag.kind}`, tag.text));
+      }
+      plaque.appendChild(topRow);
+      if (metaRow.childNodes.length) plaque.appendChild(metaRow);
+      card.appendChild(plaque);
+    } else {
       const key = playerTagKey(seat);
       const saved = state.playerTags[key];
       const tagDef = saved && saved.tagId ? PLAYER_TAG_MAP.get(saved.tagId) : null;
@@ -962,19 +993,12 @@
         tagDef ? tagDef.label : '+ 标签'
       );
       tagBtn.type = 'button';
-      if (saved && saved.note) {
-        tagBtn.title = `备注：${saved.note}`;
-      }
       tagBtn.addEventListener('click', (ev) => {
         ev.stopPropagation();
         openTagModal(seat.seatIndex);
       });
-      metaRow.appendChild(tagBtn);
-
-      const formattedStats = logic.formatPlayerStats(seat.stats);
-      if (formattedStats.compactText) {
-        metaRow.appendChild(createEl('span', 'seat-stat-mini', formattedStats.compactText));
-      }
+      topRow.append(nameLine, stack, tagBtn);
+      card.appendChild(topRow);
     }
 
     // Cards wrap
@@ -995,15 +1019,10 @@
     }
 
     if (isMe) {
-      const leftBlock = createEl('div', 'seat-identity my-plaque');
-      leftBlock.appendChild(topRow);
-      if (metaRow.childNodes.length) leftBlock.appendChild(metaRow);
-      card.appendChild(leftBlock);
       if (cardsWrap.childNodes.length) card.appendChild(cardsWrap);
-    } else {
-      card.appendChild(topRow);
+    } else if (pill || cardsWrap.childNodes.length) {
       const bottomRow = createEl('div', 'seat-cards-row');
-      bottomRow.appendChild(metaRow);
+      if (pill) bottomRow.appendChild(pill);
       if (cardsWrap.childNodes.length) bottomRow.appendChild(cardsWrap);
       card.appendChild(bottomRow);
     }
@@ -1040,6 +1059,23 @@
     if (restoreFocus) el.btnOpenRaise.focus();
   }
 
+  function jarCurve(min, max) {
+    const mid = Math.min(max, Math.max(min, min + 3 * (state.view.pot || 0)));
+    // Map 65% of the jar to mid with a smooth curve that has a closed-form inverse.
+    return mid > min && mid < max ? (0.65 * (max - mid)) / (0.35 * (mid - min)) : 1;
+  }
+
+  function jarStep() {
+    return Math.max(1, state.view.config?.smallBlind || 1);
+  }
+
+  function stepJarTarget(direction) {
+    const step = jarStep();
+    const units = state.betTarget / step;
+    const next = direction > 0 ? Math.floor(units) + 1 : Math.ceil(units) - 1;
+    applyBetTarget(next * step);
+  }
+
   function updateSizingPreview(legalActions) {
     const preview = protocol.computeBetPreview(legalActions, state.betRaw);
     el.previewMain.textContent = preview.valid ? preview.buttonText : '金额无效';
@@ -1050,7 +1086,10 @@
     const max = legalActions.maxTargetStreetBet;
     const value = logic.clampTarget(legalActions, state.betRaw);
     const slots = el.raiseJar.children;
-    const litCount = min === max ? slots.length : Math.round(1 + (slots.length - 1) * (value - min) / (max - min));
+    const ratio = min === max ? 1 : (value - min) / (max - min);
+    const curve = jarCurve(min, max);
+    const fraction = (curve * ratio) / (1 - ratio + curve * ratio);
+    const litCount = Math.round(1 + (slots.length - 1) * fraction);
     for (let index = 0; index < slots.length; index += 1) {
       slots[index].classList.toggle('lit', index < litCount);
     }
@@ -1089,6 +1128,8 @@
     el.btnCheckCall.textContent = derived.checkCall.text;
     el.btnCheckCall.disabled = !derived.checkCall.enabled;
     el.btnCheckCall.dataset.actionType = derived.checkCall.actionType || '';
+    el.btnCheckCall.classList.toggle('is-call', derived.checkCall.actionType === 'call');
+    el.btnCheckCall.classList.toggle('is-check', derived.checkCall.actionType === 'check');
     el.potOdds.textContent = derived.potOddsText || '';
     el.btnOpenRaise.hidden = !canSize;
     if (turnChanged || !canSize) setRaiseOpen(false);
@@ -1097,6 +1138,8 @@
     const legalActions = view.legalActions;
     el.btnOpenRaise.textContent = legalActions.canRaise ? '加注' : '下注';
     el.btnConfirm.textContent = legalActions.canRaise ? '确认加注' : '确认下注';
+    const minimumLabel = legalActions.canRaise ? '最低加注到' : '最低下注';
+    el.raiseLegalRange.textContent = `${minimumLabel} ${derived.slider.min} · 全下 ${derived.slider.max}`;
     el.betInput.min = derived.slider.min;
     el.betInput.max = derived.slider.max;
     el.betInput.step = derived.slider.step;
@@ -1126,10 +1169,20 @@
   function moveJarPointer(event) {
     if (event.pointerId !== state.jarPointer || !state.raiseOpen) return;
     const { minTargetStreetBet: min, maxTargetStreetBet: max } = state.view.legalActions;
-    const bounds = el.raiseJar.getBoundingClientRect();
-    if (!bounds.height) return;
-    const fraction = (bounds.bottom - event.clientY) / bounds.height;
-    applyBetTarget(Math.round(min + fraction * (max - min)));
+    const low = el.raiseJar.firstElementChild.getBoundingClientRect();
+    const high = el.raiseJar.lastElementChild.getBoundingClientRect();
+    const bottom = low.top + low.height / 2;
+    const top = high.top + high.height / 2;
+    if (bottom <= top) return;
+    if (event.clientY >= bottom) return applyBetTarget(min);
+    if (event.clientY <= top) return applyBetTarget(max);
+
+    const fraction = (bottom - event.clientY) / (bottom - top);
+    const curve = jarCurve(min, max);
+    const ratio = fraction / (fraction + curve * (1 - fraction));
+    const target = min + (max - min) * ratio;
+    const step = jarStep();
+    applyBetTarget(Math.round(target / step) * step);
   }
 
   function bindRaiseControls() {
@@ -1160,15 +1213,7 @@
       el.raiseJar.focus();
       el.raiseJar.setPointerCapture(event.pointerId);
       state.jarPointer = event.pointerId;
-
-      const slots = Array.from(el.raiseJar.children);
-      const index = slots.indexOf(event.target.closest('.jar-coin-slot'));
-      if (index === -1) {
-        moveJarPointer(event);
-      } else {
-        const { minTargetStreetBet: min, maxTargetStreetBet: max } = state.view.legalActions;
-        applyBetTarget(Math.round(min + (max - min) * index / (slots.length - 1)));
-      }
+      moveJarPointer(event);
     });
     el.raiseJar.addEventListener('pointermove', moveJarPointer);
     const endJarPointer = (event) => {
@@ -1181,23 +1226,17 @@
     el.raiseJar.addEventListener('wheel', (event) => {
       if (!state.raiseOpen || !event.deltaY) return;
       event.preventDefault();
-      const step = state.view.config?.bigBlind || 1;
-      applyBetTarget(state.betTarget - Math.sign(event.deltaY) * step);
+      stepJarTarget(-Math.sign(event.deltaY));
     }, { passive: false });
     el.raiseJar.addEventListener('keydown', (event) => {
       const legalActions = state.view?.legalActions;
       if (!state.raiseOpen || !legalActions) return;
-      const targets = {
-        ArrowUp: state.betTarget + 1,
-        ArrowRight: state.betTarget + 1,
-        ArrowDown: state.betTarget - 1,
-        ArrowLeft: state.betTarget - 1,
-        Home: legalActions.minTargetStreetBet,
-        End: legalActions.maxTargetStreetBet
-      };
-      if (!Object.hasOwn(targets, event.key)) return;
+      const steps = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 };
+      if (!Object.hasOwn(steps, event.key) && event.key !== 'Home' && event.key !== 'End') return;
       event.preventDefault();
-      applyBetTarget(targets[event.key]);
+      if (event.key === 'Home') applyBetTarget(legalActions.minTargetStreetBet);
+      else if (event.key === 'End') applyBetTarget(legalActions.maxTargetStreetBet);
+      else stepJarTarget(steps[event.key]);
     });
   }
 
@@ -1956,6 +1995,13 @@
     });
   }
 
+  function setLeaveConfirmOpen(open, restoreFocus = false) {
+    setOverlayOpen(el.leaveConfirmModal, open);
+    el.tableScreen.inert = open;
+    if (open) el.btnLeaveCancel.focus();
+    else if (restoreFocus) el.btnLeave.focus();
+  }
+
   async function leaveToLobby() {
     const wasHost = state.isHost;
     closeWs();
@@ -1995,7 +2041,20 @@
   if (el.formAi) el.formAi.addEventListener('submit', handleAiQuickStart);
   if (el.formCreate) el.formCreate.addEventListener('submit', handleCreateSubmit);
   if (el.formJoin) el.formJoin.addEventListener('submit', handleJoinSubmit);
-  if (el.btnLeave) el.btnLeave.addEventListener('click', leaveToLobby);
+  el.btnLeave.addEventListener('click', () => setLeaveConfirmOpen(true));
+  el.btnLeaveCancel.addEventListener('click', () => setLeaveConfirmOpen(false, true));
+  el.btnLeaveConfirm.addEventListener('click', () => {
+    setLeaveConfirmOpen(false);
+    leaveToLobby();
+  });
+  el.leaveConfirmModal.addEventListener('click', (event) => {
+    if (event.target === el.leaveConfirmModal) setLeaveConfirmOpen(false, true);
+  });
+  el.leaveConfirmModal.addEventListener('keydown', (event) => {
+    if (event.key !== 'Tab') return;
+    event.preventDefault();
+    (document.activeElement === el.btnLeaveCancel ? el.btnLeaveConfirm : el.btnLeaveCancel).focus();
+  });
 
   if (el.btnReconnect) {
     el.btnReconnect.addEventListener('click', () => {
@@ -2071,7 +2130,9 @@
 
   window.addEventListener('keydown', (ev) => {
     if (ev.key !== 'Escape') return;
-    if (!el.tagModal.hidden) {
+    if (!el.leaveConfirmModal.hidden) {
+      setLeaveConfirmOpen(false, true);
+    } else if (!el.tagModal.hidden) {
       closeTagModal();
     } else if (state.raiseOpen) {
       setRaiseOpen(false, true);

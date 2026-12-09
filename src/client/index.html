@@ -13,7 +13,7 @@
     <div class="lobby-backdrop-decor" aria-hidden="true"></div>
 
     <header class="brand">
-      <div class="brand-badge">HoldLab v0.5 · 上海外滩 3D 私人扑克室</div>
+      <div class="brand-badge">HoldLab v0.6 · 上海外滩 3D 私人扑克室</div>
       <h1>HoldLab · 德州扑克</h1>
       <p>上海外滩私人扑克室 · AI 实战与策略教学</p>
     </header>
@@ -196,7 +196,7 @@
 
         <footer id="action-bar" class="action-bar" aria-label="牌桌行动" hidden>
           <button type="button" class="btn danger" id="btn-fold">弃牌</button>
-          <button type="button" class="btn jade" id="btn-checkcall">过牌</button>
+          <button type="button" class="btn is-check" id="btn-checkcall">过牌</button>
           <div id="pot-odds" class="pot-odds"></div>
           <button type="button" class="btn gold-btn" id="btn-open-raise" aria-controls="raise-popover" aria-expanded="false">下注</button>
 
@@ -208,6 +208,7 @@
               </div>
               <button type="button" class="icon-close" id="btn-close-raise" aria-label="收起下注面板">×</button>
             </div>
+            <div id="raise-legal-range" class="raise-legal-range"></div>
             <div class="raise-body">
               <div id="quick-bets" class="quick-bets" aria-label="快捷下注"></div>
               <div id="raise-jar" class="raise-jar" role="slider" tabindex="0" aria-label="筹码罐，调节下注目标" aria-orientation="vertical" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"></div>
@@ -284,6 +285,16 @@
         <span class="spacer"></span>
         <button type="button" class="btn ghost" id="btn-tag-cancel">取消</button>
         <button type="button" class="btn champagne" id="btn-tag-save">保存标签</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="leave-confirm-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="leave-confirm-title">
+    <div class="modal-card leave-confirm-card">
+      <h3 id="leave-confirm-title">确定要返回大厅吗？当前牌局连接将关闭。</h3>
+      <div class="modal-actions">
+        <button type="button" class="btn ghost" id="btn-leave-cancel">继续打牌</button>
+        <button type="button" class="btn gold-btn" id="btn-leave-confirm">确认返回大厅</button>
       </div>
     </div>
   </div>

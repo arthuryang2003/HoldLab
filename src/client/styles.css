@@ -674,8 +674,7 @@ input[type="range"] {
 /* ==================== 3D 舞台与叠加 HUD ==================== */
 
 .stage-wrap {
-  --overlay-edge: 12px;
-  --coach-width: min(238px, 23%);
+  --overlay-edge: 18px;
   position: relative;
   container-type: inline-size;
   flex: 1 1 auto;
@@ -683,18 +682,6 @@ input[type="range"] {
   overflow: hidden;
   background:
     radial-gradient(ellipse at 50% 44%, #21483f 0%, #132d2b 45%, #0c111a 100%);
-}
-
-.stage-wrap:has(.coach-panel.is-open) .board {
-  gap: 6px;
-  min-height: 74px;
-  padding-inline: 7px;
-}
-
-.stage-wrap:has(.coach-panel.is-open) .board .playing-card {
-  width: clamp(28px, 4vw, 54px);
-  height: clamp(40px, 5.6vw, 76px);
-  font-size: clamp(12px, 1.7vw, 21px);
 }
 
 .scene3d-mount {
@@ -752,6 +739,54 @@ input[type="range"] {
   padding: 6px 9px;
   background: linear-gradient(160deg, rgba(31, 27, 22, 0.96), rgba(15, 15, 18, 0.94));
   border-width: 1px;
+}
+
+.opponent-slot .seat-card.is-opponent {
+  min-width: 0;
+  max-width: min(210px, 70cqw);
+  gap: 4px;
+  padding: 4px 6px;
+}
+
+.is-opponent .seat-top-row {
+  flex-wrap: wrap;
+  gap: 3px 6px;
+}
+
+.is-opponent .seat-name-line {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.is-opponent .seat-name {
+  font-size: 13px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.is-opponent .seat-stack {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.is-opponent .player-tag-btn {
+  padding: 0 4px;
+  min-height: 18px;
+}
+
+.dealer-dot {
+  flex: 0 0 auto;
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border: 1px solid #fff0be;
+  border-radius: 50%;
+  background: #e7be60;
+  color: #331e09;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1;
 }
 
 .opponent-slot .seat-meta-row {
@@ -1010,15 +1045,15 @@ input[type="range"] {
 /* 动作飘字气泡 */
 .action-bubble {
   position: absolute;
-  top: -26px;
-  right: 8px;
-  padding: 3px 10px;
+  bottom: calc(100% + 4px);
+  right: 4px;
+  padding: 6px 14px;
   border-radius: var(--radius-pill);
   background: linear-gradient(180deg, #fffdf7 0%, #ffefc9 100%);
   border: 1.5px solid var(--gold);
   color: #4f2d0a;
-  font-size: 11.5px;
-  font-weight: 900;
+  font-size: 15px;
+  font-weight: 800;
   white-space: nowrap;
   box-shadow: 0 4px 12px rgba(24, 12, 38, 0.32);
   animation: bubblePop 0.24s cubic-bezier(0.22, 1.35, 0.36, 1);
@@ -1026,38 +1061,47 @@ input[type="range"] {
   z-index: 9;
 }
 
-.action-bubble.raise {
-  background: linear-gradient(140deg, #a14634, #7b1e29 70%);
-  border-color: #ffc677;
-  color: #fff0cb;
-}
-
-.action-bubble.allin:not(.raise) {
-  background: linear-gradient(180deg, #843853 0%, #572739 100%);
-  border-color: #ffe066;
+.action-bubble.check {
+  background: linear-gradient(180deg, #2c8668, #1a5849);
+  border-color: #82d0ad;
   color: #fff;
-}
-
-.action-bubble.raise.reraise {
-  background: linear-gradient(135deg, #a74f28, #8e1328 64%, #5e1422);
-  border-color: #ffdf8c;
-  box-shadow: 0 0 11px rgba(255, 133, 72, 0.57);
-}
-
-.action-bubble.raise.allin {
-  border-color: #ffe066;
 }
 
 .action-bubble.call {
-  background: linear-gradient(180deg, #2c8c71 0%, #256451 100%);
-  border-color: #74bfa7;
+  background: linear-gradient(180deg, #3876aa, #224975);
+  border-color: #9cc8ee;
   color: #fff;
 }
 
+.action-bubble.bet {
+  background: linear-gradient(180deg, #fff0ab, #e6b854);
+  border-color: #fff0bd;
+  color: #4b2a08;
+}
+
+.action-bubble.raise {
+  background: linear-gradient(140deg, #b9652b, #824018);
+  border-color: #ffbc73;
+  color: #fff6db;
+}
+
+.action-bubble.reraise {
+  background: linear-gradient(135deg, #a44438, #7e1729 66%, #5e1422);
+  border-color: #ffa279;
+  box-shadow: 0 0 11px rgba(255, 133, 72, 0.57);
+  color: #fff0cb;
+}
+
+.action-bubble.allin {
+  background: linear-gradient(180deg, #843853, #572739);
+  border-color: #ffe066;
+  color: #fff5fc;
+}
+
 .action-bubble.fold {
-  background: rgba(74, 62, 92, 0.88);
-  border-color: rgba(206, 194, 224, 0.45);
-  color: #e6dcf2;
+  background: #424956;
+  border-color: #8d96a8;
+  color: #f1f2f5;
 }
 
 @keyframes bubblePop {
@@ -1506,8 +1550,28 @@ input[type="range"] {
 }
 
 .action-bar > .btn {
-  min-width: 67px;
-  min-height: 33px;
+  min-width: clamp(108px, 12cqw, 126px);
+  min-height: 54px;
+  font-size: 16px;
+  font-weight: 800;
+}
+
+.action-bar > .btn.danger {
+  background: linear-gradient(180deg, #933e41, #611f2b);
+  border-color: #d3a35b;
+  color: #fff7eb;
+}
+
+.action-bar > .btn.is-check {
+  background: linear-gradient(180deg, #327f60, #164538);
+  border-color: #78be9e;
+  color: #fff;
+}
+
+.action-bar > .btn.is-call {
+  background: linear-gradient(180deg, #386da3, #1e426e);
+  border-color: #8ab9e7;
+  color: #fff;
 }
 
 .pot-odds {
@@ -1551,6 +1615,17 @@ input[type="range"] {
 
 .preview-detail {
   color: var(--hud-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.raise-legal-range {
+  padding: 5px 8px;
+  border: 1px solid var(--gold-border);
+  border-radius: 6px;
+  background: var(--gold-soft);
+  color: var(--gold-bright);
+  font-size: 12px;
+  font-weight: 800;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1622,16 +1697,19 @@ input[type="range"] {
 }
 
 .coach-panel {
-  top: 27%;
+  top: auto;
   left: var(--overlay-edge);
+  bottom: var(--overlay-edge);
+  --overlay-slide: -12px;
   z-index: 8;
   display: flex;
   flex-direction: column;
-  width: var(--coach-width);
-  max-height: calc(73% - 72px);
+  width: 320px;
+  max-width: calc(100% - 2 * var(--overlay-edge));
+  max-height: min(290px, var(--coach-clearance, 290px), calc(100% - 2 * var(--overlay-edge)));
   padding: 12px;
   font-size: 12px;
-  overflow: auto;
+  overflow-y: auto;
   overscroll-behavior: contain;
 }
 
@@ -1976,6 +2054,22 @@ input[type="range"] {
   margin-top: 2px;
 }
 
+.leave-confirm-card {
+  background: linear-gradient(155deg, #262016, #111013 64%);
+}
+
+.leave-confirm-card h3 {
+  margin: 0;
+  color: var(--gold-bright);
+  font-size: 17px;
+  line-height: 1.5;
+}
+
+.leave-confirm-card .modal-actions {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+
 /* ==================== Toast ==================== */
 
 .toast {
@@ -2032,7 +2126,11 @@ input[type="range"] {
   }
 }
 
-@container (max-width: 580px) {
+@container (max-width: 760px) {
+  .stage-wrap:has(.action-bar.is-open) .coach-panel {
+    max-width: calc(100% - 154px);
+  }
+
   .action-bar {
     grid-template-columns: max-content;
     gap: 4px;
@@ -2040,8 +2138,8 @@ input[type="range"] {
   }
 
   .action-bar > .btn {
-    min-height: 30px;
-    padding: 3px 6px;
+    min-width: 108px;
+    padding-inline: 6px;
   }
 
   .pot-odds {
@@ -2049,7 +2147,9 @@ input[type="range"] {
     max-width: 94px;
     padding-inline: 3px;
   }
+}
 
+@container (max-width: 580px) {
   .board {
     gap: 4px;
     min-height: 0;
@@ -2062,10 +2162,6 @@ input[type="range"] {
     flex-direction: column-reverse;
     align-items: center;
     gap: 2px;
-  }
-
-  .action-bar > .btn {
-    min-width: 60px;
   }
 
   .pot-odds {
@@ -2081,14 +2177,10 @@ input[type="range"] {
   .avatar-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
-
-  .stage-wrap {
-    --overlay-edge: 6px;
-    --coach-width: 32%;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .action-bubble,
   .showdown-banner,
   .dealer-speech {
     animation: none;

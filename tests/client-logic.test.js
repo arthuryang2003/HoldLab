@@ -22,7 +22,7 @@ test('sample view: my turn, call button reads 跟注 20', () => {
   assert.equal(s.potOddsText, '底池赔率 3∶1 · 所需权益 25.0%');
   assert.deepEqual(s.slider, { min: 60, max: 2000, step: 1, defaultValue: 60 });
   assert.ok(s.quickTargets.length >= 2);
-  assert.equal(s.quickTargets[0].target, 60);
+  assert.equal(s.quickTargets[0].target, 67);
   assert.equal(s.quickTargets[s.quickTargets.length - 1].target, 2000);
   assert.equal(s.me.nickname, '好友');
   assert.equal(s.opponents.length, 1);
