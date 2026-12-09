@@ -1160,61 +1160,65 @@ input[type="range"] {
   left: var(--badge-x, -9999px);
   top: var(--badge-y, -9999px);
   transform: translate(-50%, -50%);
-  padding: 4px 11px;
+  padding: 2px 9px;
   border-radius: var(--radius-pill);
   font-size: 13px;
   font-weight: 800;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
   letter-spacing: 0.2px;
-  border: 1.5px solid rgba(255, 255, 255, 0.25);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+  border: 1px solid rgba(255, 224, 158, 0.36);
+  background: rgba(14, 18, 28, 0.84);
+  color: #f4f7ff;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.45);
   backdrop-filter: blur(4px);
 }
 
-.table-action-badge.kind-blind {
-  background: linear-gradient(155deg, rgba(64, 48, 28, 0.94), rgba(36, 26, 14, 0.94));
-  border-color: rgba(235, 200, 128, 0.65);
-  color: #ffe9b8;
-}
-
-.table-action-badge.kind-check {
-  background: linear-gradient(155deg, #2b8a66, #17543e);
-  border-color: #82e0b8;
+.seat-status-tag {
+  flex: 0 0 auto;
+  padding: 1px 7px;
+  border-radius: var(--radius-sm);
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.45;
+  white-space: nowrap;
   color: #ffffff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
 }
 
-.table-action-badge.kind-call {
-  background: linear-gradient(155deg, #2d66a8, #193b66);
-  border-color: #7ec2ff;
-  color: #ffffff;
+.seat-status-tag.kind-sb {
+  background: linear-gradient(155deg, #2d9bf0, #1668b3);
 }
 
-.table-action-badge.kind-bet {
-  background: linear-gradient(155deg, #a66f21, #613d0e);
-  border-color: #ffd37a;
-  color: #fff6dc;
+.seat-status-tag.kind-bb {
+  background: linear-gradient(155deg, #3b72f5, #1d4ed8);
 }
 
-.table-action-badge.kind-raise,
-.table-action-badge.kind-reraise {
-  background: linear-gradient(155deg, #b83329, #691714);
-  border-color: #ffb169;
-  color: #fff3d6;
-  box-shadow: 0 0 12px rgba(242, 92, 66, 0.48), 0 4px 12px rgba(0, 0, 0, 0.45);
+.seat-status-tag.kind-check {
+  background: linear-gradient(155deg, #22c55e, #15803d);
 }
 
-.table-action-badge.kind-allin {
-  background: linear-gradient(145deg, #fff09e, #e89b28);
-  border-color: #fff6c9;
-  color: #461709;
-  box-shadow: 0 0 14px rgba(255, 204, 72, 0.65);
+.seat-status-tag.kind-call {
+  background: linear-gradient(155deg, #3882d6, #1d4e89);
 }
 
-.table-action-badge.kind-fold {
-  background: rgba(34, 38, 44, 0.85);
-  border-color: rgba(154, 165, 177, 0.35);
-  color: #b8c2cc;
-  font-size: 12px;
+.seat-status-tag.kind-bet {
+  background: linear-gradient(155deg, #f59e0b, #b45309);
+}
+
+.seat-status-tag.kind-raise,
+.seat-status-tag.kind-reraise {
+  background: linear-gradient(155deg, #ef4444, #991b1b);
+}
+
+.seat-status-tag.kind-allin {
+  background: linear-gradient(145deg, #fde047, #d97706);
+  color: #3f1804;
+}
+
+.seat-status-tag.kind-fold {
+  background: rgba(71, 85, 105, 0.88);
+  color: #e2e8f0;
 }
 
 .webgl-active .phase-pill,
@@ -1363,16 +1367,19 @@ input[type="range"] {
 }
 
 .my-hand-strength {
-  padding: 3px 12px;
+  position: relative;
+  z-index: 3;
+  margin-top: -16px;
+  padding: 2px 12px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--gold-bright);
-  background: linear-gradient(160deg, rgba(36, 26, 16, 0.94), rgba(18, 14, 12, 0.94));
+  background: linear-gradient(160deg, rgba(24, 18, 12, 0.94), rgba(14, 12, 10, 0.94));
   color: #ffe9aa;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 800;
   letter-spacing: 0.4px;
   white-space: nowrap;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.55);
 }
 
 .seat-card.me .cards {

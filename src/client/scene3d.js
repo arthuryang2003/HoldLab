@@ -108,6 +108,12 @@ function createFeltTexture() {
     ctx.lineTo(cx + 70, potY + 22);
     ctx.stroke();
 
+    ctx.fillStyle = 'rgba(255, 240, 200, 0.11)';
+    ctx.font = '600 26px Georgia, serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText("NO LIMIT HOLD'EM", cx, cy - height * 0.02);
+
     const crestY = cy + height * 0.195;
     for (const radius of [72, 83]) {
       ctx.beginPath();
@@ -1119,6 +1125,28 @@ function createPenthouse() {
     addGlow(room, farPt.x, 2.82, farLampZ + 0.14, 1.25, 0xffbe74, 0.40);
   }
 
+  // Two compact VIP lounge accent side tables on the far left and right flanks
+  const loungeWalnut = makeMat(0x2e1a12, 0.36, 0.22);
+  const loungeGlass = makeMat(0xeef6ff, 0.08, 0.12, { transparent: true, opacity: 0.42 });
+  const loungeWine = makeMat(0x7c1528, 0.18, 0.12);
+  for (const side of [-1, 1]) {
+    const sx = side * 9.2;
+    const sz = -1.6;
+    placeMesh(room, new THREE.CylinderGeometry(0.68, 0.62, 0.07, 28), loungeWalnut, sx, 0.96, sz);
+    placeMesh(room, new THREE.CylinderGeometry(0.70, 0.70, 0.025, 28), gold, sx, 0.94, sz);
+    placeMesh(room, new THREE.CylinderGeometry(0.11, 0.16, 0.92, 16), gold, sx, 0.48, sz);
+    placeMesh(room, new THREE.CylinderGeometry(0.38, 0.42, 0.05, 20), loungeWalnut, sx, 0.025, sz);
+    // Two wine glasses on each side table
+    for (const gxOff of [-0.18, 0.16]) {
+      const gx = sx + gxOff;
+      const gz = sz + (gxOff > 0 ? 0.12 : -0.08);
+      placeMesh(room, new THREE.CylinderGeometry(0.05, 0.05, 0.012, 12), loungeGlass, gx, 1.00, gz);
+      placeMesh(room, new THREE.CylinderGeometry(0.01, 0.01, 0.14, 8), loungeGlass, gx, 1.07, gz);
+      placeMesh(room, new THREE.CylinderGeometry(0.06, 0.025, 0.11, 12), loungeGlass, gx, 1.18, gz);
+      placeMesh(room, new THREE.CylinderGeometry(0.048, 0.028, 0.055, 12), loungeWine, gx, 1.155, gz);
+    }
+  }
+
   // Concealed warm indoor fill lighting (zero hanging meshes in the camera-to-dealer sightline)
   const overheadWarm = new THREE.PointLight(0xffcb8c, 68, 24, 1.7);
   overheadWarm.position.set(0, 7.6, -1.2);
@@ -2022,19 +2050,19 @@ function seatAngleToPos(angle) {
 }
 
 function fitCamera(camera, aspect) {
-  const pitch = THREE.MathUtils.degToRad(36.5);
+  const pitch = THREE.MathUtils.degToRad(33.5);
   const sin = Math.sin(pitch);
   const cos = Math.cos(pitch);
   const halfFov = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-  const upperSlope = 0.71 * halfFov;
-  const lowerSlope = 0.88 * halfFov;
-  let distance = 14.25;
+  const upperSlope = 0.84 * halfFov;
+  const lowerSlope = 0.94 * halfFov;
+  let distance = 11.4;
   let upperExtent = -Infinity;
   let lowerExtent = Infinity;
   function include(x, y, z) {
     const up = cos * y - sin * z;
     const depth = sin * y + cos * z;
-    distance = Math.max(distance, depth + Math.abs(x) / (0.90 * aspect * halfFov));
+    distance = Math.max(distance, depth + Math.abs(x) / (0.95 * aspect * halfFov));
     upperExtent = Math.max(upperExtent, up + upperSlope * depth);
     lowerExtent = Math.min(lowerExtent, up - lowerSlope * depth);
   }
@@ -2042,12 +2070,12 @@ function fitCamera(camera, aspect) {
     for (const angle of angles) {
       const { x, z } = seatAngleToPos(angle);
       const yaw = Math.atan2(-x, -z);
-      for (const side of [-0.85, 0.85]) {
-        for (const reach of [-1.02, 0.98]) {
+      for (const side of [-0.62, 0.62]) {
+        for (const reach of [-0.72, 0.68]) {
           const edgeX = x + side * Math.cos(yaw) + reach * Math.sin(yaw);
           const edgeZ = z - side * Math.sin(yaw) + reach * Math.cos(yaw);
           include(edgeX, 0, edgeZ);
-          include(edgeX, 2.94, edgeZ);
+          include(edgeX, 2.65, edgeZ);
         }
       }
     }

@@ -892,6 +892,29 @@
     return createEl('div', kind ? `action-bubble ${kind}` : 'action-bubble', text);
   }
 
+  function seatStatusTagInfo(seat, view) {
+    if (!seat) return null;
+    const action = logic.describeSeatAction(seat);
+    const raw = String(seat.lastAction || '').trim();
+    const isBetting = view?.phase && view.phase !== protocol.PHASES.WAITING && view.phase !== protocol.PHASES.HAND_OVER;
+    if (seat.folded) return { text: '弃牌', kind: 'fold' };
+    if (seat.allIn) return { text: '全下', kind: 'allin' };
+    if (seat.lastActionType === 'blind' || raw.startsWith('小盲') || raw.startsWith('大盲')) {
+      if (raw.startsWith('小盲') || seat.seatIndex === view?.sbSeat) return { text: '小盲', kind: 'sb' };
+      if (raw.startsWith('大盲') || seat.seatIndex === view?.bbSeat) return { text: '大盲', kind: 'bb' };
+      return { text: '盲注', kind: 'sb' };
+    }
+    if (seat.lastActionType === 'check' || raw === '过牌') {
+      return isBetting ? { text: '过牌', kind: 'check' } : null;
+    }
+    if (action.type === 'raise') {
+      return { text: action.isReRaise ? '再加注' : '加注', kind: action.isReRaise ? 'reraise' : 'raise' };
+    }
+    if (action.type === 'bet') return { text: '下注', kind: 'bet' };
+    if (action.type === 'call') return { text: '跟注', kind: 'call' };
+    return null;
+  }
+
   function renderSeatCard(seat, view, isMe) {
     const classes = ['seat-card'];
     if (isMe) classes.push('me');
@@ -926,6 +949,9 @@
       if (kind) pill.classList.add(`is-${kind}`);
     }
 
+    const statusTag = seatStatusTagInfo(seat, view);
+    const statusBadge = statusTag ? createEl('span', `seat-status-tag kind-${statusTag.kind}`, statusTag.text) : null;
+
     if (isMe) {
       const av = avatarInfo(seat.avatar, seat.seatIndex);
       const avCircle = createEl('div', 'avatar-circle', av.emoji);
@@ -937,7 +963,8 @@
       const infoCol = createEl('div', 'seat-identity');
       const stackLine = createEl('div', 'seat-stack-line');
       stackLine.appendChild(stack);
-      if (pill) stackLine.appendChild(pill);
+      if (statusBadge) stackLine.appendChild(statusBadge);
+      else if (pill) stackLine.appendChild(pill);
       infoCol.append(nameLine, stackLine);
       topRow.append(avCircle, infoCol);
 
@@ -963,8 +990,9 @@
         ev.stopPropagation();
         openTagModal(seat.seatIndex);
       });
-      topRow.append(nameLine, stack, tagBtn);
-      if (pill) topRow.appendChild(pill);
+      topRow.append(nameLine, stack);
+      if (statusBadge) topRow.appendChild(statusBadge);
+      topRow.appendChild(tagBtn);
       card.appendChild(topRow);
     }
 
@@ -1007,42 +1035,9 @@
     if (!el.tableBadges) return;
     clearChildren(el.tableBadges);
     if (!view || !Array.isArray(view.seats)) return;
-    const isBetting = view.phase && view.phase !== protocol.PHASES.WAITING && view.phase !== protocol.PHASES.HAND_OVER;
     for (const seat of view.seats) {
-      if (!seat) continue;
-      const action = logic.describeSeatAction(seat);
-      const raw = String(seat.lastAction || '').trim();
-      let text = '';
-      let kind = '';
-      if (seat.folded) {
-        text = '弃牌';
-        kind = 'fold';
-      } else if (seat.lastActionType === 'blind' || raw.startsWith('小盲') || raw.startsWith('大盲')) {
-        if (seat.streetBet > 0) {
-          const prefix = raw.startsWith('小盲') ? '小盲' : raw.startsWith('大盲') ? '大盲' : '盲注';
-          text = `${prefix} ${seat.streetBet}`;
-          kind = 'blind';
-        }
-      } else if (seat.lastActionType === 'check' || raw === '过牌') {
-        if (isBetting) {
-          text = '✓ 过牌';
-          kind = 'check';
-        }
-      } else if (seat.allIn && seat.streetBet > 0) {
-        text = `全下 ${seat.streetBet}`;
-        kind = 'allin';
-      } else if (action.type === 'raise' && seat.streetBet > 0) {
-        text = `${action.isReRaise ? '再加注' : '加注'} ${seat.streetBet}`;
-        kind = action.isReRaise ? 'reraise' : 'raise';
-      } else if (action.type === 'bet' && seat.streetBet > 0) {
-        text = `下注 ${seat.streetBet}`;
-        kind = 'bet';
-      } else if (action.type === 'call' && seat.streetBet > 0) {
-        text = `跟注 ${seat.streetBet}`;
-        kind = 'call';
-      }
-      if (!text) continue;
-      const badge = createEl('div', `table-action-badge kind-${kind}`, text);
+      if (!seat || !(seat.streetBet > 0)) continue;
+      const badge = createEl('div', 'table-action-badge kind-chip', `🪙 ${seat.streetBet}`);
       badge.dataset.seatIndex = String(seat.seatIndex);
       el.tableBadges.appendChild(badge);
     }
