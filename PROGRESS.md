@@ -4,17 +4,16 @@
 
 ## 当前进度
 
-已完成 **v0.9（盲注整数倍下注规则 + 极简不挡人名牌与名牌下置气泡 + 摊牌头顶亮牌 + 自己手牌座椅正后方居中对齐）** 升级，并重新构建便携版 Windows EXE：
+已完成 **v0.10（盲注/下注/加注/过牌直接显示在牌桌牌前 + 手牌下方实时显示当前成牌与牌力 + 头顶不遮挡名牌）** 升级，并重新构建便携版 Windows EXE：
 
-- **v0.9 核心升级（由 Neon 规划协调，2 个 Hydrogen 隔离区并行实现）**：
-  - **严格盲注整数倍下注规则（`src/engine/`、`src/shared/protocol.js`、`src/client/`）**：非全下下注与加注金额严格校验为最小盲注单位（`betUnit = smallBlind`）的整数倍（短码非整倍全下仍放行）；AI 决策、策略推荐与快捷底池档位均自动对齐盲注整数倍，竖向加注输入框 `step = smallBlind` 并给出清晰倍数错误提示。
-  - **极简不挡人名牌 + 头顶摊牌亮牌（`src/client/scene3d.js`、`src/client/app.js`、`src/client/styles.css`）**：彻底移除对手名牌里占空间的两张暗牌牌背；`getAnchors()` 将名牌锚点下移至椅子底部下方并新增 `headX / headY` 人物头顶投影；名牌改为超薄单行胶囊从锚点向下展开，动作气泡移至名牌正下方，摊牌时直接在人物头顶上方展示两张亮牌，3D 动物形象 100% 无遮挡。
-  - **自己底牌正居中对齐座椅正后方（`src/client/styles.css`）**：将本人铭牌独立挂在手牌左侧，使两张大底牌自身严格处于屏幕正中 50% 位置，与 3D 座椅正后方精准对齐。
+- **v0.10 核心升级**：
+  - **牌桌桌面行动胶囊（`src/client/scene3d.js`、`src/client/index.html`、`src/client/app.js`、`src/client/styles.css`）**：`getAnchors()` 新增投影每位玩家牌前下注区坐标 `betX / betY`，客户端在对应 3D 桌面牌前直接显示高对比度 `小盲 / 大盲 / 下注 / 加注 / 再加注 / 跟注 / ✓ 过牌 / 全下 / 弃牌` 胶囊（并隐藏多余重复浮泡）。
+  - **手牌下方实时牌力提示（`src/engine/game.js`、`src/client/app.js`）**：`getSeatView` 新增 `myHandStrength`（翻前区分 `一对 X / 高牌 X`，翻后精确评估 `一对 / 两对 / 三条 / 顺子 / 同花 / 葫芦 / 四条 / 同花顺` 等），直接显示在玩家底部居中两张手牌的正下方。
 - **可运行入口**：
   - 开发模式：`npm start`
   - 便携版 Windows EXE：`dist/HoldLab.exe`（由 `npm run build:win` 构建）
 - **本轮实测记录（Windows 11 / Node v22.22.1 / Electron 45.6.2）**：
-  - `npm test`：**56/56 全部通过**（含新增盲注整数倍拒绝与短码全下放行单测）。
+  - `npm test`：**57/57 全部通过**（含新增 `myHandStrength` 翻前/翻后单测）。
   - `npx electron . --smoke-test`：**通过（`SMOKE_OK`，退出码 0）**。
 - **验证状态标注**：56 项自动化测试与 Electron 冒烟均已通过；**人工打开 `dist/HoldLab.exe` 体验盲注倍数下注、无遮挡人物形象、头顶摊牌与居中底牌待你亲自验收**。
 
