@@ -3,6 +3,7 @@
 const protocol = require('../shared/protocol');
 const { createShuffledDeck } = require('./deck');
 const { evaluateHand, compareScores } = require('./evaluator');
+const coach = require('./coach');
 
 const { ERROR_CODES, ACTION_TYPES, PHASES, AVATARS, DEALER_AVATARS, AI_DIFFICULTIES } = protocol;
 const BETTING_PHASES = new Set([PHASES.PREFLOP, PHASES.FLOP, PHASES.TURN, PHASES.RIVER]);
@@ -664,7 +665,7 @@ class PokerEngine {
         lastAction: p.lastAction
       };
     });
-    return {
+    const view = {
       roomId: meta.roomId ?? null,
       roomCode: meta.roomCode ?? null,
       inviteAddress: meta.inviteAddress ?? null,
@@ -675,6 +676,8 @@ class PokerEngine {
       handId: this.handId,
       phase: this.phase,
       buttonSeat: this.buttonSeat,
+      sbSeat: this.sbSeat,
+      bbSeat: this.bbSeat,
       actingSeat: this.actingSeat,
       pot: this.potTotal(),
       currentBet: this.currentBet,
@@ -686,6 +689,8 @@ class PokerEngine {
       settlement: this.settlement ? clone(this.settlement) : null,
       actionLog: this.actionLog.slice(-VIEW_LOG).map((e) => ({ ...e }))
     };
+    view.coach = coach.analyzeSeatView(view);
+    return view;
   }
 
   getState() {

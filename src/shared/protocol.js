@@ -85,9 +85,9 @@
   ].map((item) => Object.freeze(item)));
 
   const DEALER_AVATARS = Object.freeze([
-    { id: 'miku', name: '苍音（双马尾歌姬风）', accent: '#39c5bb', subtitle: '青葱双马尾 · 活力发牌娘' },
-    { id: 'sakura', name: '樱咲（和服少女风）', accent: '#f48fb1', subtitle: '绯樱振袖 · 雀魂风荷官' },
-    { id: 'yuki', name: '白雪（猫耳女仆风）', accent: '#90caf9', subtitle: '银发猫耳 · 优雅侍者' }
+    { id: 'miku', name: '苍音', accent: '#39c5bb', subtitle: '高级荷官' },
+    { id: 'sakura', name: '樱咲', accent: '#f48fb1', subtitle: '贵宾荷官' },
+    { id: 'yuki', name: '白雪', accent: '#90caf9', subtitle: '首席荷官' }
   ].map((item) => Object.freeze(item)));
 
   const AI_DIFFICULTIES = Object.freeze([
@@ -201,25 +201,24 @@
     if (!legalActions || (!legalActions.canBet && !legalActions.canRaise)) return [];
     const minT = legalActions.minTargetStreetBet;
     const maxT = legalActions.maxTargetStreetBet;
-    const callAmt = legalActions.callAmount || 0;
-    const potAfterCall = (pot || 0) + callAmt;
     const base = Math.max(currentBet || 0, legalActions.myStreetBet || 0);
-    const clamp = (val) => Math.min(maxT, Math.max(minT, Math.round(val)));
+    const sizeTarget = (ratio) => Math.min(maxT, Math.max(minT, Math.round(base + (pot || 0) * ratio)));
 
     const candidates = [
-      { id: 'min', label: legalActions.canRaise ? '最小加注' : '最小下注', target: minT },
-      { id: 'half', label: '1/2 池', target: clamp(base + potAfterCall * 0.5) },
-      { id: 'two_thirds', label: '2/3 池', target: clamp(base + potAfterCall * (2 / 3)) },
-      { id: 'pot', label: '满池', target: clamp(base + potAfterCall) },
-      { id: 'allin', label: '全下', target: maxT }
+      { id: 'third', label: '1/3 池', target: sizeTarget(1 / 3) },
+      { id: 'half', label: '半池', target: sizeTarget(1 / 2) },
+      { id: 'two_thirds', label: '2/3 池', target: sizeTarget(2 / 3) },
+      { id: 'pot', label: '满池', target: sizeTarget(1) }
     ];
 
-    const seen = new Set();
-    return candidates.filter((item) => {
+    const seen = new Set([maxT]);
+    const targets = candidates.filter((item) => {
       if (seen.has(item.target)) return false;
       seen.add(item.target);
       return true;
     });
+    targets.push({ id: 'allin', label: '全下', target: maxT });
+    return targets;
   }
 
   function newActionId() {
