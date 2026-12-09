@@ -888,37 +888,104 @@ function createSkyline(penthouse) {
   return addGlow;
 }
 
+function createCarpetTexture() {
+  return paintedTexture(1024, 768, (ctx, w, h) => {
+    const cx = w / 2;
+    const cy = h / 2;
+    const grad = ctx.createRadialGradient(cx, cy, 40, cx, cy, w * 0.52);
+    grad.addColorStop(0, '#2a1c24');
+    grad.addColorStop(0.62, '#1d141c');
+    grad.addColorStop(1, '#120d14');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+
+    // Fine woven wool carpet grain
+    for (let y = 0; y < h; y += 3) {
+      ctx.fillStyle = y % 2 ? 'rgba(232, 198, 146, 0.035)' : 'rgba(6, 4, 8, 0.14)';
+      ctx.fillRect(0, y, w, 1);
+    }
+    for (let x = 0; x < w; x += 4) {
+      ctx.fillStyle = x % 2 ? 'rgba(255, 220, 175, 0.022)' : 'rgba(5, 3, 7, 0.10)';
+      ctx.fillRect(x, 0, 1, h);
+    }
+
+    // Art-Deco champagne-gold inlaid rug borders
+    for (const [rx, ry, color, lw] of [
+      [cx * 0.94, cy * 0.92, 'rgba(218, 180, 118, 0.72)', 5],
+      [cx * 0.89, cy * 0.87, 'rgba(218, 180, 118, 0.38)', 2],
+      [cx * 0.78, cy * 0.75, 'rgba(196, 156, 98, 0.22)', 1.5]
+    ]) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = lw;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rx, ry, 0, 0, TAU);
+      ctx.stroke();
+    }
+  });
+}
+
 function createPenthouse() {
   const room = new THREE.Group();
   const updateWater = createRiver(room);
   const addGlow = createSkyline(room);
-  const gold = makeMat(0xc4a077, 0.31, 0.69);
-  const goldEdge = unlit(0xd9ac76);
+  const gold = makeMat(0xc8a478, 0.30, 0.70);
+  const goldEdge = unlit(0xe0b67e);
   const stoneMap = createStoneTexture();
   stoneMap.wrapS = stoneMap.wrapT = THREE.RepeatWrapping;
   stoneMap.repeat.set(0.16, 0.16);
-  const stone = makeMat(0xe5d2c0, 0.34, 0.16, { map: stoneMap });
-  const trim = makeMat(0xa28267, 0.41, 0.34);
-  const warm = unlit(0xffd28e);
-  const glassSheen = paintedTexture(16, 128, (ctx, w, h) => {
+  const stone = makeMat(0xdfd0c2, 0.34, 0.16, { map: stoneMap });
+  const walnutMap = createWalnutTexture();
+  walnutMap.wrapS = walnutMap.wrapT = THREE.RepeatWrapping;
+  walnutMap.repeat.set(6, 1);
+  const walnutWall = makeMat(0x8a6452, 0.44, 0.16, { map: walnutMap, side: THREE.DoubleSide });
+  const ceilingWalnut = makeMat(0x52372d, 0.50, 0.12, { map: walnutMap, side: THREE.DoubleSide });
+  const trim = makeMat(0x9a7a60, 0.40, 0.36);
+  const warm = unlit(0xffd796);
+  const coveWarm = unlit(0xffe0a8);
+  const glassSheen = paintedTexture(16, 256, (ctx, w, h) => {
     const g = ctx.createLinearGradient(0, 0, 0, h);
-    g.addColorStop(0, '#ffd09d63');
-    g.addColorStop(0.18, '#d8a08220');
-    g.addColorStop(0.46, '#92b4e00e');
-    g.addColorStop(0.78, '#92b4e011');
-    g.addColorStop(1, '#ffd09d45');
+    g.addColorStop(0, '#ffd4a252');
+    g.addColorStop(0.10, '#c89b7818');
+    g.addColorStop(0.50, '#8fb4e406');
+    g.addColorStop(0.88, '#c89b7814');
+    g.addColorStop(1, '#ffd09d44');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, w, h);
   });
   const glass = unlit(0xffffff, {
-    map: glassSheen, transparent: true, opacity: 0.65, depthWrite: false, side: THREE.DoubleSide
+    map: glassSheen, transparent: true, opacity: 0.28, depthWrite: false, side: THREE.DoubleSide
   });
+
   const arcLimit = 1.02;
   const arcSamples = 96;
+  const CEILING_Y = 6.25;
+  const SOFFIT_TOP_Y = 6.62;
   const arcPoint = (angle, y, inset = 0) => new THREE.Vector3(
     (24 - inset) * Math.sin(angle), y, -1.30 - (7.45 - inset) * Math.cos(angle)
   );
-  const edge = (i, y, inset) => arcPoint(arcLimit * (2 * i / arcSamples - 1), y, inset);
+  const edge = (i, y, inset = 0) => arcPoint(arcLimit * (2 * i / arcSamples - 1), y, inset);
+  const buildArcRibbon = (y0, inset0, y1, inset1, material, renderOrder = 0) => {
+    const vertices = [];
+    const indices = [];
+    const uvs = [];
+    for (let i = 0; i <= arcSamples; i++) {
+      vertices.push(...edge(i, y0, inset0).toArray(), ...edge(i, y1, inset1).toArray());
+      uvs.push(i / arcSamples, 0, i / arcSamples, 1);
+      if (i === arcSamples) continue;
+      const v = i * 2;
+      indices.push(v, v + 2, v + 1, v + 1, v + 2, v + 3);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    const mesh = placeMesh(room, geo, material, 0, 0, 0);
+    if (renderOrder) mesh.renderOrder = renderOrder;
+    return mesh;
+  };
+
+  // Luxury inlaid dark marble floor
   const outline = new THREE.Shape();
   outline.moveTo(edge(0, 0).x, -20);
   outline.lineTo(edge(arcSamples, 0).x, -20);
@@ -932,46 +999,82 @@ function createPenthouse() {
   }), stone, 0, -0.30, 0);
   floor.rotation.x = -Math.PI / 2;
   floor.receiveShadow = true;
+
+  // Luxury woven indoor carpet beneath the poker table
+  const carpetTex = createCarpetTexture();
+  const carpetMat = makeMat(0xffffff, 0.88, 0.04, { map: carpetTex });
+  const carpet = placeMesh(room, new THREE.CylinderGeometry(1, 1, 0.012, 72), carpetMat, 0, 0.006, 0.15);
+  carpet.scale.set(7.65, 1, 6.05);
+  carpet.receiveShadow = true;
+
+  // Indoor low walnut baseboard / window sill & concealed floor-wash LED strip
+  buildArcRibbon(0.0, 0.035, 0.28, 0.035, walnutWall);
+  buildArcRibbon(0.28, 0.035, 0.28, 0.34, stone);
+  buildArcRibbon(0.0, 0.34, 0.28, 0.34, walnutWall);
   for (const [y, inset, radius, material] of [
-    [-0.045, 0.018, 0.032, gold], [0.061, 0.035, 0.040, gold],
-    [1.14, 0.035, 0.059, gold], [1.185, 0.061, 0.014, goldEdge],
-    [0.003, 0.27, 0.018, gold], [0.006, 0.46, 0.025, warm]
+    [0.035, 0.345, 0.024, gold],
+    [0.285, 0.335, 0.028, gold],
+    [0.285, 0.04, 0.022, gold],
+    [0.012, 0.44, 0.018, warm],
+    // Upper window frame transom & ceiling cornice rails
+    [5.20, 0.045, 0.024, gold],
+    [CEILING_Y, 0.045, 0.045, gold],
+    [CEILING_Y + 0.06, 0.28, 0.022, goldEdge],
+    // Recessed warm-gold ceiling cove LED strip (safely above camera sightlines)
+    [SOFFIT_TOP_Y - 0.04, 1.95, 0.042, coveWarm],
+    [SOFFIT_TOP_Y - 0.11, 2.24, 0.034, gold]
   ]) {
     const points = Array.from({ length: arcSamples + 1 }, (_, i) => edge(i, y, inset));
     const tube = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), arcSamples, radius, 8, false);
     placeMesh(room, tube, material, 0, 0, 0);
   }
-  const vertices = [];
-  const indices = [];
-  const uvs = [];
-  for (let i = 0; i <= arcSamples; i++) {
-    vertices.push(...edge(i, 0.10, 0.035).toArray(), ...edge(i, 1.105, 0.035).toArray());
-    uvs.push(i / arcSamples, 0, i / arcSamples, 1);
-    if (i === arcSamples) continue;
-    const v = i * 2;
-    indices.push(v, v + 2, v + 1, v + 1, v + 2, v + 3);
-  }
-  const balustrade = new THREE.BufferGeometry();
-  balustrade.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
-  balustrade.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  balustrade.setIndex(indices);
-  placeMesh(room, balustrade, glass, 0, 0, 0).renderOrder = 2;
-  const lampBezel = new THREE.CylinderGeometry(0.12, 0.12, 0.018, 16);
-  const lampLens = new THREE.CylinderGeometry(0.083, 0.083, 0.014, 16);
-  for (let i = 0; i <= 22; i++) {
-    const angle = arcLimit * (2 * i / 22 - 1);
-    const post = arcPoint(angle, 0.58, 0.035);
-    const upright = box(room, gold, post.x, post.y, post.z, 0.052, 1.12, 0.078);
-    upright.rotation.y = -Math.atan2(7.45 * Math.sin(angle), 24 * Math.cos(angle));
-    const lamp = arcPoint(angle, 0.014, 0.79);
-    placeMesh(room, lampBezel, gold, lamp.x, 0.001, lamp.z);
-    placeMesh(room, lampLens, warm, lamp.x, lamp.y, lamp.z);
-    addGlow(room, lamp.x, 0.04, lamp.z, 0.39, 0xffb970, 0.26);
+
+  // Full-height enclosed curved panoramic glass curtain wall (floor sill to ceiling)
+  buildArcRibbon(0.28, 0.035, CEILING_Y, 0.035, glass, 2);
+
+  // Curved indoor dark-walnut ceiling bulkhead & recessed cove soffit
+  buildArcRibbon(CEILING_Y, 0.02, CEILING_Y + 0.85, 0.02, ceilingWalnut);
+  buildArcRibbon(CEILING_Y, 0.02, SOFFIT_TOP_Y, 2.28, ceilingWalnut);
+  buildArcRibbon(SOFFIT_TOP_Y - 0.14, 2.28, SOFFIT_TOP_Y + 0.38, 2.28, walnutWall);
+
+  // High enclosing indoor ceiling cap above maximum camera height (never intersects frustum)
+  const highCeiling = placeMesh(room, new THREE.ShapeGeometry(outline), ceilingWalnut, 0, 11.4, 0);
+  highCeiling.rotation.x = Math.PI / 2;
+
+  // Enclosed side wing walls at both ends of the curved glass curtain wall
+  for (const side of [-1, 1]) {
+    const endPt = arcPoint(side * arcLimit, 0, 0.035);
+    box(room, walnutWall, endPt.x + side * 0.45, CEILING_Y / 2, endPt.z + 7.5, 0.9, CEILING_Y + 0.9, 15.2);
+    box(room, gold, endPt.x + side * 0.01, 0.14, endPt.z + 7.5, 0.06, 0.28, 15.0);
+    box(room, coveWarm, endPt.x + side * 0.02, CEILING_Y - 0.06, endPt.z + 7.5, 0.05, 0.06, 14.8);
   }
 
-  const shaft = new THREE.CylinderGeometry(0.32, 0.41, 4.27, 144);
+  // Sleek champagne-gold vertical curtain-wall mullions (symmetric, wide center bay clear of dealer)
+  const mullionAngles = [-1.02, -0.88, -0.73, -0.58, -0.43, -0.29, -0.15, 0.15, 0.29, 0.43, 0.58, 0.73, 0.88, 1.02];
+  for (const angle of mullionAngles) {
+    const post = arcPoint(angle, (0.28 + CEILING_Y) / 2, 0.045);
+    const upright = box(room, gold, post.x, post.y, post.z, 0.062, CEILING_Y - 0.28, 0.11);
+    upright.rotation.y = -Math.atan2(7.45 * Math.sin(angle), 24 * Math.cos(angle));
+  }
+
+  // Subtle recessed floor uplights & upper cove glow sprites along the curved window perimeter
+  const lampBezel = new THREE.CylinderGeometry(0.11, 0.11, 0.018, 16);
+  const lampLens = new THREE.CylinderGeometry(0.075, 0.075, 0.014, 16);
+  for (let i = 0; i <= 18; i++) {
+    const angle = arcLimit * (2 * i / 18 - 1);
+    const lamp = arcPoint(angle, 0.014, 0.68);
+    placeMesh(room, lampBezel, gold, lamp.x, 0.001, lamp.z);
+    placeMesh(room, lampLens, warm, lamp.x, lamp.y, lamp.z);
+    addGlow(room, lamp.x, 0.04, lamp.z, 0.34, 0xffb970, 0.22);
+    if (i % 2 === 0) {
+      const covePt = arcPoint(angle, SOFFIT_TOP_Y - 0.08, 1.92);
+      addGlow(room, covePt.x, covePt.y, covePt.z, 1.85, 0xffcc88, 0.24);
+    }
+  }
+
+  // Full-height fluted indoor architectural columns + decorative side-wall sconces
+  const shaft = new THREE.CylinderGeometry(0.32, 0.41, 5.45, 144);
   const shaftVertices = shaft.attributes.position;
-  // Recess the shaft between the raised edges of each flute.
   for (let i = 0; i < shaftVertices.count; i++) {
     const x = shaftVertices.getX(i);
     const z = shaftVertices.getZ(i);
@@ -987,13 +1090,13 @@ function createPenthouse() {
     const { x, z } = arcPoint(side * 0.48, 0, 0.90);
     box(room, trim, x, 0.12, z, 1.13, 0.24, 1.13);
     box(room, stone, x, 0.29, z, 0.94, 0.17, 0.94);
-    placeMesh(room, shaft, stone, x, 2.55, z);
+    placeMesh(room, shaft, stone, x, 3.14, z);
     for (const [y, radius, height, material] of [
-      [0.40, 0.48, 0.11, gold], [4.70, 0.38, 0.12, gold], [4.82, 0.46, 0.13, stone]
+      [0.40, 0.48, 0.11, gold], [5.90, 0.38, 0.12, gold], [6.04, 0.46, 0.14, stone]
     ]) {
       placeMesh(room, new THREE.CylinderGeometry(radius, radius, height, 40), material, x, y, z);
     }
-    box(room, stone, x, 4.94, z, 0.94, 0.14, 0.94);
+    box(room, stone, x, 6.18, z, 0.98, 0.16, 0.98);
     const lampZ = z + 0.59;
     beam(room, gold, new THREE.Vector3(x, 2.27, z + 0.29), new THREE.Vector3(x, 2.42, lampZ), 0.042);
     placeMesh(room, new THREE.CylinderGeometry(0.19, 0.14, 0.39, 6), warm, x, 2.66, lampZ);
@@ -1004,45 +1107,28 @@ function createPenthouse() {
       beam(room, gold, new THREE.Vector3(x + 0.14 * Math.sin(a), 2.46, lampZ + 0.14 * Math.cos(a)),
         new THREE.Vector3(x + 0.19 * Math.sin(a), 2.85, lampZ + 0.19 * Math.cos(a)), 0.012);
     }
-    addGlow(room, x, 2.66, lampZ + 0.18, 1.33, 0xffba70, 0.43);
+    addGlow(room, x, 2.66, lampZ + 0.18, 1.38, 0xffba70, 0.44);
+
+    // Far left/right side-wall luxury decorative sconces
+    const farPt = arcPoint(side * 0.86, 0, 0.82);
+    box(room, walnutWall, farPt.x, 3.12, farPt.z, 0.42, CEILING_Y, 0.42);
+    const farLampZ = farPt.z + 0.46;
+    beam(room, gold, new THREE.Vector3(farPt.x, 2.48, farPt.z + 0.20), new THREE.Vector3(farPt.x, 2.60, farLampZ), 0.036);
+    placeMesh(room, new THREE.CylinderGeometry(0.15, 0.12, 0.34, 6), warm, farPt.x, 2.82, farLampZ);
+    placeMesh(room, new THREE.ConeGeometry(0.20, 0.18, 6), gold, farPt.x, 3.08, farLampZ);
+    addGlow(room, farPt.x, 2.82, farLampZ + 0.14, 1.25, 0xffbe74, 0.40);
   }
 
-  const crystal = makeMat(0xfff0de, 0.14, 0.48, { emissive: 0xcb8b50, emissiveIntensity: 0.42 });
-  const chandelier = new THREE.Group();
-  chandelier.position.set(0, 5.70, 1.80);
-  chandelier.scale.setScalar(0.71);
-  room.add(chandelier);
-  const drops = new THREE.InstancedMesh(new THREE.OctahedronGeometry(1), crystal, 72);
-  const dummy = new THREE.Object3D();
-  let index = 0;
-  for (const [r, y, n] of [[1.42, 0.5, 30], [1.06, 0.15, 24], [0.63, -0.26, 18]]) {
-    const rim = placeMesh(chandelier, new THREE.TorusGeometry(r, 0.027, 9, 60), goldEdge, 0, y, 0);
-    rim.rotation.x = Math.PI / 2;
-    for (let j = 0; j < n; j++) {
-      const a = j * TAU / n;
-      const x = Math.cos(a) * r;
-      const z = Math.sin(a) * r;
-      dummy.position.set(x, y - 0.16 - (j % 3) * 0.055, z);
-      dummy.rotation.y = a;
-      dummy.scale.set(0.065, 0.21 + (j % 3) * 0.048, 0.065);
-      dummy.updateMatrix();
-      drops.setMatrixAt(index++, dummy.matrix);
-      if (!(j % 5)) {
-        placeMesh(chandelier, new THREE.SphereGeometry(0.052, 8, 6), warm, x, y + 0.02, z);
-      }
-    }
+  // Concealed warm indoor fill lighting (zero hanging meshes in the camera-to-dealer sightline)
+  const overheadWarm = new THREE.PointLight(0xffcb8c, 68, 24, 1.7);
+  overheadWarm.position.set(0, 7.6, -1.2);
+  room.add(overheadWarm);
+  for (const side of [-1, 1]) {
+    const wingLight = new THREE.PointLight(0xffbe78, 38, 18, 1.8);
+    wingLight.position.set(side * 8.2, 5.1, -3.2);
+    room.add(wingLight);
   }
-  chandelier.add(drops);
-  beam(chandelier, gold, new THREE.Vector3(0, 0.5, 0), new THREE.Vector3(0, 3.5, 0), 0.053);
-  for (let i = 0; i < 4; i++) {
-    const a = i * TAU / 4;
-    beam(chandelier, goldEdge, new THREE.Vector3(0, 1.36, 0),
-      new THREE.Vector3(1.42 * Math.cos(a), 0.5, 1.42 * Math.sin(a)), 0.015);
-  }
-  addGlow(chandelier, 0, 0.26, 0.49, 3.8, 0xffbe72, 0.32);
-  const reflection = new THREE.PointLight(0xffb772, 105, 15, 2);
-  reflection.position.copy(chandelier.position);
-  room.add(reflection);
+
   return { room, updateWater };
 }
 
@@ -1933,42 +2019,6 @@ function seatAngleToPos(angle) {
     0,
     Math.sin(angle) * (TABLE_OUTER_RZ + CHAIR_CLEARANCE)
   );
-}
-
-function labelCenter(anchor, slot, width, height, top, occupied) {
-  const halfWidth = slot.offsetWidth / 2;
-  const halfHeight = slot.offsetHeight / 2;
-  const side = anchor.x < width / 2 ? -1 : 1;
-  const x = anchor.x + side * 18;
-  const y = anchor.y + 12;
-  const minX = Math.max(8 + halfWidth, side > 0 ? width / 2 + 18 : 0);
-  const maxX = Math.min(width - 8 - halfWidth, side < 0 ? width / 2 - 19 : width);
-  const minY = top + halfHeight;
-  const maxY = height - 8 - halfHeight;
-  if (minX > maxX || minY > maxY) return;
-
-  const xs = [x];
-  const ys = [y];
-  for (const box of occupied) {
-    xs.push(box.left - halfWidth - 9, box.right + halfWidth + 9);
-    ys.push(box.top - halfHeight - 9, box.bottom + halfHeight + 9);
-  }
-  let best;
-  let bestDistance = Infinity;
-  for (const candidateX of xs) {
-    const cx = THREE.MathUtils.clamp(candidateX, minX, maxX);
-    for (const candidateY of ys) {
-      const cy = THREE.MathUtils.clamp(candidateY, minY, maxY);
-      const distance = (cx - x) ** 2 + (cy - y) ** 2;
-      if (distance >= bestDistance) continue;
-      const box = { left: cx - halfWidth, right: cx + halfWidth, top: cy - halfHeight, bottom: cy + halfHeight };
-      if (occupied.some(other => box.left - 8 < other.right && box.right + 8 > other.left &&
-        box.top - 8 < other.bottom && box.bottom + 8 > other.top)) continue;
-      best = { box, x: cx - side * 18, y: cy - 12 };
-      bestDistance = distance;
-    }
-  }
-  return best;
 }
 
 function fitCamera(camera, aspect) {
@@ -3462,55 +3512,10 @@ function createSceneController() {
     const seats = {};
     for (const [seatIndex, rec] of seatRecords) {
       const pos = seatAngleToPos(rec.angle);
-      pos.x += Math.cos(rec.angle) * 0.6;
-      pos.y = 0.10;
-      // Rear nameplates need more room below the silhouette in perspective.
-      pos.z += 0.53 + 1.15 * Math.max(0, -Math.sin(rec.angle));
+      pos.x += Math.cos(rec.angle) * 0.36;
+      pos.y = 0.25;
+      pos.z += Math.sin(rec.angle) * 0.36;
       seats[seatIndex] = projectToContainer(pos);
-    }
-    const stage = container.closest?.('#stage-wrap');
-    const slots = stage?.querySelectorAll('#opponents > .opponent-slot');
-    if (slots?.length) {
-      const occupied = [];
-      const frame = stage.getBoundingClientRect();
-      const phase = stage.querySelector('.phase-line')?.getBoundingClientRect();
-      const top = Math.max(8, (phase ? phase.bottom - frame.top : 0) + 8);
-      for (const rec of seatRecords.values()) {
-        const { min, max } = rec.avatarBounds;
-        rec.chair.updateWorldMatrix(true, false);
-        const box = { left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity };
-        for (const x of [min.x, max.x]) {
-          for (const y of [min.y, max.y]) {
-            for (const z of [min.z, max.z]) {
-              const point = projectToContainer(new THREE.Vector3(x, y, z).applyMatrix4(rec.chair.matrixWorld));
-              box.left = Math.min(box.left, point.x);
-              box.right = Math.max(box.right, point.x);
-              box.top = Math.min(box.top, point.y);
-              box.bottom = Math.max(box.bottom, point.y);
-            }
-          }
-        }
-        occupied.push(box);
-      }
-      const hud = stage.querySelectorAll(
-        '#pot, #coach-panel, #board, #my-seat, #action-bar, #raise-popover, #waiting-cta, #showdown-banner, #dealer-speech'
-      );
-      for (const element of hud) {
-        if (!element.offsetWidth || !element.offsetHeight) continue;
-        const rect = element.getBoundingClientRect();
-        occupied.push({ left: rect.left - frame.left, right: rect.right - frame.left,
-          top: rect.top - frame.top, bottom: rect.bottom - frame.top });
-      }
-      // Account for the card dimensions and the offsets used by app.js.
-      for (const slot of slots) {
-        const anchor = seats[slot.dataset.seatIndex];
-        if (!anchor?.visible || !slot.offsetWidth || !slot.offsetHeight) continue;
-        const placement = labelCenter(anchor, slot, width, height, top, occupied);
-        if (!placement) continue;
-        occupied.push(placement.box);
-        anchor.x = placement.x;
-        anchor.y = placement.y;
-      }
     }
     const potAnchor = DEALER_POT_POS.clone();
     potAnchor.y = TABLE_TOP_Y + 0.42;
