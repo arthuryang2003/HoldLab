@@ -3,79 +3,219 @@
 <head>
   <meta charset="UTF-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src ws: wss:; style-src 'self' 'unsafe-inline'; script-src 'self'">
-  <title>HoldLab 德州教学桌</title>
+  <title>HoldLab 萌系 3D 德州牌桌</title>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <!-- 大厅 -->
+  <!-- ==================== 大厅 ==================== -->
   <section id="lobby" class="screen">
+    <div class="lobby-backdrop-decor" aria-hidden="true"></div>
+
     <header class="brand">
-      <h1>HoldLab</h1>
-      <p>德州扑克好友教学桌 · 局域网双人联机</p>
+      <div class="brand-badge">HoldLab v0.2 · 雀魂风 3D 德州</div>
+      <h1>HoldLab 萌系德州桌</h1>
+      <p>挑选你的 3D 动物形象与二次元荷官，即刻与 AI 实战开打或邀好友局域网切磋</p>
     </header>
-    <div class="lobby-cards">
-      <form id="form-create" class="card" autocomplete="off">
-        <h2>创建牌桌</h2>
-        <label>昵称<input id="create-nick" maxlength="12" value="房主" required></label>
-        <div class="row">
-          <label>小盲<input id="create-sb" type="number" min="1" value="10" required></label>
-          <label>大盲<input id="create-bb" type="number" min="1" value="20" required></label>
+
+    <div class="lobby-grid">
+      <!-- 主卡片：AI 实战练习桌（直接开打） -->
+      <form id="form-ai" class="card card-hero" autocomplete="off">
+        <div class="card-head">
+          <span class="card-ribbon">推荐 · 一键开局</span>
+          <h2>AI 实战练习桌（直接开打）</h2>
+          <p class="hint">立即与 1–7 名 AI 动物牌友上桌发牌，支持无限续局与对手打牌风格打标。</p>
         </div>
-        <div class="row">
-          <label>初始筹码<input id="create-stack" type="number" min="1" value="2000" required></label>
-          <label>端口<input id="create-port" type="number" min="1" max="65535" value="37890" required></label>
+
+        <div class="field-group">
+          <label for="ai-nick">我的昵称</label>
+          <input id="ai-nick" maxlength="12" value="牌手" required>
         </div>
-        <button type="submit" class="btn primary" id="btn-create">创建并入座</button>
-        <p class="hint">创建后把邀请地址发给好友即可加入。</p>
+
+        <div class="field-group">
+          <span class="field-label">选择你的 3D 动物形象</span>
+          <div id="ai-avatar-picker" class="avatar-grid" role="radiogroup" aria-label="选择你的 3D 动物形象"></div>
+          <input type="hidden" id="ai-avatar" value="shiba">
+        </div>
+
+        <div class="row">
+          <div class="field-group">
+            <label for="ai-count">AI 对手数量 <span id="ai-count-badge" class="inline-pill">3 名 AI · 4人桌</span></label>
+            <input id="ai-count" type="range" min="1" max="7" step="1" value="3">
+          </div>
+          <div class="field-group">
+            <label for="ai-difficulty">AI 难度</label>
+            <select id="ai-difficulty">
+              <option value="beginner">入门（轻松练习）</option>
+              <option value="standard" selected>标准（平衡打法）</option>
+              <option value="advanced">进阶（积极施压）</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <span class="field-label">3D 二次元荷官</span>
+          <div id="ai-dealer-picker" class="dealer-grid" role="radiogroup" aria-label="选择 3D 二次元荷官"></div>
+          <input type="hidden" id="ai-dealer" value="miku">
+        </div>
+
+        <div class="row row-3">
+          <label>小盲<input id="ai-sb" type="number" min="1" value="10" required></label>
+          <label>大盲<input id="ai-bb" type="number" min="1" value="20" required></label>
+          <label>初始筹码<input id="ai-stack" type="number" min="20" value="2000" required></label>
+        </div>
+
+        <button type="submit" class="btn sakura big" id="btn-ai-start">立即与 AI 开打</button>
       </form>
-      <form id="form-join" class="card" autocomplete="off">
-        <h2>加入牌桌</h2>
-        <label>昵称<input id="join-nick" maxlength="12" value="好友" required></label>
-        <label>邀请地址<input id="join-invite" placeholder="192.168.1.5:37890/AB12CD" required></label>
-        <button type="submit" class="btn primary" id="btn-join">加入</button>
-        <p class="hint">也可以粘贴重连口令（末尾带 <code>#口令</code>），回到原来的座位。</p>
-      </form>
-      <div class="card">
-        <h2>查看示例牌桌</h2>
-        <p class="hint">离线示例：盲注 10/20，对手加注到 40，你在大盲已投入 20。可以试试下注栏，提交只会在本地预览，不联网。</p>
-        <button type="button" class="btn" id="btn-sample">打开示例牌桌</button>
+
+      <!-- 右侧辅助卡片列 -->
+      <div class="lobby-side-col">
+        <!-- 辅助卡片 1：好友联机开桌 -->
+        <form id="form-create" class="card" autocomplete="off">
+          <div class="card-head-sm">
+            <h2>好友联机开桌</h2>
+            <p class="hint">创建局域网房间并生成邀请码，也可补充 AI 凑桌。</p>
+          </div>
+
+          <div class="row">
+            <label>房主昵称<input id="create-nick" maxlength="12" value="房主" required></label>
+            <label>我的动物形象<select id="create-avatar"></select></label>
+          </div>
+
+          <div class="row">
+            <label>补充 AI 数量
+              <select id="create-ai-count">
+                <option value="0" selected>0 名（纯好友）</option>
+                <option value="1">1 名 AI</option>
+                <option value="2">2 名 AI</option>
+                <option value="3">3 名 AI</option>
+                <option value="4">4 名 AI</option>
+                <option value="5">5 名 AI</option>
+                <option value="6">6 名 AI</option>
+              </select>
+            </label>
+            <label>AI 难度
+              <select id="create-ai-difficulty">
+                <option value="beginner">入门</option>
+                <option value="standard" selected>标准</option>
+                <option value="advanced">进阶</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="row">
+            <label>3D 荷官<select id="create-dealer"></select></label>
+            <label>端口<input id="create-port" type="number" min="1" max="65535" value="37890" required></label>
+          </div>
+
+          <div class="row row-3">
+            <label>小盲<input id="create-sb" type="number" min="1" value="10" required></label>
+            <label>大盲<input id="create-bb" type="number" min="1" value="20" required></label>
+            <label>初始筹码<input id="create-stack" type="number" min="20" value="2000" required></label>
+          </div>
+
+          <button type="submit" class="btn jade" id="btn-create">创建房间并入座</button>
+        </form>
+
+        <!-- 辅助卡片 2：加入好友牌桌 -->
+        <form id="form-join" class="card" autocomplete="off">
+          <div class="card-head-sm">
+            <h2>加入好友牌桌</h2>
+            <p class="hint">输入好友的邀请地址，或粘贴重连口令（末尾带 <code>#口令</code>）回到原座位。</p>
+          </div>
+
+          <div class="row">
+            <label>我的昵称<input id="join-nick" maxlength="12" value="好友" required></label>
+            <label>我的动物形象<select id="join-avatar"></select></label>
+          </div>
+
+          <label>邀请地址 / 重连口令
+            <input id="join-invite" placeholder="192.168.1.5:37890/AB12CD" required>
+          </label>
+
+          <button type="submit" class="btn gold-btn" id="btn-join">加入好友牌桌</button>
+        </form>
       </div>
     </div>
+
     <p id="lobby-error" class="lobby-error" role="alert"></p>
   </section>
 
-  <!-- 牌桌 -->
+  <!-- ==================== 牌桌界面 ==================== -->
   <section id="table-screen" class="screen hidden">
     <div class="table-main">
-      <div id="conn-bar" class="conn-bar">
-        <span id="conn-text">未连接</span>
-        <button type="button" class="btn small" id="btn-reconnect" hidden>重新连接</button>
-        <span class="spacer"></span>
-        <button type="button" class="btn small ghost" id="btn-leave">返回大厅</button>
-      </div>
+      <!-- 顶部雀魂风工具栏 -->
+      <header id="conn-bar" class="conn-bar">
+        <span id="conn-text" class="conn-pill">未连接</span>
+        <button type="button" class="btn small sakura" id="btn-reconnect" hidden>重新连接</button>
 
-      <div class="felt-wrap">
-        <div class="felt">
-          <div id="opponents" class="seat-row top"></div>
-
-          <div class="center">
-            <div class="phase-line"><span id="phase-label"></span><span id="turn-text" class="turn-text"></span></div>
-            <div id="board" class="board"></div>
-            <div id="pot" class="pot">底池 0</div>
-          </div>
-
-          <div id="my-seat" class="seat-row bottom"></div>
+        <div class="top-badges">
+          <span id="hud-hand-badge" class="hud-pill">未开始</span>
+          <span id="hud-blinds-badge" class="hud-pill">盲注 —</span>
         </div>
+
+        <span class="spacer"></span>
+
+        <label class="dealer-toolbar-picker" for="dealer-select">
+          <span>3D 荷官</span>
+          <select id="dealer-select"></select>
+        </label>
+
+        <button type="button" class="btn small ghost" id="btn-toggle-sidebar" title="展开/收起房间信息与行动记录">牌局面板</button>
+        <button type="button" class="btn small ghost" id="btn-leave">返回大厅</button>
+      </header>
+
+      <!-- 全幅 3D 舞台 + 雀魂风半透明萌系 HUD -->
+      <div class="stage-wrap" id="stage-wrap">
+        <div id="scene3d-mount" class="scene3d-mount" aria-label="3D 牌桌舞台"></div>
+
+        <!-- 2-7 名对手环绕 HUD -->
+        <div id="opponents" class="opponents-layer"></div>
+
+        <!-- 中央公共牌与底池 HUD -->
+        <div class="center-hud">
+          <div class="phase-line">
+            <span id="phase-label" class="phase-pill"></span>
+            <span id="turn-text" class="turn-text"></span>
+          </div>
+          <div id="board" class="board"></div>
+          <div id="pot" class="pot">底池 0</div>
+        </div>
+
+        <!-- 结算浮层（本手结束时展示 + 醒目再来一手） -->
+        <div id="settlement-overlay" class="settlement-overlay" hidden>
+          <div class="settlement-card">
+            <div class="settlement-card-head">
+              <div id="settlement-ov-title" class="settlement-ov-title">本手结算</div>
+              <span id="settlement-ov-reason" class="settlement-ov-reason"></span>
+              <button type="button" class="icon-close" id="btn-close-settlement" title="收起结算面板">×</button>
+            </div>
+            <div id="settlement-ov-body" class="settlement-ov-body"></div>
+            <div class="settlement-card-actions">
+              <button type="button" class="btn sakura big" id="btn-start">再来一手</button>
+              <button type="button" class="btn ghost" id="btn-inspect-board">查看牌面</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 等待开局 / 收起结算后的浮动快捷开局按钮 -->
+        <div id="waiting-cta" class="waiting-cta" hidden>
+          <button type="button" class="btn sakura big" id="btn-start-float">开始一手</button>
+        </div>
+
+        <!-- 底部自己的座位 HUD -->
+        <div id="my-seat" class="my-seat-layer"></div>
       </div>
 
-      <div id="action-bar" class="action-bar disabled">
+      <!-- 底部下注操作栏 -->
+      <footer id="action-bar" class="action-bar disabled">
         <div class="action-left">
           <div class="action-buttons">
             <button type="button" class="btn danger" id="btn-fold">弃牌</button>
-            <button type="button" class="btn" id="btn-checkcall">过牌</button>
+            <button type="button" class="btn jade" id="btn-checkcall">过牌</button>
           </div>
           <div id="pot-odds" class="pot-odds"></div>
         </div>
+
         <div class="action-sizing" id="sizing">
           <div id="quick-bets" class="quick-bets"></div>
           <div class="slider-row">
@@ -83,33 +223,38 @@
             <input type="number" id="bet-input" min="0" step="1" value="0">
           </div>
         </div>
+
         <div class="action-confirm">
           <div class="preview">
             <div id="preview-main" class="preview-main">—</div>
             <div id="preview-detail" class="preview-detail"></div>
           </div>
-          <button type="button" class="btn primary big" id="btn-confirm">确认</button>
+          <button type="button" class="btn gold-btn big" id="btn-confirm">确认</button>
         </div>
-      </div>
+      </footer>
     </div>
 
-    <aside class="sidebar">
+    <!-- 右侧可折叠房间信息与行动记录面板 -->
+    <aside id="sidebar" class="sidebar">
       <div class="panel" id="room-panel">
-        <h3>房间</h3>
+        <h3>房间信息</h3>
         <div class="kv"><span>邀请地址</span><code id="invite-text">—</code><button type="button" class="btn small" id="btn-copy-invite">复制</button></div>
         <div class="kv"><span>盲注</span><span id="blinds-text">—</span></div>
         <div class="kv"><span>手数</span><span id="hand-text">—</span></div>
-        <button type="button" class="btn primary" id="btn-start" hidden>开始一手</button>
+        <button type="button" class="btn sakura" id="btn-start-sidebar" hidden>开始一手</button>
       </div>
+
       <div class="panel">
         <h3>重连口令</h3>
         <div class="kv"><code id="reconnect-code" class="wrap">—</code><button type="button" class="btn small" id="btn-copy-token">复制</button></div>
-        <p class="hint">断线或重开窗口后，在「加入牌桌」粘贴此口令即可回到原座位。</p>
+        <p class="hint">断线或重开窗口后，在「加入好友牌桌」粘贴此口令即可回到原座位。</p>
       </div>
+
       <div class="panel" id="settlement-panel" hidden>
-        <h3>结算</h3>
+        <h3>本手结算</h3>
         <div id="settlement"></div>
       </div>
+
       <div class="panel log-panel">
         <h3>行动记录</h3>
         <ol id="action-log" class="action-log"></ol>
@@ -117,11 +262,49 @@
     </aside>
   </section>
 
+  <!-- ==================== 玩家打牌类型标签弹窗 ==================== -->
+  <div id="tag-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="tag-modal-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div class="modal-player-info">
+          <span id="tag-modal-avatar" class="modal-avatar">🐻</span>
+          <div>
+            <h3 id="tag-modal-title">玩家标签</h3>
+            <div id="tag-modal-sub" class="modal-sub"></div>
+          </div>
+        </div>
+        <button type="button" class="icon-close" id="tag-modal-close" aria-label="关闭">×</button>
+      </div>
+
+      <div class="modal-section">
+        <div class="modal-section-title">本桌数据统计</div>
+        <div id="tag-modal-stats" class="stats-grid"></div>
+      </div>
+
+      <div class="modal-section">
+        <div class="modal-section-title">打牌风格标签</div>
+        <div id="tag-picker" class="tag-picker"></div>
+      </div>
+
+      <div class="modal-section">
+        <label class="modal-section-title" for="tag-note-input">自定义备注（自动保存到本地）</label>
+        <textarea id="tag-note-input" class="tag-note-input" rows="3" maxlength="120" placeholder="例如：翻前爱3bet、河牌面对重注容易弃牌…"></textarea>
+      </div>
+
+      <div class="modal-actions">
+        <button type="button" class="btn ghost" id="btn-tag-clear">清除标签</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn ghost" id="btn-tag-cancel">取消</button>
+        <button type="button" class="btn sakura" id="btn-tag-save">保存标签</button>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="toast" hidden></div>
 
   <script src="../shared/protocol.js"></script>
-  <script src="../shared/sampleViews.js"></script>
   <script src="clientLogic.js"></script>
+  <script type="module" src="scene3d.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
