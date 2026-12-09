@@ -525,52 +525,18 @@
     };
   }
 
-  function placeOpponent(slot, point, area, obstacles) {
+  function placeOpponentAtAnchor(slot, targetX, targetY, area) {
     const gap = 8;
-    const card = slot.firstElementChild;
-    const bubble = card?.querySelector('.action-bubble');
-    const left = Math.min(0, bubble?.offsetLeft ?? 0);
-    const right = Math.max(slot.offsetWidth, (bubble?.offsetLeft ?? 0) + (bubble?.offsetWidth ?? 0));
-    const above = Math.max(0, -(bubble?.offsetTop ?? 0));
-    const halfWidth = (right - left) / 2;
-    const halfHeight = (slot.offsetHeight + above) / 2;
-    const shiftX = (left + right - slot.offsetWidth) / 2;
-    const shiftY = -above / 2;
-    const preferred = { x: point.x + shiftX, y: point.y + shiftY };
-    const xs = [preferred.x];
-    const ys = [preferred.y];
-    for (const { left, right, top, bottom } of obstacles) {
-      xs.push(left - halfWidth - gap, right + halfWidth + gap);
-      ys.push(top - halfHeight - gap, bottom + halfHeight + gap);
-    }
-
-    let best;
-    let bestOverlap = Infinity;
-    let bestDistance = Infinity;
-    for (const xCandidate of xs) {
-      const x = clampCenter(xCandidate, 2 * halfWidth, gap, area.width - gap);
-      for (const yCandidate of ys) {
-        const y = clampCenter(yCandidate, 2 * halfHeight, area.top, area.bottom);
-        let overlap = 0;
-        for (const box of obstacles) {
-          const dx = Math.min(x + halfWidth + gap, box.right) - Math.max(x - halfWidth - gap, box.left);
-          const dy = Math.min(y + halfHeight + gap, box.bottom) - Math.max(y - halfHeight - gap, box.top);
-          overlap += Math.max(0, dx) * Math.max(0, dy) * (box.weight ?? 1);
-        }
-        const distance = (x - preferred.x) ** 2 + (y - preferred.y) ** 2;
-        if (overlap < bestOverlap || (overlap === bestOverlap && distance < bestDistance)) {
-          best = { x, y };
-          bestOverlap = overlap;
-          bestDistance = distance;
-        }
-      }
-    }
-    slot.style.setProperty('--seat-x', `${best.x - shiftX}px`);
-    slot.style.setProperty('--seat-y', `${best.y - shiftY}px`);
-    obstacles.push({
-      left: best.x - halfWidth, right: best.x + halfWidth,
-      top: best.y - halfHeight, bottom: best.y + halfHeight
-    });
+    const x = clampCenter(targetX, slot.offsetWidth, gap, area.width - gap);
+    const y = clampCenter(targetY, slot.offsetHeight, area.top, area.bottom);
+    slot.style.setProperty('--seat-x', `${x}px`);
+    slot.style.setProperty('--seat-y', `${y}px`);
+    return {
+      left: x - slot.offsetWidth / 2,
+      right: x + slot.offsetWidth / 2,
+      top: y - slot.offsetHeight / 2,
+      bottom: y + slot.offsetHeight / 2
+    };
   }
 
   function layoutStageActions(width, height, edge, ownBounds, handBounds) {
@@ -686,19 +652,17 @@
     const ownBounds = stageBounds(mySeat, stage);
     const handBounds = cards ? stageBounds(cards, stage) : ownBounds;
     const actionEdge = parseFloat(getComputedStyle(stageWrap).getPropertyValue('--overlay-edge')) || edge;
-    const actionBounds = layoutStageActions(width, height, actionEdge, ownBounds, handBounds);
+    layoutStageActions(width, height, actionEdge, ownBounds, handBounds);
     layoutWaitingCta(width, height, actionEdge, ownBounds);
-    const potBounds = stageBounds(pot, stage);
     const slots = Array.from(el.opponents.children);
     const positions = logic.getOpponentArcPositions(slots.length);
-    const avatarBounds = slots.map((slot) => {
+    const area = { width, top, bottom: height - edge };
+    const seatBoxes = slots.map((slot, index) => {
       const anchor = anchors?.seats?.[slot.dataset.seatIndex];
-      if (!visibleAnchor(anchor)) return null;
-      // The scene projects the upper part of each avatar. Reserve the body below it.
-      const scale = Math.min(height, width * 0.9);
-      const halfWidth = scale * 0.075;
-      return { x: anchor.x, left: anchor.x - halfWidth, right: anchor.x + halfWidth,
-        top: anchor.y - scale * 0.065, bottom: anchor.y + scale * 0.16 };
+      const position = positions[index];
+      const targetX = visibleAnchor(anchor) ? anchor.x : width * position.left / 100;
+      const targetY = visibleAnchor(anchor) ? anchor.y : height * position.top / 100;
+      return placeOpponentAtAnchor(slot, targetX, targetY, area);
     });
     if (!el.coachPanel.hidden) {
       const coachWidth = ownBounds ? ownBounds.left - actionEdge - edge : Infinity;
@@ -711,38 +675,12 @@
       }
       el.coachPanel.style.setProperty('--coach-bottom', `${coachBottom}px`);
       const coachRight = actionEdge + el.coachPanel.offsetWidth;
-      const available = avatarBounds.reduce((limit, avatar) => {
-        if (!avatar || avatar.left >= coachRight + edge || avatar.right <= actionEdge) return limit;
-        return Math.min(limit, height - coachBottom - avatar.bottom - edge);
+      const available = seatBoxes.reduce((limit, box) => {
+        if (!box || box.left >= coachRight + edge || box.right <= actionEdge) return limit;
+        return Math.min(limit, height - coachBottom - box.bottom - edge);
       }, Math.min(290, height - coachBottom - edge));
       el.coachPanel.style.setProperty('--coach-clearance', `${Math.max(48, available)}px`);
     }
-    const obstacles = [stageBounds(el.coachPanel, stage), stageBounds(el.board, stage),
-      stageBounds(el.showdownBanner, stage), stageBounds(el.dealerSpeech, stage),
-      stageBounds(el.waitingCta, stage), ownBounds, actionBounds, potBounds]
-      .filter(Boolean).map(box => ({ ...box, weight: 8 }));
-    if (webgl && potBounds) {
-      // Keep the central strip above the chips clear for the dealer.
-      const dealerX = (potBounds.left + potBounds.right) / 2;
-      const dealerHalfWidth = Math.min(55, width * 0.09);
-      obstacles.push({ left: dealerX - dealerHalfWidth, right: dealerX + dealerHalfWidth,
-        top, bottom: potBounds.top, weight: 4 });
-    }
-    for (const avatar of avatarBounds) {
-      if (avatar) obstacles.push({ ...avatar, weight: 16 });
-    }
-
-    const area = { width, top, bottom: height - edge };
-    slots.forEach((slot, index) => {
-      const avatar = avatarBounds[index];
-      const position = positions[index];
-      const bubble = slot.querySelector('.action-bubble');
-      const point = avatar
-        ? { x: avatar.x + (avatar.x < width / 2 ? -14 : 14),
-          y: avatar.bottom + edge + slot.offsetHeight / 2 + Math.max(0, -(bubble?.offsetTop ?? 0)) }
-        : { x: width * position.left / 100, y: height * position.top / 100 };
-      placeOpponent(slot, point, area, obstacles);
-    });
   }
 
   // ------------------------------------------------------------------ lobby pickers init
