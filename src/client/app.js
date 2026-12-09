@@ -574,21 +574,19 @@
 
     const edge = 8;
     const banner = el.showdownBanner;
-    const clampX = (x) => Math.max(edge, Math.min(width - speech.offsetWidth - edge, x));
+    const w = speech.offsetWidth;
+    const h = speech.offsetHeight;
+    const clampX = (x) => Math.max(edge, Math.min(width - w - edge, x));
     const projected = visibleAnchor(point);
-    let x = clampX(projected ? point.x : width * 0.59);
-    let y = projected ? point.y : height * 0.13;
+    let x = clampX(projected ? point.x - w / 2 : (width - w) / 2);
+    let y = projected ? point.y - h - 6 : height * 0.08;
     const bannerRight = banner.offsetLeft + banner.offsetWidth;
     const bannerBottom = banner.offsetTop + banner.offsetHeight;
-    if (x < bannerRight + edge && x + speech.offsetWidth > banner.offsetLeft - edge &&
-        y < bannerBottom + edge && y + speech.offsetHeight > banner.offsetTop - edge) {
-      if (x >= width / 2 && bannerRight + speech.offsetWidth + 2 * edge <= width) {
-        x = bannerRight + edge;
-      } else {
-        y = bannerBottom + edge;
-      }
+    if (x < bannerRight + edge && x + w > banner.offsetLeft - edge &&
+        y < bannerBottom + edge && y + h > banner.offsetTop - edge) {
+      y = bannerBottom + edge;
     }
-    y = Math.max(edge, Math.min(height - speech.offsetHeight - edge, y));
+    y = Math.max(edge, Math.min(height - h - edge, y));
     speech.style.setProperty('--speech-x', `${x}px`);
     speech.style.setProperty('--speech-y', `${y}px`);
   }
@@ -1034,7 +1032,7 @@
   function renderTableBadges(view) {
     if (!el.tableBadges) return;
     clearChildren(el.tableBadges);
-    if (!view || !Array.isArray(view.seats)) return;
+    if (!view || !Array.isArray(view.seats) || view.phase === protocol.PHASES.HAND_OVER) return;
     for (const seat of view.seats) {
       if (!seat || !(seat.streetBet > 0)) continue;
       const badge = createEl('div', 'table-action-badge kind-chip', `🪙 ${seat.streetBet}`);
@@ -1479,12 +1477,11 @@
       return;
     }
 
-    const name = (DEALER_MAP.get(state.dealerAvatar) || DEALER_LIST[0]).short;
     const first = winners[0];
     const awards = winners.length === 1
       ? `${first.name} 赢得底池 ${signedAmount(first.payout)}`
       : `${winners.map((winner) => `${winner.name} ${signedAmount(winner.payout)}`).join('、')} 赢得底池`;
-    const message = `${name}：「恭喜 ${awards}！」`;
+    const message = `恭喜 ${awards}！`;
     if (speech.textContent !== message) speech.textContent = message;
     if (state.dealerSpeechFrame === null && typeof window.HoldLab3D?.getAnchors === 'function') {
       state.dealerSpeechFrame = requestAnimationFrame(updateDealerSpeechProjection);
@@ -1508,10 +1505,6 @@
         for (const card of winner.bestFive) cards.appendChild(renderCard(card, false));
         summary.appendChild(cards);
       }
-      const amount = showdown ? winner.netChange ?? winner.payout : winner.payout;
-      const amountEl = createEl('span', 'showdown-amount', signedAmount(amount));
-      if (showdown && winner.netChange !== null) amountEl.title = '本手净输赢';
-      summary.appendChild(amountEl);
       banner.appendChild(summary);
     }
     renderDealerSpeech(winners);

@@ -45,7 +45,7 @@ const BOARD_CARD_DEPTH = 1.22;
 const BOARD_Y = TABLE_TOP_Y + 0.022 + Math.sin(BOARD_TILT_RAD) * (BOARD_CARD_DEPTH * 0.5);
 const DEALER_POT_POS = new THREE.Vector3(0, TABLE_TOP_Y, -TABLE_RZ * 0.59);
 const DEALER_POS = new THREE.Vector3(0, 0, -(TABLE_OUTER_RZ + 1.02));
-const DEALER_SPEECH_POS = new THREE.Vector3(1.12, 2.43, DEALER_POS.z + 0.18);
+const DEALER_SPEECH_POS = new THREE.Vector3(0, 3.65, DEALER_POS.z);
 const DEAL_ORIGIN = new THREE.Vector3(0, 1.48, DEALER_POS.z + 1.22);
 const DEAL_DURATION = 0.24;
 const DEAL_STAGGER = 0.14;
@@ -581,25 +581,25 @@ function createNightSky() {
   return paintedTexture(2048, 1024, (ctx, w, h) => {
     const rng = randomSequence(512);
     const grad = ctx.createLinearGradient(0, 0, 0, h);
-    grad.addColorStop(0, '#030713');
-    grad.addColorStop(0.35, '#09142c');
-    grad.addColorStop(0.66, '#1d2451');
-    grad.addColorStop(0.87, '#493950');
-    grad.addColorStop(1, '#18263d');
+    grad.addColorStop(0, '#04060f');
+    grad.addColorStop(0.38, '#0b1022');
+    grad.addColorStop(0.68, '#1b1d33');
+    grad.addColorStop(0.88, '#2b2538');
+    grad.addColorStop(1, '#141928');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
-    for (let i = 0; i < 480; i++) {
-      ctx.fillStyle = 'rgba(207,221,255,' + (0.12 + rng() * 0.45) + ')';
-      ctx.fillRect(rng() * w, rng() * h * 0.7, 0.6 + rng() * 2, 0.7 + rng() * 1.5);
+    for (let i = 0; i < 320; i++) {
+      ctx.fillStyle = 'rgba(220,232,255,' + (0.08 + rng() * 0.34) + ')';
+      ctx.fillRect(rng() * w, rng() * h * 0.62, 0.7 + rng() * 1.6, 0.7 + rng() * 1.4);
     }
     ctx.save();
-    ctx.scale(1, 0.16);
-    for (let i = 0; i < 24; i++) {
+    ctx.scale(1, 0.18);
+    for (let i = 0; i < 20; i++) {
       const x = rng() * w;
-      const y = (0.55 + rng() * 0.39) * h / 0.16;
-      const mist = ctx.createRadialGradient(x, y, 3, x, y, 120 + rng() * 300);
-      mist.addColorStop(0, '#c18eb822');
-      mist.addColorStop(1, '#c18eb800');
+      const y = (0.58 + rng() * 0.36) * h / 0.18;
+      const mist = ctx.createRadialGradient(x, y, 4, x, y, 140 + rng() * 280);
+      mist.addColorStop(0, '#8d7a9e24');
+      mist.addColorStop(1, '#8d7a9e00');
       ctx.fillStyle = mist;
       ctx.fillRect(x - 420, y - 420, 840, 840);
     }
@@ -615,8 +615,9 @@ const WATER_Y = -4.15;
 function createRiver(parent) {
   const rng = randomSequence(716);
   const lamps = [
-    [-16.5, 38, 1.4], [-10, 331, 1.35], [-6.1, 37, 0.9], [-2.2, 40, 0.8],
-    [1.2, 40, 1.02], [4.3, 207, 1.13], [8.86, 194, 1.25], [13, 39, 1.4], [17, 36, 1.06]
+    [-17.2, 215, 1.55], [-14.2, 38, 1.2], [-7.8, 32, 1.75], [-4.0, 152, 1.15],
+    [2.6, 38, 1.25], [4.2, 204, 1.2], [6.9, 250, 1.45], [10.2, 38, 1.1],
+    [12.6, 332, 1.85], [15.6, 36, 1.15]
   ];
   const ripples = Array.from({ length: 1250 }, () => {
     const lamp = lamps[Math.floor(rng() * lamps.length)];
@@ -719,46 +720,63 @@ function createSkyline(penthouse) {
   }
   room.add(shoreLights);
 
-  const cyan = unlit(0x7edcff);
-  const blue = unlit(0x649cff);
-  const gold = unlit(0xffc47b);
-  const violet = unlit(0xd759f4);
-  const pink = unlit(0xff6da8);
-  const dark = unlit(0x1f2841);
+  const cyan = unlit(0x76d6ff);
+  const blue = unlit(0x3a82ff);
+  const gold = unlit(0xffcb78);
+  const amber = unlit(0xf59e42);
+  const crimson = unlit(0xff2e76);
+  const emerald = unlit(0x46e0a8);
+  const iceViolet = unlit(0xd6c8ff);
+  const dark = unlit(0x1b2338);
   const base = -1.36;
   const rng = randomSequence(89);
   const facades = [
-    unlit(0xe2eeff, { map: facadeTexture(100, 205, 8, 39) }),
-    unlit(0xf0deef, { map: facadeTexture(231, 287, 7, 34) }),
-    unlit(0xffe6d4, { map: facadeTexture(582, 31, 10, 42) }),
+    unlit(0xd9ecff, { map: facadeTexture(100, 208, 10, 44) }),
+    unlit(0xffcedb, { map: facadeTexture(231, 334, 8, 38) }),
+    unlit(0xffe9cf, { map: facadeTexture(582, 36, 12, 48) }),
     unlit(0xd2e5f4, { map: facadeTexture(911, 214, 10, 49) })
   ];
-  for (let i = 0; i < 28; i++) {
-    const x = (i - 13.5) * 2.05 + rng() * 0.65;
-    const z = -34 - rng() * 4;
-    const h = 2.7 + rng() * 4.3;
-    const w = 0.72 + rng() * 1.1;
-    const d = 0.8 + rng() * 1.7;
+  // Background waterfront skyline (denser, finer-grained towers matching Bund reference)
+  for (let i = 0; i < 34; i++) {
+    const x = (i - 16.5) * 1.45 + rng() * 0.45;
+    const z = -34.2 - rng() * 3.8;
+    const h = 2.4 + rng() * 4.4;
+    const w = 0.72 + rng() * 0.95;
+    const d = 0.8 + rng() * 1.4;
     box(room, facades[i % facades.length], x, base + h / 2, z, w, h, d);
-    box(room, dark, x, base + h + 0.13, z, w * 0.72, 0.26, d * 0.7);
+    box(room, dark, x, base + h + 0.12, z, w * 0.74, 0.24, d * 0.72);
     if (i % 2 === 0) {
-      const accent = [gold, cyan, violet, blue][i % 7 % 4];
-      box(room, accent, x, base + h - 0.12, z + d / 2 + 0.03, w, 0.055, 0.05);
-      box(room, accent, x + w * 0.37, base + h * 0.56, z + d / 2 + 0.035, 0.033, h * 0.82, 0.03);
+      const accent = [gold, cyan, blue, amber][i % 4];
+      box(room, accent, x, base + h - 0.10, z + d / 2 + 0.03, w, 0.05, 0.045);
     }
   }
-  for (const [x, z, h, w, index] of [[-15.2, -30.1, 5.6, 2.05, 2], [-5.8, -31, 4.1, 1.6, 1],
-    [-2.8, -32, 4.7, 2.2, 2], [1.1, -30.8, 5.1, 1.78, 0], [16.5, -31.2, 6.3, 1.8, 1]]) {
-    box(room, facades[index], x, base + h / 2, z, w, h, 1.5);
-    box(room, [cyan, violet, gold][index], x, base + h, z + 0.76, w, 0.07, 0.065);
+  // Left Bund-facing blue/gold financial waterfront & right warm/crimson waterfront towers
+  for (const [x, z, h, w, fIdx, accent] of [
+    [-19.2, -31.0, 4.4, 1.9, 0, blue],
+    [-17.2, -30.2, 5.2, 2.2, 0, blue],
+    [-14.2, -30.6, 5.8, 1.85, 2, gold],
+    [-11.8, -31.2, 4.7, 1.7, 2, amber],
+    [10.2, -30.8, 5.3, 1.8, 2, gold],
+    [12.6, -30.5, 6.2, 2.2, 1, crimson],
+    [15.6, -31.0, 4.9, 1.9, 2, gold],
+    [18.2, -31.4, 4.1, 1.8, 0, cyan]
+  ]) {
+    box(room, facades[fIdx], x, base + h / 2, z, w, h, 1.5);
+    box(room, accent, x, base + h, z + 0.77, w * 0.96, 0.08, 0.065);
+    if (accent === crimson) {
+      // Glowing crimson media panel on right-hand Citigroup-style tower
+      box(room, crimson, x, base + h * 0.56, z + 0.78, w * 0.74, h * 0.46, 0.04);
+    } else if (accent === blue) {
+      box(room, blue, x, base + h * 0.48, z + 0.78, w * 0.78, h * 0.55, 0.04);
+    }
   }
 
-  // Oriental Pearl Tower
+  // Oriental Pearl Tower (warm amber-gold matching Bund night photo, center-left)
   const pearl = new THREE.Group();
-  pearl.position.set(-10, base, -30);
+  pearl.position.set(-7.8, base, -30.0);
   pearl.scale.set(0.42, 1, 0.42);
   room.add(pearl);
-  const pearlMetal = unlit(0x6c5274);
+  const pearlMetal = unlit(0x8e562e);
   const bloom = paintedTexture(128, 128, (ctx, w, h) => {
     const g = ctx.createRadialGradient(w / 2, h / 2, w * 0.05, w / 2, h / 2, w / 2);
     g.addColorStop(0, '#fff4c8');
@@ -778,28 +796,35 @@ function createSkyline(penthouse) {
   placeMesh(pearl, new THREE.CylinderGeometry(0.2, 0.31, 8.3, 24), pearlMetal, 0, 4.15, 0);
   for (let i = 0; i < 3; i++) {
     const a = TAU * i / 3 + Math.PI / 2;
-    beam(pearl, pearlMetal, new THREE.Vector3(Math.cos(a) * 1.48, 0, Math.sin(a) * 1.48),
+    beam(pearl, pearlMetal, new THREE.Vector3(Math.cos(a) * 1.52, 0, Math.sin(a) * 1.52),
       new THREE.Vector3(Math.cos(a) * 0.38, 3.35, Math.sin(a) * 0.38), 0.115);
   }
   for (const [y, r] of [[3.45, 1.05], [7.61, 0.65], [8.98, 0.25]]) {
-    const ball = placeMesh(pearl, new THREE.SphereGeometry(r, 32, 20), unlit(0xa81964), 0, y, 0);
+    const ball = placeMesh(pearl, new THREE.SphereGeometry(r, 32, 20), unlit(0xd96b27), 0, y, 0);
     if (y > 8) ball.scale.y = 1.36;
     for (const latitude of [-0.48, -0.22, 0.03, 0.29, 0.53]) {
       const ring = placeMesh(pearl, new THREE.TorusGeometry(r * Math.sqrt(1 - latitude ** 2), r * 0.027, 6, 40),
-        latitude === 0.03 ? pink : unlit(0xe447a2), 0, y + r * latitude, 0);
+        latitude === 0.03 ? gold : amber, 0, y + r * latitude, 0);
       ring.rotation.x = Math.PI / 2;
     }
-    addGlow(pearl, 0, y, r * 0.78, r * 3.5, 0xff419c, 0.29);
+    addGlow(pearl, 0, y, r * 0.78, r * 3.6, 0xffaa4c, 0.32);
   }
-  beam(pearl, pink, new THREE.Vector3(0, 8.23, 0), new THREE.Vector3(0, 10.58, 0), 0.039);
-  beam(pearl, violet, new THREE.Vector3(0.22, 4.35, 0.05), new THREE.Vector3(0.21, 7.03, 0.05), 0.024);
-  addGlow(pearl, 0, 10.58, 0, 0.62, 0xff799c, 0.72);
+  beam(pearl, gold, new THREE.Vector3(0, 8.23, 0), new THREE.Vector3(0, 10.95, 0), 0.039);
+  beam(pearl, amber, new THREE.Vector3(0.22, 4.35, 0.05), new THREE.Vector3(0.21, 7.03, 0.05), 0.024);
+  addGlow(pearl, 0, 10.95, 0, 0.68, 0xffe29a, 0.76);
 
-  // Shanghai World Financial Center. The sloping jambs and bridge enclose a real void.
+  // Shanghai International Convention Center (low illuminated white facade + twin emerald domes at Pearl's base)
+  box(room, unlit(0xf0e6d2, { map: facadeTexture(402, 42, 12, 8) }), -4.6, base + 0.95, -29.8, 3.8, 1.9, 1.1);
+  for (const domeX of [-5.85, -3.15]) {
+    placeMesh(room, new THREE.SphereGeometry(0.68, 24, 16), unlit(0x289974), domeX, base + 1.15, -29.3);
+    addGlow(room, domeX, base + 1.25, -29.0, 1.85, 0x4ae8ac, 0.26);
+  }
+
+  // Shanghai World Financial Center (behind/left of Jin Mao, cool cyan trapezoid crown)
   const swfc = new THREE.Group();
-  swfc.position.set(4.25, base, -32.1);
-  swfc.rotation.y = -0.13;
-  swfc.scale.set(0.73, 1, 0.73);
+  swfc.position.set(4.2, base, -32.8);
+  swfc.rotation.y = -0.11;
+  swfc.scale.set(0.74, 1.05, 0.74);
   room.add(swfc);
   const swfcFacade = unlit(0xc8deff, { map: facadeTexture(314, 218, 9, 76) });
   const tapered = placeMesh(swfc, new THREE.CylinderGeometry(0.79, 1.44, 8.83, 4, 1, false, Math.PI / 4),
@@ -827,11 +852,11 @@ function createSkyline(penthouse) {
   box(swfc, cyan, 0, 10.42, 0.41, 1.16, 0.045, 0.055);
   box(swfc, blue, 0, 10.78, 0.41, 1.68, 0.051, 0.055);
 
-  // The layered, bronze-lit pagoda crown of Jin Mao Tower.
+  // Jin Mao Tower (warm amber-gold stepped pagoda foreground, center-right)
   const jin = new THREE.Group();
-  jin.position.set(12.7, base, -31.0);
-  jin.rotation.y = -0.19;
-  jin.scale.set(0.69, 1, 0.69);
+  jin.position.set(2.6, base, -30.5);
+  jin.rotation.y = -0.15;
+  jin.scale.set(0.70, 0.96, 0.70);
   room.add(jin);
   const jinFacade = facades[2];
   for (let i = 0, y = 0; i < 12; i++) {
@@ -842,17 +867,17 @@ function createSkyline(penthouse) {
     y += h;
     if (i === 11) {
       beam(jin, gold, new THREE.Vector3(0, y, 0), new THREE.Vector3(0, y + 1.15, 0), 0.043);
-      addGlow(jin, 0, y + 0.7, 0.05, 1.0, 0xffba67, 0.5);
+      addGlow(jin, 0, y + 0.7, 0.05, 1.05, 0xffc36d, 0.52);
     }
   }
 
-  // Shanghai Tower's twisted envelope and curved exterior lighting.
+  // Shanghai Tower (tallest of the Lujiazui Trio, on the right with spiraling ice-violet crown)
   const tower = new THREE.Group();
-  tower.position.set(8.86, base, -31.8);
+  tower.position.set(6.9, base, -31.4);
   tower.rotation.y = -0.22;
-  tower.scale.set(0.7, 1, 0.7);
+  tower.scale.set(0.74, 1.02, 0.74);
   room.add(tower);
-  const towerHeight = 12.3;
+  const towerHeight = 13.8;
   const profile = (u, v, extra = 0) => {
     const angle = u + v * 1.9;
     const radius = (1.45 - v * 0.65) * (1 + 0.12 * Math.cos(u * 3)) + extra;
@@ -879,18 +904,19 @@ function createSkyline(penthouse) {
   twisted.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   twisted.setIndex(indices);
   twisted.computeVertexNormals();
-  placeMesh(tower, twisted, unlit(0xcfe5ff, {
-    map: facadeTexture(741, 201, 27, 88), side: THREE.DoubleSide
+  placeMesh(tower, twisted, unlit(0xd9e6ff, {
+    map: facadeTexture(741, 224, 27, 92), side: THREE.DoubleSide
   }), 0, 0, 0);
   for (let i = 0; i < 7; i++) {
     const points = Array.from({ length: 21 }, (_, j) => profile(i * TAU / 7, j / 20, 0.018));
     const curve = new THREE.CatmullRomCurve3(points);
     placeMesh(tower, new THREE.TubeGeometry(curve, 38, i % 2 ? 0.024 : 0.044, 6, false),
-      i % 2 ? blue : cyan, 0, 0, 0);
+      i % 2 ? blue : iceViolet, 0, 0, 0);
   }
   const crownPoints = Array.from({ length: 42 }, (_, i) => profile(i * TAU / 42, 1));
-  placeMesh(tower, new THREE.TubeGeometry(new THREE.CatmullRomCurve3(crownPoints, true), 64, 0.045, 8, true),
-    cyan, 0, 0, 0);
+  placeMesh(tower, new THREE.TubeGeometry(new THREE.CatmullRomCurve3(crownPoints, true), 64, 0.052, 8, true),
+    iceViolet, 0, 0, 0);
+  addGlow(tower, 0, towerHeight - 0.5, 0.2, 2.2, 0xd8ccff, 0.34);
   return addGlow;
 }
 
@@ -2213,6 +2239,8 @@ function createSceneController() {
   let potTarget = 0;
   let sweepingAmount = 0;
   let pendingPayout = null;
+  let showdownRevealDelay = 0;
+  let deferredShowdown = null;
   let fxGroup = null;
   let dealerButtonMesh = null;
   let ambientMotes = null;
@@ -3088,7 +3116,26 @@ function createSceneController() {
         ch.onLand?.();
       }
     }
-    if (pendingPayout && sweepingAmount === 0) {
+    if (showdownRevealDelay > 0) {
+      showdownRevealDelay = Math.max(0, showdownRevealDelay - dt);
+      if (showdownRevealDelay <= 0 && deferredShowdown) {
+        const { showdownBySeat, winnerSeatSet } = deferredShowdown;
+        deferredShowdown = null;
+        for (const [seatIndex, rec] of seatRecords) {
+          if (rec.folded) continue;
+          const revealed = showdownBySeat.get(seatIndex)?.holeCards ?? rec.latestSeat?.holeCards ?? null;
+          if (!revealed) continue;
+          rec.revealedCards = revealed;
+          rec.landedCards = 2;
+          const pos = seatAngleToPos(rec.angle);
+          rec.holeCardsGroup.position.copy(seatAngleToShowdownPos(rec.angle));
+          rec.holeCardsGroup.rotation.y = Math.atan2(pos.x, pos.z);
+          updateSeatHoleCards(rec);
+        }
+        syncShowdownMarks(showdownBySeat, winnerSeatSet);
+      }
+    }
+    if (pendingPayout && sweepingAmount === 0 && showdownRevealDelay <= 0) {
       const payouts = pendingPayout;
       pendingPayout = null;
       startPayout(payouts);
@@ -3343,6 +3390,8 @@ function createSceneController() {
     const showdownBySeat = new Map(showdown ? (view.settlement.showdown ?? []).map(result => [result.seatIndex, result]) : []);
     const resetHand = handChanged || startingDeal || waiting;
     if (resetHand) {
+      showdownRevealDelay = 0;
+      deferredShowdown = null;
       resetChipAnimations();
       clearActionRipples();
       for (const particle of particles) {
@@ -3370,6 +3419,12 @@ function createSceneController() {
     dealerButtonMesh.visible = false;
     actingRecord = null;
     const pilesToSweep = [];
+
+    const deferReveal = !!(newSettlement && showdown && sweepBets);
+    if (deferReveal) {
+      showdownRevealDelay = 0.48;
+      deferredShowdown = { showdownBySeat, winnerSeatSet };
+    }
 
     ordered.slice(0, 8).forEach((seat, idx) => {
       const angle = angles[idx];
@@ -3411,7 +3466,8 @@ function createSceneController() {
 
       rec.angle = angle;
       rec.latestSeat = seat;
-      rec.revealedCards = showdown && !seat.folded
+      const canRevealNow = showdown && !seat.folded && showdownRevealDelay <= 0;
+      rec.revealedCards = canRevealNow
         ? showdownBySeat.get(seat.seatIndex)?.holeCards ?? seat.holeCards ?? null : null;
       if (rec.revealedCards) rec.landedCards = 2;
       if (newSettlement) rec.payoutPending = pendingPayout.get(seat.seatIndex) ?? 0;
@@ -3483,7 +3539,7 @@ function createSceneController() {
     if (curBoardLen > (handChanged ? 0 : prevBoardLen)) dealerWaveTimer = 0.85;
 
     syncBoardCards(waiting ? [] : view.board, resetHand);
-    if (showdown) syncShowdownMarks(showdownBySeat, winnerSeatSet);
+    if (showdown && showdownRevealDelay <= 0) syncShowdownMarks(showdownBySeat, winnerSeatSet);
     const sumStreetBets = rawSeats.reduce((sum, seat) => sum + (Number(seat.streetBet) || 0), 0);
     if (waiting) potTarget = 0;
     else if (!ending) potTarget = Math.max(0, pot - sumStreetBets);
