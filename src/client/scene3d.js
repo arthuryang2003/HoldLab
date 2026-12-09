@@ -3512,10 +3512,22 @@ function createSceneController() {
     const seats = {};
     for (const [seatIndex, rec] of seatRecords) {
       const pos = seatAngleToPos(rec.angle);
-      pos.x += Math.cos(rec.angle) * 0.36;
-      pos.y = 0.25;
-      pos.z += Math.sin(rec.angle) * 0.36;
-      seats[seatIndex] = projectToContainer(pos);
+      pos.x += Math.cos(rec.angle) * 0.48;
+      pos.y = -0.18;
+      pos.z += Math.sin(rec.angle) * 0.48;
+      const basePt = projectToContainer(pos);
+
+      const headPos = seatAngleToPos(rec.angle);
+      headPos.y = 2.60;
+      const headPt = projectToContainer(headPos);
+
+      seats[seatIndex] = {
+        x: basePt.x,
+        y: basePt.y,
+        visible: basePt.visible,
+        headX: headPt.x,
+        headY: headPt.y
+      };
     }
     const potAnchor = DEALER_POT_POS.clone();
     potAnchor.y = TABLE_TOP_Y + 0.42;
