@@ -357,8 +357,20 @@ test('fixed deck: full four streets to showdown verifies hand rank, winner, pot 
   assert.deepEqual(engine.settlement.netChange, { 0: 400, 1: -400 });
 
   const bySeat = Object.fromEntries(engine.settlement.showdown.map((s) => [s.seatIndex, s]));
-  assert.equal(bySeat[0].handName, '顺子');
-  assert.equal(bySeat[1].handName, '三条');
+  assert.equal(engine.settlement.showdown.length, 2);
+  const expectedShowdown = [
+    { seatIndex: 0, holeCards: ['As', 'Ks'], handName: '顺子', bestFive: ['As', 'Ks', 'Qc', 'Jd', 'Ts'] },
+    { seatIndex: 1, holeCards: ['Qh', 'Qd'], handName: '三条', bestFive: ['Qh', 'Qd', 'Qc', 'Jd', 'Ts'] }
+  ];
+  for (const expected of expectedShowdown) {
+    const result = bySeat[expected.seatIndex];
+    assert.equal(result.bestFive.length, 5);
+    assert.deepEqual({ ...result, bestFive: [...result.bestFive].sort() }, {
+      ...expected,
+      bestFive: [...expected.bestFive].sort()
+    });
+    assert.notStrictEqual(result.holeCards, engine.seats[expected.seatIndex].holeCards);
+  }
 
   assert.equal(engine.seats[0].stack, 2400);
   assert.equal(engine.seats[1].stack, 1600);
@@ -369,6 +381,9 @@ test('fixed deck: full four streets to showdown verifies hand rank, winner, pot 
   const v1 = engine.getSeatView(1);
   assert.deepEqual(v0.seats[1].holeCards, ['Qh', 'Qd']);
   assert.deepEqual(v1.seats[0].holeCards, ['As', 'Ks']);
+  assert.deepEqual(v0.settlement.showdown, engine.settlement.showdown);
+  assert.deepEqual(v1.settlement.showdown, engine.settlement.showdown);
+  assert.notStrictEqual(v0.settlement.showdown[0].bestFive, engine.settlement.showdown[0].bestFive);
 });
 
 // ---------------------------------------------------------------------------
@@ -620,4 +635,148 @@ test('cross-module acceptance example: 10/20 blinds, 2000 stacks, BTN raise 40, 
   });
   assert.equal(staleHand.ok, false);
   assert.equal(staleHand.code, ERROR_CODES.STALE_HAND);
+});
+
+function createThreeSeatEngine(stacks) {
+  const engine = new PokerEngine(
+    { smallBlind: 10, bigBlind: 20, maxSeats: 3 },
+    { deckFactory: createDeck }
+  );
+  stacks.forEach((stack, i) => {
+    engine.addPlayer(i, { nickname: `P${i}` });
+    engine.seats[i].stack = stack;
+  });
+  assert.equal(engine.startHand().ok, true);
+  return engine;
+}
+
+function act(engine, seat, actionType, targetStreetBet) {
+  return engine.applyAction(seat, { handId: engine.handId, actionType, targetStreetBet });
+}
+
+test('full preflop raises set the next minimum and label raises 2, 3 and 4 in the seat view', () => {
+  const engine = createHeadsUpEngine(createDeck);
+  const actionsBySeat = () => engine.getSeatView(0).seats.map((s) => [s.lastActionType, s.raiseLevel]);
+
+  assert.deepEqual(actionsBySeat(), [[null, 0], [null, 0]]);
+  assert.equal(engine.startHand().ok, true);
+  assert.deepEqual(actionsBySeat(), [['blind', 0], ['blind', 0]]);
+
+  assert.equal(act(engine, 0, ACTION_TYPES.RAISE, 60).ok, true);
+  assert.equal(engine.minRaiseIncrement, 40);
+  assert.equal(engine.fullRaiseCount, 1);
+  assert.equal(engine.getSeatView(1).legalActions.minTargetStreetBet, 100);
+  assert.deepEqual(actionsBySeat(), [['raise', 2], ['blind', 0]]);
+  assert.equal(engine.seats[0].lastAction, '加注到 60');
+  assert.equal(engine.actionLog.at(-1).text, '房主 加注到 60（再投入 50）');
+  assert.equal(act(engine, 1, ACTION_TYPES.RAISE, 80).code, ERROR_CODES.BAD_AMOUNT);
+  assert.deepEqual(actionsBySeat(), [['raise', 2], ['blind', 0]]);
+
+  assert.equal(act(engine, 1, ACTION_TYPES.RAISE, 100).ok, true);
+  assert.deepEqual(actionsBySeat(), [['raise', 2], ['raise', 3]]);
+  assert.equal(act(engine, 0, ACTION_TYPES.RAISE, 160).ok, true);
+  assert.deepEqual(actionsBySeat(), [['raise', 4], ['raise', 3]]);
+  assert.equal(engine.minRaiseIncrement, 60);
+  assert.equal(engine.fullRaiseCount, 3);
+  assert.equal(engine.getSeatView(1).legalActions.minTargetStreetBet, 220);
+
+  assert.equal(act(engine, 1, ACTION_TYPES.CALL).ok, true);
+  assert.equal(engine.phase, PHASES.FLOP);
+  assert.deepEqual(actionsBySeat(), [[null, 0], [null, 0]]);
+  assert.equal(engine.streetRaiseCount, 0);
+  assert.equal(act(engine, 1, ACTION_TYPES.CHECK).ok, true);
+  assert.deepEqual(actionsBySeat(), [[null, 0], ['check', 0]]);
+  assert.equal(engine.getSeatView(0).legalActions.minTargetStreetBet, 20);
+  assert.equal(act(engine, 0, ACTION_TYPES.BET, 10).code, ERROR_CODES.BAD_AMOUNT);
+  assert.equal(act(engine, 0, ACTION_TYPES.BET, 20).ok, true);
+  assert.deepEqual(actionsBySeat(), [['bet', 0], ['check', 0]]);
+  assert.equal(act(engine, 1, ACTION_TYPES.RAISE, 40).ok, true);
+  assert.deepEqual(actionsBySeat(), [['bet', 0], ['raise', 2]]);
+  assert.equal(act(engine, 0, ACTION_TYPES.FOLD).ok, true);
+  assert.deepEqual(actionsBySeat(), [['fold', 0], ['raise', 2]]);
+});
+
+test('short all-in raise keeps the full raise size and leaves prior actors with call or fold', () => {
+  const engine = createThreeSeatEngine([2000, 2000, 80]);
+  assert.equal(act(engine, 0, ACTION_TYPES.RAISE, 60).ok, true);
+  assert.equal(act(engine, 1, ACTION_TYPES.CALL).ok, true);
+  const caller = engine.getSeatView(0).seats[1];
+  assert.equal(caller.lastActionType, 'call');
+  assert.equal(caller.raiseLevel, 0);
+
+  assert.equal(act(engine, 2, ACTION_TYPES.RAISE, 80).ok, true);
+  assert.equal(engine.seats[2].allIn, true);
+  assert.equal(engine.currentBet, 80);
+  assert.equal(engine.minRaiseIncrement, 40);
+  assert.equal(engine.fullRaiseCount, 1);
+  assert.equal(engine.actingSeat, 0);
+  const { canRaise, canBet, canCheck, canCall, canFold, callAmount } = engine.getSeatView(0).legalActions;
+  assert.deepEqual({ canRaise, canBet, canCheck, canCall, canFold, callAmount }, {
+    canRaise: false, canBet: false, canCheck: false, canCall: true, canFold: true, callAmount: 20
+  });
+  assert.equal(act(engine, 0, ACTION_TYPES.RAISE, 120).code, ERROR_CODES.ILLEGAL_ACTION);
+  assert.equal(act(engine, 0, ACTION_TYPES.CALL).ok, true);
+  assert.equal(engine.getSeatView(1).legalActions.canRaise, false);
+});
+
+test('short flop opening shove requires an unacted player to raise by at least the big blind', () => {
+  const engine = createThreeSeatEngine([2000, 30, 2000]);
+  assert.equal(act(engine, 0, ACTION_TYPES.CALL).ok, true);
+  assert.equal(act(engine, 1, ACTION_TYPES.CALL).ok, true);
+  assert.equal(act(engine, 2, ACTION_TYPES.CHECK).ok, true);
+  assert.equal(engine.phase, PHASES.FLOP);
+
+  assert.equal(act(engine, 1, ACTION_TYPES.BET, 10).ok, true);
+  assert.equal(engine.seats[1].allIn, true);
+  assert.equal(engine.currentBet, 10);
+  assert.equal(engine.minRaiseIncrement, 20);
+  assert.equal(engine.fullRaiseCount, 0);
+  assert.equal(engine.getSeatView(2).legalActions.minTargetStreetBet, 30);
+  assert.equal(act(engine, 2, ACTION_TYPES.RAISE, 20).code, ERROR_CODES.BAD_AMOUNT);
+  assert.equal(act(engine, 2, ACTION_TYPES.RAISE, 30).ok, true);
+  assert.equal(engine.minRaiseIncrement, 20);
+  assert.equal(engine.fullRaiseCount, 1);
+  assert.equal(engine.getSeatView(0).seats[2].raiseLevel, 2);
+});
+
+test('short all-in big blind keeps the first preflop raise based on the nominal blind', () => {
+  const engine = createThreeSeatEngine([2000, 2000, 15]);
+  assert.equal(engine.seats[2].allIn, true);
+  assert.equal(engine.currentBet, 15);
+  assert.equal(engine.getSeatView(0).legalActions.minTargetStreetBet, 40);
+  assert.equal(act(engine, 0, ACTION_TYPES.RAISE, 35).code, ERROR_CODES.BAD_AMOUNT);
+  assert.equal(act(engine, 0, ACTION_TYPES.RAISE, 40).ok, true);
+  assert.equal(engine.minRaiseIncrement, 20);
+  assert.equal(engine.fullRaiseCount, 1);
+  assert.equal(engine.getSeatView(1).legalActions.minTargetStreetBet, 60);
+});
+
+test('short stack may shove below the first full raise target after a short big blind', () => {
+  const engine = createThreeSeatEngine([35, 2000, 15]);
+  const legal = engine.getSeatView(0).legalActions;
+  assert.equal(legal.minTargetStreetBet, 35);
+  assert.equal(legal.maxTargetStreetBet, 35);
+  assert.equal(act(engine, 0, ACTION_TYPES.RAISE, 34).code, ERROR_CODES.BAD_AMOUNT);
+  assert.equal(act(engine, 0, ACTION_TYPES.RAISE, 35).ok, true);
+  assert.equal(engine.seats[0].allIn, true);
+  assert.equal(engine.minRaiseIncrement, 20);
+  assert.equal(engine.fullRaiseCount, 0);
+});
+
+test('quick pot ratios keep legal raw amounts and reserve the maximum for all-in', () => {
+  const legal = { canRaise: true, minTargetStreetBet: 40, maxTargetStreetBet: 200 };
+  const twoThirds = { id: 'two_thirds', label: '2/3 池', target: 40 };
+  const allIn = (target) => ({ id: 'allin', label: '全下', target });
+  assert.deepEqual(protocol.computeQuickBetTargets(legal, 30, 20), [
+    twoThirds, { id: 'pot', label: '满池', target: 50 }, allIn(200)
+  ]);
+  assert.deepEqual(protocol.computeQuickBetTargets({ ...legal, maxTargetStreetBet: 45 }, 30, 20), [
+    twoThirds, allIn(45)
+  ]);
+  assert.deepEqual(protocol.computeQuickBetTargets({ ...legal, maxTargetStreetBet: 50 }, 30, 20), [
+    twoThirds, allIn(50)
+  ]);
+  assert.deepEqual(protocol.computeQuickBetTargets({ ...legal, minTargetStreetBet: 21 }, 2, 20), [
+    { id: 'third', label: '1/3 池', target: 21 }, { id: 'pot', label: '满池', target: 22 }, allIn(200)
+  ]);
 });

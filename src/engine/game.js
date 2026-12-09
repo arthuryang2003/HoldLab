@@ -72,6 +72,7 @@ class PokerEngine {
     this.currentBet = 0;
     this.minRaiseIncrement = this.config.bigBlind;
     this.fullRaiseCount = 0;
+    this.streetRaiseCount = 0;
     this.settlement = null;
     this.actionLog = [];
     this.logSeq = 0;
@@ -102,6 +103,8 @@ class PokerEngine {
       inHand: false,
       holeCards: null,
       lastAction: null,
+      lastActionType: null,
+      raiseLevel: 0,
       hasActed: false,
       lastFullRaiseSeen: 0,
       _handVpip: false,
@@ -188,6 +191,7 @@ class PokerEngine {
     this.currentBet = 0;
     this.minRaiseIncrement = this.config.bigBlind;
     this.fullRaiseCount = 0;
+    this.streetRaiseCount = 0;
     this.phase = PHASES.PREFLOP;
 
     const deck = this.deckFactory ? this.deckFactory(this.handId) : createShuffledDeck();
@@ -216,6 +220,8 @@ class PokerEngine {
       p.inHand = true;
       p.holeCards = null;
       p.lastAction = null;
+      p.lastActionType = null;
+      p.raiseLevel = 0;
       p.hasActed = false;
       p.lastFullRaiseSeen = 0;
       p._handVpip = false;
@@ -262,6 +268,7 @@ class PokerEngine {
     this.commit(p, put);
     const allInText = p.allIn ? '（全下）' : '';
     p.lastAction = `${label} ${put}`;
+    p.lastActionType = 'blind';
     this.log(seat, `${p.nickname} ${label} ${put}${allInText}`);
   }
 
@@ -325,12 +332,15 @@ class PokerEngine {
     for (const p of this.seats) {
       if (!p || !p.inHand) continue;
       p.streetBet = 0;
+      p.lastActionType = null;
+      p.raiseLevel = 0;
       p.hasActed = false;
       p.lastFullRaiseSeen = 0;
     }
     this.currentBet = 0;
     this.minRaiseIncrement = this.config.bigBlind;
     this.fullRaiseCount = 0;
+    this.streetRaiseCount = 0;
   }
 
   dealNextStreet() {
@@ -444,7 +454,12 @@ class PokerEngine {
     for (const p of this.oddChipOrder(live.map((x) => x.seatIndex)).map((i) => this.seats[i])) {
       const r = evaluateHand(p.holeCards.concat(this.board));
       results[p.seatIndex] = r;
-      showdownList.push({ seatIndex: p.seatIndex, holeCards: p.holeCards.slice(), handName: r.handName, bestFive: r.bestFive });
+      showdownList.push({
+        seatIndex: p.seatIndex,
+        holeCards: p.holeCards.slice(),
+        handName: r.handName,
+        bestFive: r.bestFive.slice()
+      });
       this.log(p.seatIndex, `${p.nickname} 亮牌 ${fmtCards(p.holeCards)}（${r.handName}）`);
     }
     const pots = this.buildPots();
@@ -492,6 +507,14 @@ class PokerEngine {
 
   // ---------------------------------------------------------------- actions
 
+  effectiveBaseBet() {
+    // A short big blind doesn't lower the base for the first preflop raise.
+    if (this.phase === PHASES.PREFLOP && this.fullRaiseCount === 0) {
+      return Math.max(this.config.bigBlind, this.currentBet);
+    }
+    return this.currentBet;
+  }
+
   computeLegalActions(seat) {
     const p = this.seats[seat];
     if (!p || !BETTING_PHASES.has(this.phase) || this.actingSeat !== seat) return null;
@@ -507,7 +530,7 @@ class PokerEngine {
     const canRaise = canAggress && this.currentBet > 0;
     let minTarget = 0;
     if (canBet) minTarget = Math.min(this.config.bigBlind, maxTarget);
-    else if (canRaise) minTarget = Math.min(this.currentBet + this.minRaiseIncrement, maxTarget);
+    else if (canRaise) minTarget = Math.min(this.effectiveBaseBet() + this.minRaiseIncrement, maxTarget);
     return {
       canFold: true,
       canCheck: toCall === 0,
@@ -573,7 +596,7 @@ class PokerEngine {
           );
         }
         const add = target - p.streetBet;
-        const raiseSize = target - this.currentBet;
+        const raiseSize = target - this.effectiveBaseBet();
         this.commit(p, add);
         if (raiseSize >= this.minRaiseIncrement) {
           this.minRaiseIncrement = raiseSize;
@@ -585,6 +608,7 @@ class PokerEngine {
           p.lastAction = `下注 ${target}${allIn}`;
           logText = `${p.nickname} 下注 ${target}${allIn}`;
         } else {
+          this.streetRaiseCount += 1;
           p.lastAction = `加注到 ${target}${allIn}`;
           logText = `${p.nickname} 加注到 ${target}（再投入 ${add}）${allIn}`;
         }
@@ -594,6 +618,8 @@ class PokerEngine {
         return fail(ERROR_CODES.ILLEGAL_ACTION, `未知动作: ${actionType}`);
     }
 
+    p.lastActionType = actionType;
+    p.raiseLevel = actionType === ACTION_TYPES.RAISE ? this.streetRaiseCount + 1 : 0;
     p.hasActed = true;
     p.lastFullRaiseSeen = this.fullRaiseCount;
     if (facedBet) {
@@ -662,7 +688,9 @@ class PokerEngine {
         isButton: this.handId > 0 && p.seatIndex === this.buttonSeat,
         hasCards,
         holeCards,
-        lastAction: p.lastAction
+        lastAction: p.lastAction,
+        lastActionType: p.lastActionType,
+        raiseLevel: p.raiseLevel
       };
     });
     const view = {
