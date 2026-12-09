@@ -1,7 +1,7 @@
 import * as THREE from './vendor/three.module.js';
 
 /**
- * HoldLab v0.5 — 3D Table, Animal Avatars, Anime Dealers & Animation Engine
+ * HoldLab v0.6 — 3D Table, Animal Avatars, Anime Dealers & Animation Engine
  * Exposes window.HoldLab3D = { init, syncView, setDealer, resize, dispose, getAnchors }
  * Strictly CSP-compliant: zero external URLs, all textures generated procedurally via offscreen Canvas.
  */
@@ -29,21 +29,24 @@ const SEAT_ANGLE_TEMPLATES = {
   8: [Math.PI * 0.5, Math.PI * 0.74, Math.PI * 0.94, -Math.PI * 0.83, -Math.PI * 0.66, -Math.PI * 0.34, -Math.PI * 0.17, Math.PI * 0.26]
 };
 
-const TABLE_RX = 5.1;
-const TABLE_RZ = 3.15;
+const TABLE_RX = 5.2;
+const TABLE_RZ = 3.9;
 const TABLE_OUTER_RX = TABLE_RX + 0.48;
 const TABLE_OUTER_RZ = TABLE_RZ + 0.48;
-const CHAIR_CLEARANCE = 1.15;
+const CHAIR_CLEARANCE = 1.24;
 const SEAT_CUSHION_TOP_Y = 0.62;
 const AVATAR_SCALE = 0.9;
 const TABLE_TOP_Y = 0.88;
 const BOARD_TILT_RAD = THREE.MathUtils.degToRad(13.5);
-const BOARD_Z = 0.28;
-const BOARD_Y = TABLE_TOP_Y + 0.022 + Math.sin(BOARD_TILT_RAD) * (1.22 * 0.5);
-const DEALER_POT_POS = new THREE.Vector3(0, TABLE_TOP_Y, -TABLE_RZ * 0.56);
-const DEALER_POS = new THREE.Vector3(0, 0, -(TABLE_OUTER_RZ + 0.92));
-const DEALER_SPEECH_POS = new THREE.Vector3(DEALER_POS.x + 0.95, 2.38, DEALER_POS.z + 0.15);
-const DEAL_ORIGIN = new THREE.Vector3(0, 1.5, -TABLE_OUTER_RZ + 0.17);
+const BOARD_Z = TABLE_RZ * 0.08;
+const BOARD_SPACING = 0.98;
+const BOARD_CARD_WIDTH = 0.86;
+const BOARD_CARD_DEPTH = 1.22;
+const BOARD_Y = TABLE_TOP_Y + 0.022 + Math.sin(BOARD_TILT_RAD) * (BOARD_CARD_DEPTH * 0.5);
+const DEALER_POT_POS = new THREE.Vector3(0, TABLE_TOP_Y, -TABLE_RZ * 0.59);
+const DEALER_POS = new THREE.Vector3(0, 0, -(TABLE_OUTER_RZ + 1.02));
+const DEALER_SPEECH_POS = new THREE.Vector3(1.12, 2.43, DEALER_POS.z + 0.18);
+const DEAL_ORIGIN = new THREE.Vector3(0, 1.48, DEALER_POS.z + 1.22);
 const DEAL_DURATION = 0.24;
 const DEAL_STAGGER = 0.14;
 const TAU = Math.PI * 2;
@@ -70,63 +73,57 @@ function easeOutBack(t) {
 
 // ------------------------------------------------------------------ procedural textures
 function createFeltTexture() {
-  const canvas = document.createElement('canvas');
-  canvas.width = 1024;
-  canvas.height = 640;
-  const ctx = canvas.getContext('2d');
+  return paintedTexture(1024, Math.round(1024 * TABLE_RZ / TABLE_RX), (ctx, width, height) => {
+    const cx = width / 2;
+    const cy = height / 2;
+    const grad = ctx.createRadialGradient(cx, cy, 60, cx, cy, width * 0.55);
+    grad.addColorStop(0, '#15765b');
+    grad.addColorStop(0.65, '#0e5741');
+    grad.addColorStop(1, '#073227');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, width, height);
 
-  const grad = ctx.createRadialGradient(512, 320, 60, 512, 320, 580);
-  grad.addColorStop(0, '#15765b');
-  grad.addColorStop(0.65, '#0e5741');
-  grad.addColorStop(1, '#073227');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 1024, 640);
+    for (let x = 0; x < width; x += 3) {
+      ctx.fillStyle = x % 2 ? '#dbc99b0d' : '#02181422';
+      ctx.fillRect(x, 0, 1, height);
+    }
+    for (let y = 0; y < height; y += 3) {
+      ctx.fillStyle = y % 2 ? '#f8dfb019' : '#02181428';
+      ctx.fillRect(0, y, width, 1);
+    }
 
-  for (let x = 0; x < 1024; x += 3) {
-    ctx.fillStyle = x % 2 ? '#dbc99b0d' : '#02181422';
-    ctx.fillRect(x, 0, 1, 640);
-  }
-  for (let y = 0; y < 640; y += 3) {
-    ctx.fillStyle = y % 2 ? '#f8dfb019' : '#02181428';
-    ctx.fillRect(0, y, 1024, 1);
-  }
+    for (const [inset, color, lineWidth] of [[0, '#e6c58f9e', 2], [9, '#e6c58f52', 1]]) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = lineWidth;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, cx * 0.79 - inset, cy * 0.79 - inset, 0, 0, TAU);
+      ctx.stroke();
+    }
 
-  ctx.strokeStyle = '#e6c58f9e';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.ellipse(512, 320, 399, 244, 0, 0, TAU);
-  ctx.stroke();
-  ctx.strokeStyle = '#e6c58f52';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.ellipse(512, 320, 389, 234, 0, 0, TAU);
-  ctx.stroke();
-
-  ctx.strokeStyle = '#e6c58f86';
-  ctx.strokeRect(398, 81, 228, 86);
-  ctx.beginPath();
-  ctx.moveTo(442, 112);
-  ctx.lineTo(582, 112);
-  ctx.stroke();
-
-  for (const radius of [72, 83]) {
+    const potY = cy * (1 + DEALER_POT_POS.z / TABLE_RZ);
+    ctx.strokeStyle = '#e6c58f86';
+    ctx.strokeRect(cx - 114, potY - 39, 228, 78);
     ctx.beginPath();
-    ctx.ellipse(512, 402, radius * 1.65, radius * 0.66, 0, 0, TAU);
+    ctx.moveTo(cx - 70, potY + 22);
+    ctx.lineTo(cx + 70, potY + 22);
     ctx.stroke();
-  }
-  ctx.fillStyle = '#e6c58fa0';
-  ctx.font = 'small-caps 22px Georgia, serif';
-  ctx.textAlign = 'center';
-  ctx.fillText('HoldLab', 512, 410);
-  for (let i = 0; i < 12; i++) {
-    const a = TAU * i / 12;
-    ctx.fillRect(512 + 127 * Math.cos(a), 402 + 52 * Math.sin(a), 3, 3);
-  }
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
-  return tex;
+    const crestY = cy + height * 0.195;
+    for (const radius of [72, 83]) {
+      ctx.beginPath();
+      ctx.ellipse(cx, crestY, radius * 1.65, radius * 0.6, 0, 0, TAU);
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#e6c58fa0';
+    ctx.font = 'small-caps 22px Georgia, serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('HoldLab', cx, crestY);
+    for (let i = 0; i < 12; i++) {
+      const a = TAU * i / 12;
+      ctx.fillRect(cx + 128 * Math.cos(a) - 1.5, crestY + 46 * Math.sin(a) - 1.5, 3, 3);
+    }
+  });
 }
 
 function createCardBackTexture() {
@@ -604,20 +601,20 @@ function createNightSky() {
   });
 }
 
-const RIVER_WIDTH = 75;
-const RIVER_NEAR_Z = -10.5;
-const RIVER_FAR_Z = -29;
-const WATER_Y = -3.4;
+const RIVER_WIDTH = 68;
+const RIVER_NEAR_Z = -5.2;
+const RIVER_FAR_Z = -22;
+const WATER_Y = -4.15;
 
 function createRiver(parent) {
   const rng = randomSequence(716);
   const lamps = [
-    [-10, 330, 1.6], [-6.1, 323, 0.9], [-3.2, 41, 0.6], [0.7, 189, 0.75],
-    [4.3, 211, 1.12], [8.8, 190, 1.4], [12.7, 38, 1.2], [16.4, 313, 0.8]
+    [-16.5, 38, 1.4], [-10, 331, 1.35], [-6.1, 37, 0.9], [-2.2, 40, 0.8],
+    [1.2, 40, 1.02], [4.3, 207, 1.13], [8.86, 194, 1.25], [13, 39, 1.4], [17, 36, 1.06]
   ];
   const ripples = Array.from({ length: 1250 }, () => {
     const lamp = lamps[Math.floor(rng() * lamps.length)];
-    return { lamp, d: rng(), spread: rng() * 2 - 1, phase: rng() * TAU, strength: rng() };
+    return { lamp, d: rng() ** 1.28, spread: rng() * 2 - 1, phase: rng() * TAU, strength: rng() };
   });
   const waterTexture = paintedTexture(1536, 768, (ctx, w, h) => {
     const grad = ctx.createLinearGradient(0, 0, 0, h);
@@ -630,6 +627,19 @@ function createRiver(parent) {
       const y = rng() * h;
       ctx.fillStyle = i % 4 ? '#57729629' : '#92aec935';
       ctx.fillRect(rng() * w, y, (3 + rng() * 26) * (0.2 + y / h), 1);
+    }
+    for (const [worldX, hue, width] of lamps) {
+      const x = (0.5 + worldX / RIVER_WIDTH) * w;
+      ctx.save();
+      ctx.translate(x, 0);
+      ctx.scale(0.24, 1);
+      const radius = h * (0.35 + width * 0.11);
+      const glow = ctx.createRadialGradient(0, 0, 0, 0, 0, radius);
+      glow.addColorStop(0, 'hsla(' + hue + ',80%,61%,0.26)');
+      glow.addColorStop(1, 'hsla(' + hue + ',80%,61%,0)');
+      ctx.fillStyle = glow;
+      ctx.fillRect(-radius, 0, radius * 2, radius);
+      ctx.restore();
     }
   });
 
@@ -654,10 +664,10 @@ function createRiver(parent) {
       const y = d * canvas.height;
       const x = (0.5 + (worldX + spread * width * (0.26 + d * 1.75)) / RIVER_WIDTH) * canvas.width;
       const wave = Math.sin(time * (1.3 + d * 1.5) + phase);
-      const length = (3 + strength * 12) * (0.33 + d);
-      const opacity = (0.13 + wave * 0.1) * (1 - d * 0.84) * (0.2 + strength);
+      const length = (3 + strength * 11) * (0.4 + d * 1.2);
+      const opacity = (0.21 + wave * 0.14) * (1 - d * 0.79) * (0.22 + strength);
       ctx.fillStyle = 'hsla(' + hue + ',88%,64%,' + opacity + ')';
-      ctx.fillRect(x + wave * 3, y, length, 1 + 1.5 * d);
+      ctx.fillRect(x + wave * 3 - length / 2, y, length, 1 + 1.5 * d);
     }
     highlights.needsUpdate = true;
   };
@@ -689,7 +699,8 @@ function createSkyline(penthouse) {
   const sky = createNightSky();
   placeMesh(penthouse, new THREE.PlaneGeometry(184, 76), unlit(0xffffff, { map: sky }), 0, 16, -78);
   const room = new THREE.Group();
-  room.scale.y = 0.42;
+  room.scale.y = 0.52;
+  room.position.z = RIVER_FAR_Z + 29;
   room.position.y = WATER_Y + 1.36 * room.scale.y;
   penthouse.add(room);
   const ground = unlit(0x0c1423);
@@ -781,6 +792,7 @@ function createSkyline(penthouse) {
   // Shanghai World Financial Center. The sloping jambs and bridge enclose a real void.
   const swfc = new THREE.Group();
   swfc.position.set(4.25, base, -32.1);
+  swfc.rotation.y = -0.13;
   swfc.scale.set(0.73, 1, 0.73);
   room.add(swfc);
   const swfcFacade = unlit(0xc8deff, { map: facadeTexture(314, 218, 9, 76) });
@@ -812,6 +824,7 @@ function createSkyline(penthouse) {
   // The layered, bronze-lit pagoda crown of Jin Mao Tower.
   const jin = new THREE.Group();
   jin.position.set(12.7, base, -31.0);
+  jin.rotation.y = -0.19;
   jin.scale.set(0.69, 1, 0.69);
   room.add(jin);
   const jinFacade = facades[2];
@@ -829,7 +842,8 @@ function createSkyline(penthouse) {
 
   // Shanghai Tower's twisted envelope and curved exterior lighting.
   const tower = new THREE.Group();
-  tower.position.set(8.86, base, -34.5);
+  tower.position.set(8.86, base, -31.8);
+  tower.rotation.y = -0.22;
   tower.scale.set(0.7, 1, 0.7);
   room.add(tower);
   const towerHeight = 12.3;
@@ -880,63 +894,123 @@ function createPenthouse() {
   const addGlow = createSkyline(room);
   const gold = makeMat(0xc4a077, 0.31, 0.69);
   const goldEdge = unlit(0xd9ac76);
-  const dark = makeMat(0x24181d, 0.48, 0.24);
-  const wall = makeMat(0x39252a, 0.63);
-  const stone = makeMat(0xc4a398, 0.37, 0.17, { map: createStoneTexture() });
-  const glass = unlit(0x4e7caf, { transparent: true, opacity: 0.065, depthWrite: false, side: THREE.DoubleSide });
-  const glassSheen = paintedTexture(1024, 256, (ctx, w, h) => {
+  const stoneMap = createStoneTexture();
+  stoneMap.wrapS = stoneMap.wrapT = THREE.RepeatWrapping;
+  stoneMap.repeat.set(0.16, 0.16);
+  const stone = makeMat(0xe5d2c0, 0.34, 0.16, { map: stoneMap });
+  const trim = makeMat(0xa28267, 0.41, 0.34);
+  const warm = unlit(0xffd28e);
+  const glassSheen = paintedTexture(16, 128, (ctx, w, h) => {
     const g = ctx.createLinearGradient(0, 0, 0, h);
-    g.addColorStop(0, '#ffca895c');
-    g.addColorStop(0.23, '#d8a08215');
-    g.addColorStop(0.42, '#95b5fe00');
-    g.addColorStop(0.75, '#95b5fe00');
-    g.addColorStop(1, '#c2a7a432');
+    g.addColorStop(0, '#ffd09d63');
+    g.addColorStop(0.18, '#d8a08220');
+    g.addColorStop(0.46, '#92b4e00e');
+    g.addColorStop(0.78, '#92b4e011');
+    g.addColorStop(1, '#ffd09d45');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, w, h);
   });
-
-  const floor = box(room, stone, 0, -0.13, 5.35, 36, 0.25, 31.9);
+  const glass = unlit(0xffffff, {
+    map: glassSheen, transparent: true, opacity: 0.65, depthWrite: false, side: THREE.DoubleSide
+  });
+  const arcLimit = 1.02;
+  const arcSamples = 96;
+  const arcPoint = (angle, y, inset = 0) => new THREE.Vector3(
+    (24 - inset) * Math.sin(angle), y, -1.30 - (7.45 - inset) * Math.cos(angle)
+  );
+  const edge = (i, y, inset) => arcPoint(arcLimit * (2 * i / arcSamples - 1), y, inset);
+  const outline = new THREE.Shape();
+  outline.moveTo(edge(0, 0).x, -20);
+  outline.lineTo(edge(arcSamples, 0).x, -20);
+  for (let i = arcSamples; i >= 0; i--) {
+    const point = edge(i, 0);
+    outline.lineTo(point.x, -point.z);
+  }
+  outline.closePath();
+  const floor = placeMesh(room, new THREE.ExtrudeGeometry(outline, {
+    depth: 0.29, bevelEnabled: false
+  }), stone, 0, -0.30, 0);
+  floor.rotation.x = -Math.PI / 2;
   floor.receiveShadow = true;
-  const windowZ = -10.5;
-  const ceilingY = 9.6;
-  const width = 28;
-  const pane = placeMesh(room, new THREE.PlaneGeometry(width, ceilingY), glass, 0, ceilingY / 2, windowZ);
-  pane.renderOrder = 2;
-  const sheen = placeMesh(room, new THREE.PlaneGeometry(width, ceilingY), unlit(0xffffff, {
-    map: glassSheen, transparent: true, opacity: 0.65, depthWrite: false
-  }), 0, ceilingY / 2, windowZ + 0.008);
-  sheen.renderOrder = 3;
-  for (const x of [-14, -10.5, -7, -3.5, 3.5, 7, 10.5, 14]) {
-    box(room, gold, x, ceilingY / 2, windowZ + 0.09, 0.105, ceilingY, 0.18);
-    box(room, goldEdge, x - 0.027, ceilingY / 2, windowZ + 0.19, 0.016, ceilingY, 0.014);
+  for (const [y, inset, radius, material] of [
+    [-0.045, 0.018, 0.032, gold], [0.061, 0.035, 0.040, gold],
+    [1.14, 0.035, 0.059, gold], [1.185, 0.061, 0.014, goldEdge],
+    [0.003, 0.27, 0.018, gold], [0.006, 0.46, 0.025, warm]
+  ]) {
+    const points = Array.from({ length: arcSamples + 1 }, (_, i) => edge(i, y, inset));
+    const tube = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), arcSamples, radius, 8, false);
+    placeMesh(room, tube, material, 0, 0, 0);
   }
-  for (const y of [0.09, ceilingY - 0.08]) {
-    box(room, gold, 0, y, windowZ + 0.12, width, 0.17, 0.21);
+  const vertices = [];
+  const indices = [];
+  const uvs = [];
+  for (let i = 0; i <= arcSamples; i++) {
+    vertices.push(...edge(i, 0.10, 0.035).toArray(), ...edge(i, 1.105, 0.035).toArray());
+    uvs.push(i / arcSamples, 0, i / arcSamples, 1);
+    if (i === arcSamples) continue;
+    const v = i * 2;
+    indices.push(v, v + 2, v + 1, v + 1, v + 2, v + 3);
   }
-  box(room, dark, 0, ceilingY + 0.1, 2.85, 36, 0.28, 26.75);
-  box(room, goldEdge, 0, ceilingY - 0.1, windowZ + 0.37, 33, 0.045, 0.21);
+  const balustrade = new THREE.BufferGeometry();
+  balustrade.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+  balustrade.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  balustrade.setIndex(indices);
+  placeMesh(room, balustrade, glass, 0, 0, 0).renderOrder = 2;
+  const lampBezel = new THREE.CylinderGeometry(0.12, 0.12, 0.018, 16);
+  const lampLens = new THREE.CylinderGeometry(0.083, 0.083, 0.014, 16);
+  for (let i = 0; i <= 22; i++) {
+    const angle = arcLimit * (2 * i / 22 - 1);
+    const post = arcPoint(angle, 0.58, 0.035);
+    const upright = box(room, gold, post.x, post.y, post.z, 0.052, 1.12, 0.078);
+    upright.rotation.y = -Math.atan2(7.45 * Math.sin(angle), 24 * Math.cos(angle));
+    const lamp = arcPoint(angle, 0.014, 0.79);
+    placeMesh(room, lampBezel, gold, lamp.x, 0.001, lamp.z);
+    placeMesh(room, lampLens, warm, lamp.x, lamp.y, lamp.z);
+    addGlow(room, lamp.x, 0.04, lamp.z, 0.39, 0xffb970, 0.26);
+  }
 
+  const shaft = new THREE.CylinderGeometry(0.32, 0.41, 4.27, 144);
+  const shaftVertices = shaft.attributes.position;
+  // Recess the shaft between the raised edges of each flute.
+  for (let i = 0; i < shaftVertices.count; i++) {
+    const x = shaftVertices.getX(i);
+    const z = shaftVertices.getZ(i);
+    const radial = Math.hypot(x, z);
+    if (radial === 0) continue;
+    const groove = 0.033 * (0.5 + 0.5 * Math.cos(18 * Math.atan2(x, z))) ** 2;
+    shaftVertices.setX(i, x * (1 - groove / radial));
+    shaftVertices.setZ(i, z * (1 - groove / radial));
+  }
+  shaftVertices.needsUpdate = true;
+  shaft.computeVertexNormals();
   for (const side of [-1, 1]) {
-    box(room, wall, side * 16.05, ceilingY / 2, windowZ + 0.3, 4.1, ceilingY, 0.58);
-    for (const x of [side * 13.98, side * 16.1]) {
-      box(room, gold, x, ceilingY / 2, windowZ + 0.29, 0.72, ceilingY, 0.48);
-      for (let j = -4; j <= 4; j++) {
-        placeMesh(room, new THREE.CylinderGeometry(0.045, 0.045, ceilingY - 0.55, 9),
-          gold, x + j * 0.075, ceilingY / 2, windowZ + 0.55);
-      }
-      for (const y of [0.15, ceilingY - 0.15]) {
-        box(room, dark, x, y, windowZ + 0.34, 0.96, 0.27, 0.69);
-      }
+    const { x, z } = arcPoint(side * 0.48, 0, 0.90);
+    box(room, trim, x, 0.12, z, 1.13, 0.24, 1.13);
+    box(room, stone, x, 0.29, z, 0.94, 0.17, 0.94);
+    placeMesh(room, shaft, stone, x, 2.55, z);
+    for (const [y, radius, height, material] of [
+      [0.40, 0.48, 0.11, gold], [4.70, 0.38, 0.12, gold], [4.82, 0.46, 0.13, stone]
+    ]) {
+      placeMesh(room, new THREE.CylinderGeometry(radius, radius, height, 40), material, x, y, z);
     }
-    box(room, goldEdge, side * 9.8, 0.002, 0.5, 0.032, 0.012, 21.5);
+    box(room, stone, x, 4.94, z, 0.94, 0.14, 0.94);
+    const lampZ = z + 0.59;
+    beam(room, gold, new THREE.Vector3(x, 2.27, z + 0.29), new THREE.Vector3(x, 2.42, lampZ), 0.042);
+    placeMesh(room, new THREE.CylinderGeometry(0.19, 0.14, 0.39, 6), warm, x, 2.66, lampZ);
+    placeMesh(room, new THREE.ConeGeometry(0.25, 0.23, 6), gold, x, 2.97, lampZ);
+    placeMesh(room, new THREE.CylinderGeometry(0.20, 0.12, 0.11, 6), gold, x, 2.41, lampZ);
+    for (let i = 0; i < 6; i++) {
+      const a = i * TAU / 6;
+      beam(room, gold, new THREE.Vector3(x + 0.14 * Math.sin(a), 2.46, lampZ + 0.14 * Math.cos(a)),
+        new THREE.Vector3(x + 0.19 * Math.sin(a), 2.85, lampZ + 0.19 * Math.cos(a)), 0.012);
+    }
+    addGlow(room, x, 2.66, lampZ + 0.18, 1.33, 0xffba70, 0.43);
   }
 
-  // Crystal chandelier and warm reflection across the window header.
-  const warm = unlit(0xffd28e);
-  const crystal = makeMat(0xf3ddc4, 0.18, 0.37, { emissive: 0xcb8b50, emissiveIntensity: 0.34 });
+  const crystal = makeMat(0xfff0de, 0.14, 0.48, { emissive: 0xcb8b50, emissiveIntensity: 0.42 });
   const chandelier = new THREE.Group();
-  chandelier.position.set(0, 4.98, 2.20);
-  chandelier.scale.setScalar(0.65);
+  chandelier.position.set(0, 5.70, 1.80);
+  chandelier.scale.setScalar(0.71);
   room.add(chandelier);
   const drops = new THREE.InstancedMesh(new THREE.OctahedronGeometry(1), crystal, 72);
   const dummy = new THREE.Object3D();
@@ -959,7 +1033,7 @@ function createPenthouse() {
     }
   }
   chandelier.add(drops);
-  beam(chandelier, gold, new THREE.Vector3(0, 0.5, 0), new THREE.Vector3(0, (ceilingY - chandelier.position.y) / chandelier.scale.y, 0), 0.053);
+  beam(chandelier, gold, new THREE.Vector3(0, 0.5, 0), new THREE.Vector3(0, 3.5, 0), 0.053);
   for (let i = 0; i < 4; i++) {
     const a = i * TAU / 4;
     beam(chandelier, goldEdge, new THREE.Vector3(0, 1.36, 0),
@@ -983,14 +1057,22 @@ function createOvalTable(feltTex) {
   const gold = makeMat(0xd8b486, 0.30, 0.67);
   const railLeather = makeMat(0x1d1519, 0.48, 0.06);
   const wellInterior = makeMat(0x31201b, 0.55, 0.16);
-  const potBase = placeMesh(group, new THREE.CylinderGeometry(1.12, 1.27, 0.56, 64),
-    walnut, 0, 0.28, 0);
-  potBase.scale.x = 2.4;
-  const foot = placeMesh(group, new THREE.CylinderGeometry(1.29, 1.3, 0.055, 64),
-    gold, 0, 0.043, 0);
-  foot.scale.x = 2.4;
+  for (const [top, bottom, height, y, material] of [
+    [1.03, 1.05, 0.07, 0.042, gold],
+    [0.94, 1.03, 0.15, 0.144, walnut],
+    [0.83, 0.94, 0.40, 0.419, walnut],
+    [0.94, 0.83, 0.045, 0.627, gold]
+  ]) {
+    const pedestal = placeMesh(group, new THREE.CylinderGeometry(top, bottom, height, 80),
+      material, 0, y, 0);
+    pedestal.scale.set(TABLE_RX * 0.56, 1, TABLE_RZ * 0.44);
+    pedestal.castShadow = true;
+    pedestal.receiveShadow = true;
+  }
 
-  for (const [height, y, inset, mat] of [[0.28, 0.71, 0.018, walnut], [0.036, 0.647, 0.009, gold]]) {
+  for (const [height, y, inset, mat] of [
+    [0.24, 0.741, 0.012, walnut], [0.051, 0.625, 0.076, walnut], [0.024, 0.665, 0.004, gold]
+  ]) {
     const frame = placeMesh(group, new THREE.CylinderGeometry(1, 1, height, 100), mat, 0, y, 0);
     frame.scale.set(TABLE_OUTER_RX - inset, 1, TABLE_OUTER_RZ - inset);
     frame.castShadow = true;
@@ -1001,7 +1083,7 @@ function createOvalTable(feltTex) {
   const bolster = ellipsePath(new THREE.Shape(), TABLE_OUTER_RX - 0.045, TABLE_OUTER_RZ - 0.045);
   bolster.holes.push(ellipsePath(new THREE.Path(), TABLE_RX + 0.021, TABLE_RZ + 0.021));
   const wellPositions = SEAT_ANGLE_TEMPLATES[8].map(a => new THREE.Vector2(
-    Math.cos(a) * (TABLE_RX + 0.234), Math.sin(a) * (TABLE_RZ + 0.234)
+    Math.cos(a) * (TABLE_RX + TABLE_OUTER_RX) / 2, Math.sin(a) * (TABLE_RZ + TABLE_OUTER_RZ) / 2
   ));
   for (const { x, y } of wellPositions) {
     const hole = new THREE.Path();
@@ -1131,11 +1213,12 @@ function aimTurnArc(mesh, angle) {
   const geometry = mesh.geometry;
   const points = geometry.attributes.position;
   const uv = geometry.attributes.uv;
+  const arcSpeed = Math.hypot(TABLE_RX * Math.sin(angle), TABLE_RZ * Math.cos(angle));
   for (let i = 0; i < points.count; i++) {
-    const a = angle + (uv.getX(i) - 0.5) * 0.51;
-    const inset = 0.034 + uv.getY(i) * 0.11;
-    points.setXYZ(i, (TABLE_OUTER_RX - inset) * Math.cos(a), 1.059,
-      (TABLE_OUTER_RZ - inset) * Math.sin(a));
+    const a = angle + (uv.getX(i) - 0.5) * 2.05 / arcSpeed;
+    const inset = 0.046 + uv.getY(i) * 0.16;
+    points.setXYZ(i, (TABLE_RX - inset) * Math.cos(a), TABLE_TOP_Y + 0.014,
+      (TABLE_RZ - inset) * Math.sin(a));
   }
   points.needsUpdate = true;
 }
@@ -1844,34 +1927,91 @@ function disposeObjects(root, textures = false, resources = new Set()) {
   for (const resource of resources) resource.dispose();
 }
 
+function seatAngleToPos(angle) {
+  return new THREE.Vector3(
+    Math.cos(angle) * (TABLE_OUTER_RX + CHAIR_CLEARANCE),
+    0,
+    Math.sin(angle) * (TABLE_OUTER_RZ + CHAIR_CLEARANCE)
+  );
+}
+
+function labelCenter(anchor, slot, width, height, top, occupied) {
+  const halfWidth = slot.offsetWidth / 2;
+  const halfHeight = slot.offsetHeight / 2;
+  const side = anchor.x < width / 2 ? -1 : 1;
+  const x = anchor.x + side * 18;
+  const y = anchor.y + 12;
+  const minX = Math.max(8 + halfWidth, side > 0 ? width / 2 + 18 : 0);
+  const maxX = Math.min(width - 8 - halfWidth, side < 0 ? width / 2 - 19 : width);
+  const minY = top + halfHeight;
+  const maxY = height - 8 - halfHeight;
+  if (minX > maxX || minY > maxY) return;
+
+  const xs = [x];
+  const ys = [y];
+  for (const box of occupied) {
+    xs.push(box.left - halfWidth - 9, box.right + halfWidth + 9);
+    ys.push(box.top - halfHeight - 9, box.bottom + halfHeight + 9);
+  }
+  let best;
+  let bestDistance = Infinity;
+  for (const candidateX of xs) {
+    const cx = THREE.MathUtils.clamp(candidateX, minX, maxX);
+    for (const candidateY of ys) {
+      const cy = THREE.MathUtils.clamp(candidateY, minY, maxY);
+      const distance = (cx - x) ** 2 + (cy - y) ** 2;
+      if (distance >= bestDistance) continue;
+      const box = { left: cx - halfWidth, right: cx + halfWidth, top: cy - halfHeight, bottom: cy + halfHeight };
+      if (occupied.some(other => box.left - 8 < other.right && box.right + 8 > other.left &&
+        box.top - 8 < other.bottom && box.bottom + 8 > other.top)) continue;
+      best = { box, x: cx - side * 18, y: cy - 12 };
+      bestDistance = distance;
+    }
+  }
+  return best;
+}
+
 function fitCamera(camera, aspect) {
-  // At 31 degrees objects project along these up and depth axes.
-  const pitch = THREE.MathUtils.degToRad(31);
+  const pitch = THREE.MathUtils.degToRad(36.5);
   const sin = Math.sin(pitch);
   const cos = Math.cos(pitch);
   const halfFov = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-  let distance = 12;
+  const upperSlope = 0.71 * halfFov;
+  const lowerSlope = 0.88 * halfFov;
+  let distance = 14.25;
+  let upperExtent = -Infinity;
+  let lowerExtent = Infinity;
+  function include(x, y, z) {
+    const up = cos * y - sin * z;
+    const depth = sin * y + cos * z;
+    distance = Math.max(distance, depth + Math.abs(x) / (0.90 * aspect * halfFov));
+    upperExtent = Math.max(upperExtent, up + upperSlope * depth);
+    lowerExtent = Math.min(lowerExtent, up - lowerSlope * depth);
+  }
   for (const angles of Object.values(SEAT_ANGLE_TEMPLATES)) {
     for (const angle of angles) {
-      const x = Math.cos(angle) * (TABLE_OUTER_RX + CHAIR_CLEARANCE);
-      const z = Math.sin(angle) * (TABLE_OUTER_RZ + CHAIR_CLEARANCE);
+      const { x, z } = seatAngleToPos(angle);
       const yaw = Math.atan2(-x, -z);
-      for (const side of [-0.76, 0.76]) {
-        for (const reach of [-1.0, 0.90]) {
+      for (const side of [-0.85, 0.85]) {
+        for (const reach of [-1.02, 0.98]) {
           const edgeX = x + side * Math.cos(yaw) + reach * Math.sin(yaw);
           const edgeZ = z - side * Math.sin(yaw) + reach * Math.cos(yaw);
-          const depth = 2.9 * sin + edgeZ * cos;
-          distance = Math.max(distance, depth + Math.abs(edgeX) / (0.92 * aspect * halfFov));
+          include(edgeX, 0, edgeZ);
+          include(edgeX, 2.94, edgeZ);
         }
       }
     }
   }
-  // Hold the upper edge of the dealer's accessories at 17.5% from the top.
-  const headY = 2.73;
-  const headZ = DEALER_POS.z - 0.29;
+  const headY = 3.26;
+  const headZ = DEALER_POS.z - 0.5;
+  include(1.25, headY, headZ);
+  include(1.25, 0, DEALER_POS.z + 0.7);
+  distance = Math.max(distance, (upperExtent - lowerExtent) / (upperSlope + lowerSlope));
+
   const up = cos * headY - sin * headZ;
   const depth = sin * headY + cos * headZ;
-  const shift = up - 0.65 * halfFov * (distance - depth);
+  const shift = THREE.MathUtils.clamp(up - 0.52 * halfFov * (distance - depth),
+    upperExtent - upperSlope * distance, lowerExtent + lowerSlope * distance);
   camera.aspect = aspect;
   camera.position.set(0, sin * distance + cos * shift, cos * distance - sin * shift);
   camera.lookAt(0, cos * shift, -sin * shift);
@@ -1892,6 +2032,60 @@ function getDealingOrder(sortedSeats, sbSeat, buttonSeat) {
 }
 
 // ------------------------------------------------------------------ main controller
+const ACTION_RIPPLES = {
+  check: { colors: [0x22e58b], duration: 0.74, radius: 0.54 },
+  call: { colors: [0x38bdf8, 0x6097ff], duration: 0.79, radius: 0.59 },
+  bet: { colors: [0xfbbf24], duration: 0.84, radius: 0.66 },
+  raise: { colors: [0xff4d4f, 0xffc53d], duration: 0.73, radius: 0.77 },
+  allin: { colors: [0xc084fc, 0xffd700, 0xe6adff], duration: 0.99, radius: 0.90 }
+};
+
+function normalizeRippleAction(value) {
+  const action = String(value ?? '').trim().toLowerCase();
+  if (/^(?:blind\b|(?:small|big)[\s_-]+blind\b|[大小]盲|盲注)/.test(action)) return 'blind';
+  if (/^(?:fold\b|弃牌)/.test(action)) return 'fold';
+  if (/all[\s_-]*in\b|全下/.test(action)) return 'allin';
+  if (/^(?:check\b|过牌)/.test(action)) return 'check';
+  if (/^(?:call\b|跟注)/.test(action)) return 'call';
+  if (/^(?:bet\b|下注)/.test(action)) return 'bet';
+  if (/^(?:raise\b|re[\s_-]?raise\b|再?加注)/.test(action)) return 'raise';
+  return null;
+}
+
+function detectSeatRipple(seat, previous, sameStreet) {
+  const typed = normalizeRippleAction(seat.lastActionType);
+  const displayed = normalizeRippleAction(seat.lastAction);
+  if (seat.folded || typed === 'blind' || displayed === 'blind' || typed === 'fold' || displayed === 'fold') return null;
+  const action = seat.allIn || displayed === 'allin' ? 'allin' : typed ?? displayed;
+  if (!action || (action === 'allin' && previous.allIn)) return null;
+  const changed = (seat.lastAction ?? null) !== previous.lastAction ||
+    (seat.lastActionType ?? null) !== previous.lastActionType;
+  const contributed = (Number(seat.totalCommitted) || 0) > previous.totalCommitted ||
+    (sameStreet && (Number(seat.streetBet) || 0) > previous.streetBet);
+  if (action === 'check') return changed ? action : null;
+  if (action === 'allin' && seat.allIn) return action;
+  return (sameStreet ? contributed || changed : contributed && changed) ? action : null;
+}
+
+function readRippleActions(view, seats, previousSeq) {
+  const actions = new Map();
+  let lastActionSeq = previousSeq;
+  const byIndex = new Map(seats.map(seat => [seat.seatIndex, seat]));
+  for (const entry of Array.isArray(view.actionLog) ? view.actionLog : []) {
+    if (entry.handId !== view.handId || !Number.isFinite(entry.seq) || entry.seq <= previousSeq) continue;
+    lastActionSeq = Math.max(lastActionSeq, entry.seq);
+    const seat = byIndex.get(entry.seatIndex);
+    if (!seat || typeof entry.text !== 'string') continue;
+    const prefix = seat.nickname ? seat.nickname + ' ' : '';
+    if (!entry.text.startsWith(prefix)) continue;
+    const action = normalizeRippleAction(entry.text.slice(prefix.length));
+    if (!action || action === 'blind' || action === 'fold') continue;
+    if (!actions.has(entry.seatIndex)) actions.set(entry.seatIndex, []);
+    actions.get(entry.seatIndex).push(action);
+  }
+  return { actions, lastActionSeq };
+}
+
 function createSceneController() {
   let initialized = false;
   let container = null;
@@ -1957,6 +2151,7 @@ function createSceneController() {
   let showdownFrameMat = null;
   let showdownShadeMat = null;
   const particles = []; // { sprite, vel, life, maxLife, baseScale }
+  const actionRipples = [];
 
   // Previous state for diffing animations
   let prevSnapshot = null;
@@ -2012,7 +2207,7 @@ function createSceneController() {
     return mesh;
   }
 
-  function spawnSparkles(origin, count = 18, colorHex = 0xffe28a, speed = 2.6) {
+  function spawnSparkles(origin, count = 18, colorHex = 0xffe28a, speed = 2.6, lift = 1, scale = 1) {
     if (!fxGroup || !starTex) return;
     for (let i = 0; i < count; i++) {
       const mat = new THREE.SpriteMaterial({
@@ -2029,10 +2224,10 @@ function createSceneController() {
       const r = 0.35 + Math.random() * 0.85;
       const vel = new THREE.Vector3(
         Math.cos(a) * r * speed,
-        1.4 + Math.random() * 2.2,
+        (1.4 + Math.random() * 2.2) * lift,
         Math.sin(a) * r * speed
       );
-      const baseScale = 0.22 + Math.random() * 0.24;
+      const baseScale = (0.22 + Math.random() * 0.24) * scale;
       sprite.scale.setScalar(baseScale);
       fxGroup.add(sprite);
       particles.push({
@@ -2042,6 +2237,56 @@ function createSceneController() {
         maxLife: 0.9 + Math.random() * 0.7,
         baseScale
       });
+    }
+  }
+
+  function spawnActionRipple(origin, action, delay = 0) {
+    const { colors, duration, radius } = ACTION_RIPPLES[action];
+    colors.forEach((color, index) => {
+      const mesh = placeMesh(fxGroup, new THREE.RingGeometry(0.86, 1, 56), unlit(color, {
+        transparent: true, opacity: 0, depthWrite: false,
+        blending: THREE.AdditiveBlending, toneMapped: false
+      }), origin.x, TABLE_TOP_Y + 0.016, origin.z);
+      mesh.rotation.x = -Math.PI / 2;
+      const age = -delay - index * (action === 'call' ? 0.04 : 0.105);
+      actionRipples.push({ mesh, duration, radius: radius * (1 - index * 0.17), age });
+    });
+    if (action !== 'raise' && action !== 'allin') return;
+    const starOrigin = origin.clone();
+    starOrigin.y = TABLE_TOP_Y + 0.12;
+    if (action === 'raise') spawnSparkles(starOrigin, 7, 0xffc53d, 0.75, 0.58, 0.52);
+    else {
+      spawnSparkles(starOrigin, 16, 0xffd700, 1.22, 1.60, 0.92);
+      spawnSparkles(starOrigin, 10, 0xc084fc, 1.05, 1.48, 0.82);
+    }
+  }
+
+  function removeActionRipple(index) {
+    const { mesh } = actionRipples[index];
+    fxGroup.remove(mesh);
+    mesh.geometry.dispose();
+    mesh.material.dispose();
+    actionRipples.splice(index, 1);
+  }
+
+  function clearActionRipples() {
+    while (actionRipples.length) removeActionRipple(actionRipples.length - 1);
+  }
+
+  function animateActionRipples(dt) {
+    for (let i = actionRipples.length - 1; i >= 0; i--) {
+      const ripple = actionRipples[i];
+      const { mesh, duration, radius } = ripple;
+      ripple.age += dt;
+      const progress = ripple.age / duration;
+      if (progress < 0) continue;
+      if (progress >= 1) {
+        removeActionRipple(i);
+        continue;
+      }
+      const expansion = 1 - (1 - progress) ** 2;
+      mesh.scale.setScalar(radius * (0.33 + expansion * 0.67));
+      mesh.material.opacity = 0.94 * (1 - progress) ** 1.32;
     }
   }
 
@@ -2114,7 +2359,9 @@ function createSceneController() {
   } = {}) {
     const sliding = kind !== 'bet';
     const seatPos = kind === 'payout' ? endPos : startPos;
-    const aroundBoard = sliding && seatPos.z > -0.55;
+    const boardHalfWidth = 2 * BOARD_SPACING + BOARD_CARD_WIDTH / 2;
+    const boardHalfDepth = BOARD_CARD_DEPTH / 2;
+    const aroundBoard = sliding && seatPos.z > BOARD_Z - boardHalfDepth - 0.33;
     const duration = aroundBoard ? 0.82 : sliding ? 0.58 : 0.44;
     const stagger = sliding ? 0.037 : 0.043;
     denominations.forEach((denomIndex, i) => {
@@ -2139,9 +2386,11 @@ function createSceneController() {
       if (aroundBoard) {
         // Keep sweeps and passing payouts clear of the community cards.
         const side = seatPos.x < -0.05 ? -1 : 1;
-        const outside = side * (2.86 + (i % 3) * 0.06);
-        const waypoints = [new THREE.Vector3(outside, TABLE_TOP_Y + 0.08, -0.67)];
-        if (seatPos.z > 0.96) waypoints.push(new THREE.Vector3(outside, TABLE_TOP_Y + 0.08, 1.24));
+        const outside = side * (boardHalfWidth + 0.48 + (i % 3) * 0.06);
+        const back = BOARD_Z - boardHalfDepth - 0.41;
+        const front = BOARD_Z + boardHalfDepth + 0.40;
+        const waypoints = [new THREE.Vector3(outside, TABLE_TOP_Y + 0.08, back)];
+        if (seatPos.z > front - 0.18) waypoints.push(new THREE.Vector3(outside, TABLE_TOP_Y + 0.08, front));
         if (kind === 'sweep') waypoints.reverse();
         path = new THREE.CatmullRomCurve3([origin, ...waypoints, target], false, 'centripetal');
       }
@@ -2351,52 +2600,46 @@ function createSceneController() {
     potAmountShown = potAmount;
   }
 
-  function seatAngleToPos(angle) {
-    return new THREE.Vector3(
-      Math.cos(angle) * (TABLE_OUTER_RX + CHAIR_CLEARANCE),
-      0,
-      Math.sin(angle) * (TABLE_OUTER_RZ + CHAIR_CLEARANCE)
-    );
-  }
-
   function seatAngleToCardPos(angle) {
     return new THREE.Vector3(
-      Math.cos(angle) * (TABLE_RX * 0.72),
+      Math.cos(angle) * (TABLE_RX * 0.76),
       TABLE_TOP_Y + 0.021,
-      Math.sin(angle) * (TABLE_RZ * 0.72)
+      Math.sin(angle) * (TABLE_RZ * 0.76)
     );
   }
 
   function seatAngleToBetPos(angle) {
     return new THREE.Vector3(
-      Math.cos(angle) * (TABLE_RX * 0.56),
+      Math.cos(angle) * (TABLE_RX * 0.57),
       TABLE_TOP_Y,
-      Math.sin(angle) * (TABLE_RZ * 0.56)
+      Math.sin(angle) * (TABLE_RZ * 0.57)
     );
   }
 
   function seatAngleToStackPos(angle) {
     return new THREE.Vector3(
-      Math.cos(angle - 0.29) * (TABLE_RX * 0.86),
+      Math.cos(angle - 0.26) * (TABLE_RX * 0.88),
       TABLE_TOP_Y,
-      Math.sin(angle - 0.29) * (TABLE_RZ * 0.86)
+      Math.sin(angle - 0.26) * (TABLE_RZ * 0.88)
     );
   }
 
   function seatAngleToShowdownPos(angle) {
     const pos = seatAngleToCardPos(angle + 0.03);
-    pos.x *= 0.67 / 0.72;
-    pos.z *= 0.67 / 0.72;
+    pos.x *= 0.72 / 0.76;
+    pos.z *= 0.72 / 0.76;
     // Leave space at both ends of the community row for the larger hole cards.
-    if (pos.z > 0 && Math.abs(pos.x) > 2.55) pos.x = Math.sign(pos.x) * Math.max(3.12, Math.abs(pos.x));
+    if (Math.abs(pos.z - BOARD_Z) < BOARD_CARD_DEPTH && Math.abs(pos.x) > BOARD_SPACING * 2) {
+      pos.x = Math.sign(pos.x) * Math.max(2 * BOARD_SPACING + BOARD_CARD_WIDTH / 2 + 0.72, Math.abs(pos.x));
+    }
     return pos;
   }
 
   function seatAngleToButtonPos(angle) {
     return new THREE.Vector3(
-      Math.cos(angle + 0.2) * (TABLE_RX * 0.62),
+      Math.cos(angle + 0.20) * (TABLE_RX * 0.64),
       TABLE_TOP_Y + 0.04,
-      Math.sin(angle + 0.2) * (TABLE_RZ * 0.62)
+      Math.sin(angle + 0.20) * (TABLE_RZ * 0.64)
     );
   }
 
@@ -2550,7 +2793,7 @@ function createSceneController() {
       if (boardCardMeshes[i]) removeBoardCard(boardCardMeshes[i]);
 
       const group = new THREE.Group();
-      const x = (i - 2) * 0.98;
+      const x = (i - 2) * BOARD_SPACING;
       group.position.set(x, BOARD_Y, BOARD_Z);
       group.rotation.x = BOARD_TILT_RAD;
       const mesh = createCardMesh(code, false, boardCardGeo);
@@ -2773,6 +3016,8 @@ function createSceneController() {
       startPayout(payouts);
     }
 
+    animateActionRipples(dt);
+
     // Starburst particles
     for (let i = particles.length - 1; i >= 0; i--) {
       const pt = particles[i];
@@ -2815,11 +3060,6 @@ function createSceneController() {
     // Graceful WebGL capability check
     let testRenderer = null;
     try {
-      const probeCanvas = document.createElement('canvas');
-      const gl = probeCanvas.getContext('webgl2') || probeCanvas.getContext('webgl');
-      if (!gl) {
-        return { ok: false, webgl: false };
-      }
       testRenderer = new THREE.WebGLRenderer({
         antialias: true,
         alpha: false,
@@ -2860,14 +3100,16 @@ function createSceneController() {
     keyLight.position.set(-4.5, 8.5, 6);
     keyLight.castShadow = true;
     keyLight.shadow.mapSize.set(2048, 2048);
-    Object.assign(keyLight.shadow.camera, { near: 1, far: 25, left: -9, right: 9, top: 8, bottom: -8 });
+    Object.assign(keyLight.shadow.camera, {
+      near: 0.5, far: 29, left: -11.5, right: 11.5, top: 10.5, bottom: -10.5
+    });
     keyLight.shadow.camera.updateProjectionMatrix();
     keyLight.shadow.normalBias = 0.022;
     scene.add(keyLight);
 
-    const dealerFill = new THREE.SpotLight(0xffdabe, 45, 11, 0.43, 0.7, 2);
-    dealerFill.position.set(0.95, 3.2, -0.92);
-    dealerFill.target.position.set(0, 1.64, DEALER_POS.z);
+    const dealerFill = new THREE.SpotLight(0xffdabe, 53, 12, 0.49, 0.76, 2);
+    dealerFill.position.set(1.6, 3.8, DEALER_POS.z + 4.25);
+    dealerFill.target.position.set(0, 1.83, DEALER_POS.z);
     scene.add(dealerFill, dealerFill.target);
     const blueRim = new THREE.DirectionalLight(0x809dff, 1.0);
     blueRim.position.set(3, 4, -8);
@@ -2885,7 +3127,7 @@ function createSceneController() {
     };
 
     cardGeo = new THREE.BoxGeometry(0.68, 0.018, 0.96);
-    boardCardGeo = new THREE.BoxGeometry(0.86, 0.022, 1.22);
+    boardCardGeo = new THREE.BoxGeometry(BOARD_CARD_WIDTH, 0.022, BOARD_CARD_DEPTH);
     const frame = new THREE.Shape();
     frame.moveTo(-0.52, -0.515).lineTo(0.52, -0.515).lineTo(0.52, 0.515).lineTo(-0.52, 0.515).closePath();
     const cutout = new THREE.Path();
@@ -3012,6 +3254,10 @@ function createSceneController() {
     const sweepBets = !waiting && sameHand && ['preflop', 'flop', 'turn', 'river'].includes(prevSnapshot.phase) &&
       (nextStreet || ending);
     const sameStreet = !idle && sameHand && view.phase === prevSnapshot.phase;
+    // The engine clears seat action labels when the closing action advances the street.
+    const { actions: rippleActions, lastActionSeq } = readRippleActions(
+      view, rawSeats, sameHand ? prevSnapshot.lastActionSeq : -1
+    );
     const pot = Math.max(0, Math.floor(Number(view.pot) || 0));
     const curSettlementKey = view.settlement && !waiting ? `${view.handId}:${view.settlement.reason || 'end'}` : null;
     const newSettlement = curSettlementKey && curSettlementKey !== prevSnapshot?.settlementKey;
@@ -3020,6 +3266,7 @@ function createSceneController() {
     const resetHand = handChanged || startingDeal || waiting;
     if (resetHand) {
       resetChipAnimations();
+      clearActionRipples();
       for (const particle of particles) {
         fxGroup.remove(particle.sprite);
         particle.sprite.material.dispose();
@@ -3071,6 +3318,8 @@ function createSceneController() {
         }
         rec.avatarObj = createAnimalAvatar(avatarType);
         rec.avatarObj.root.position.set(0, SEAT_CUSHION_TOP_Y, 0.18);
+        rec.avatarObj.root.updateMatrixWorld(true);
+        rec.avatarBounds = new THREE.Box3().setFromObject(rec.avatarObj.bodyPivot).expandByScalar(0.12);
         rec.chair.add(rec.avatarObj.root);
         rec.folded = false;
       }
@@ -3105,6 +3354,14 @@ function createSceneController() {
       const streetBet = Number(seat.streetBet) || 0;
       const betAmount = idle ? 0 : streetBet;
       const prevSeat = sameHand ? prevSnapshot.seatsByIdx.get(seat.seatIndex) : null;
+      if (prevSeat && !waiting) {
+        const logged = rippleActions.get(seat.seatIndex);
+        if (logged) logged.forEach((action, index) => spawnActionRipple(betPos, action, index * 0.17));
+        else {
+          const action = detectSeatRipple(seat, prevSeat, sameStreet);
+          if (action) spawnActionRipple(betPos, action);
+        }
+      }
       if (sweepBets && prevSeat) {
         // A closing call can arrive in the same update as the reset of streetBet.
         const pile = rec.betPile;
@@ -3159,7 +3416,11 @@ function createSceneController() {
     const seatsByIdx = new Map();
     for (const s of ordered) {
       seatsByIdx.set(s.seatIndex, {
-        totalCommitted: Number(s.totalCommitted) || 0
+        totalCommitted: Number(s.totalCommitted) || 0,
+        streetBet: Number(s.streetBet) || 0,
+        lastAction: s.lastAction ?? null,
+        lastActionType: s.lastActionType ?? null,
+        allIn: Boolean(s.allIn)
       });
     }
     prevSnapshot = {
@@ -3167,6 +3428,7 @@ function createSceneController() {
       phase: view.phase,
       board: Array.isArray(view.board) ? [...view.board] : [],
       settlementKey: curSettlementKey,
+      lastActionSeq,
       seatsByIdx
     };
   }
@@ -3199,9 +3461,56 @@ function createSceneController() {
 
     const seats = {};
     for (const [seatIndex, rec] of seatRecords) {
-      const pos = seatAngleToPos(rec.angle).multiplyScalar(1.03);
-      pos.y = SEAT_CUSHION_TOP_Y + 2.08;
+      const pos = seatAngleToPos(rec.angle);
+      pos.x += Math.cos(rec.angle) * 0.6;
+      pos.y = 0.10;
+      // Rear nameplates need more room below the silhouette in perspective.
+      pos.z += 0.53 + 1.15 * Math.max(0, -Math.sin(rec.angle));
       seats[seatIndex] = projectToContainer(pos);
+    }
+    const stage = container.closest?.('#stage-wrap');
+    const slots = stage?.querySelectorAll('#opponents > .opponent-slot');
+    if (slots?.length) {
+      const occupied = [];
+      const frame = stage.getBoundingClientRect();
+      const phase = stage.querySelector('.phase-line')?.getBoundingClientRect();
+      const top = Math.max(8, (phase ? phase.bottom - frame.top : 0) + 8);
+      for (const rec of seatRecords.values()) {
+        const { min, max } = rec.avatarBounds;
+        rec.chair.updateWorldMatrix(true, false);
+        const box = { left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity };
+        for (const x of [min.x, max.x]) {
+          for (const y of [min.y, max.y]) {
+            for (const z of [min.z, max.z]) {
+              const point = projectToContainer(new THREE.Vector3(x, y, z).applyMatrix4(rec.chair.matrixWorld));
+              box.left = Math.min(box.left, point.x);
+              box.right = Math.max(box.right, point.x);
+              box.top = Math.min(box.top, point.y);
+              box.bottom = Math.max(box.bottom, point.y);
+            }
+          }
+        }
+        occupied.push(box);
+      }
+      const hud = stage.querySelectorAll(
+        '#pot, #coach-panel, #board, #my-seat, #action-bar, #raise-popover, #waiting-cta, #showdown-banner, #dealer-speech'
+      );
+      for (const element of hud) {
+        if (!element.offsetWidth || !element.offsetHeight) continue;
+        const rect = element.getBoundingClientRect();
+        occupied.push({ left: rect.left - frame.left, right: rect.right - frame.left,
+          top: rect.top - frame.top, bottom: rect.bottom - frame.top });
+      }
+      // Account for the card dimensions and the offsets used by app.js.
+      for (const slot of slots) {
+        const anchor = seats[slot.dataset.seatIndex];
+        if (!anchor?.visible || !slot.offsetWidth || !slot.offsetHeight) continue;
+        const placement = labelCenter(anchor, slot, width, height, top, occupied);
+        if (!placement) continue;
+        occupied.push(placement.box);
+        anchor.x = placement.x;
+        anchor.y = placement.y;
+      }
     }
     const potAnchor = DEALER_POT_POS.clone();
     potAnchor.y = TABLE_TOP_Y + 0.42;
@@ -3232,6 +3541,7 @@ function createSceneController() {
     }
 
     if (scene) {
+      clearActionRipples();
       clearShowdownMarks();
       const resources = new Set([
         feltTex, cardBackTex, starTex, dealerBtnTex, cardGeo, boardCardGeo, boardShadowGeo,
@@ -3256,6 +3566,7 @@ function createSceneController() {
 
     if (renderer) {
       renderer.dispose();
+      renderer.forceContextLoss();
       if (renderer.domElement && renderer.domElement.parentNode) {
         renderer.domElement.parentNode.removeChild(renderer.domElement);
       }
