@@ -528,14 +528,16 @@
   function placeOpponentAtAnchor(slot, targetX, targetY, area) {
     const gap = 8;
     const x = clampCenter(targetX, slot.offsetWidth, gap, area.width - gap);
-    const y = clampCenter(targetY, slot.offsetHeight, area.top, area.bottom);
+    const height = slot.offsetHeight || 0;
+    const maxTop = Math.max(area.top, area.bottom - height);
+    const y = Math.round(Math.max(area.top, Math.min(maxTop, targetY)));
     slot.style.setProperty('--seat-x', `${x}px`);
     slot.style.setProperty('--seat-y', `${y}px`);
     return {
       left: x - slot.offsetWidth / 2,
       right: x + slot.offsetWidth / 2,
-      top: y - slot.offsetHeight / 2,
-      bottom: y + slot.offsetHeight / 2
+      top: y,
+      bottom: y + height
     };
   }
 
@@ -662,7 +664,17 @@
       const position = positions[index];
       const targetX = visibleAnchor(anchor) ? anchor.x : width * position.left / 100;
       const targetY = visibleAnchor(anchor) ? anchor.y : height * position.top / 100;
-      return placeOpponentAtAnchor(slot, targetX, targetY, area);
+      const box = placeOpponentAtAnchor(slot, targetX, targetY, area);
+      const headCards = slot.querySelector('.showdown-head-cards');
+      if (headCards) {
+        if (anchor && Number.isFinite(anchor.headY)) {
+          const offsetFromSlotTop = Math.max(12, box.top - anchor.headY + 8);
+          headCards.style.setProperty('--head-cards-bottom', `calc(100% + ${Math.round(offsetFromSlotTop)}px)`);
+        } else {
+          headCards.style.removeProperty('--head-cards-bottom');
+        }
+      }
+      return box;
     });
     if (!el.coachPanel.hidden) {
       const coachWidth = ownBounds ? ownBounds.left - actionEdge - edge : Infinity;
@@ -935,6 +947,7 @@
         openTagModal(seat.seatIndex);
       });
       topRow.append(nameLine, stack, tagBtn);
+      if (pill) topRow.appendChild(pill);
       card.appendChild(topRow);
     }
 
@@ -945,23 +958,24 @@
     if (revealed && !holeCards?.length) {
       holeCards = view.settlement.showdown?.find((hand) => hand.seatIndex === seat.seatIndex)?.holeCards;
     }
-    const cardsWrap = createEl('div', revealed && holeCards?.length ? 'cards is-revealed' : 'cards');
-    if (holeCards?.length) {
-      for (const c of holeCards) {
-        cardsWrap.appendChild(renderCard(c, false));
-      }
-    } else if (seat.hasCards) {
-      cardsWrap.appendChild(renderCard(null, true));
-      cardsWrap.appendChild(renderCard(null, true));
-    }
 
     if (isMe) {
+      const cardsWrap = createEl('div', 'cards');
+      if (holeCards?.length) {
+        for (const c of holeCards) {
+          cardsWrap.appendChild(renderCard(c, false));
+        }
+      } else if (seat.hasCards) {
+        cardsWrap.appendChild(renderCard(null, true));
+        cardsWrap.appendChild(renderCard(null, true));
+      }
       if (cardsWrap.childNodes.length) card.appendChild(cardsWrap);
-    } else if (pill || cardsWrap.childNodes.length) {
-      const bottomRow = createEl('div', 'seat-cards-row');
-      if (pill) bottomRow.appendChild(pill);
-      if (cardsWrap.childNodes.length) bottomRow.appendChild(cardsWrap);
-      card.appendChild(bottomRow);
+    } else if (revealed && holeCards?.length) {
+      const headCards = createEl('div', 'cards is-revealed showdown-head-cards');
+      for (const c of holeCards) {
+        headCards.appendChild(renderCard(c, false));
+      }
+      card.appendChild(headCards);
     }
 
     return card;
@@ -1085,10 +1099,12 @@
     el.raiseLegalRange.textContent = `${minimumLabel} ${derived.slider.min} · 全下 ${derived.slider.max}`;
     el.betInput.min = derived.slider.min;
     el.betInput.max = derived.slider.max;
-    el.betInput.step = derived.slider.step;
+    el.betInput.step = jarStep();
 
     const targets = logic.computeRaisePopoverTargets(legalActions, view.pot, view.currentBet, {
-      phase: view.phase, bigBlind: view.config?.bigBlind
+      phase: view.phase,
+      bigBlind: view.config?.bigBlind,
+      smallBlind: view.config?.smallBlind
     });
     const signature = JSON.stringify(targets);
     if (signature !== el.quickBets.dataset.targets) {

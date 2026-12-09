@@ -711,7 +711,7 @@ input[type="range"] {
   top: var(--seat-y, 20%);
   left: var(--seat-x, 24%);
   width: max-content;
-  transform: translate(-50%, -50%);
+  transform: translate(-50%, 0);
   pointer-events: auto;
   z-index: 6;
 }
@@ -743,25 +743,26 @@ input[type="range"] {
 
 .opponent-slot .seat-card.is-opponent {
   min-width: 0;
-  max-width: min(210px, 70cqw);
-  gap: 4px;
-  padding: 4px 6px;
+  max-width: none;
+  gap: 0;
+  padding: 4px 9px;
+  border-radius: var(--radius-pill);
 }
 
 .is-opponent .seat-top-row {
-  flex-wrap: wrap;
-  gap: 3px 6px;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
 }
 
 .is-opponent .seat-name-line {
-  flex: 1 1 auto;
+  flex: 0 0 auto;
   min-width: 0;
 }
 
 .is-opponent .seat-name {
   font-size: 13px;
-  white-space: normal;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
 }
 
 .is-opponent .seat-stack {
@@ -1109,6 +1110,20 @@ input[type="range"] {
   100% { opacity: 1; transform: translateY(0) scale(1); }
 }
 
+@keyframes opponentBubblePop {
+  0% { opacity: 0; transform: translateX(-50%) translateY(-4px) scale(0.84); }
+  100% { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+}
+
+.opponent-slot .action-bubble {
+  top: calc(100% + 5px);
+  bottom: auto;
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+  animation: opponentBubblePop 0.24s cubic-bezier(0.22, 1.35, 0.36, 1);
+}
+
 /* ==================== 牌桌提示、公共牌与底池 ==================== */
 
 .phase-line {
@@ -1224,9 +1239,10 @@ input[type="range"] {
 }
 
 .seat-card.me {
-  flex-direction: row;
+  position: relative;
+  display: inline-flex;
+  justify-content: center;
   align-items: flex-end;
-  gap: 10px;
   padding: 0;
   background: transparent;
   border: 0;
@@ -1236,6 +1252,9 @@ input[type="range"] {
 }
 
 .my-plaque {
+  position: absolute;
+  right: calc(100% + 14px);
+  bottom: 6px;
   flex: 0 0 auto;
   width: max-content;
   padding: 5px 8px;
@@ -1336,6 +1355,17 @@ input[type="range"] {
   background: #fffaf0;
   border-color: #edd098;
   box-shadow: 0 0 7px rgba(237, 208, 152, 0.38);
+}
+
+.opponent-slot .showdown-head-cards {
+  position: absolute;
+  left: 50%;
+  bottom: var(--head-cards-bottom, calc(100% + 78px));
+  transform: translateX(-50%);
+  display: inline-flex;
+  gap: 4px;
+  pointer-events: none;
+  z-index: 10;
 }
 
 .playing-card.red {
@@ -2285,6 +2315,10 @@ input[type="range"] {
     flex-direction: column-reverse;
     align-items: center;
     gap: 2px;
+  }
+
+  .my-plaque {
+    position: static;
   }
 
   .pot-odds {

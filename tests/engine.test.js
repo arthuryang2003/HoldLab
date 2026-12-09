@@ -765,21 +765,38 @@ test('short stack may shove below the first full raise target after a short big 
 
 test('quick pot ratios use the pot after calling and reserve the maximum for all-in', () => {
   const legal = { canRaise: true, callAmount: 20, minTargetStreetBet: 40, maxTargetStreetBet: 200 };
-  const half = { id: 'half', label: '半池', target: 45 };
-  const twoThirds = { id: 'two_thirds', label: '2/3 池', target: 53 };
+  const third = { id: 'third', label: '1/3 池', target: 40 };
+  const half = { id: 'half', label: '半池', target: 50 };
   const allIn = (target) => ({ id: 'allin', label: '全下', target });
 
   // A player with no chips in this street faces 10/20 blinds.
   assert.deepEqual(protocol.computeQuickBetTargets(legal, 30, 20), [
-    half, twoThirds, { id: 'pot', label: '满池', target: 70 }, allIn(200)
+    third, half, { id: 'pot', label: '满池', target: 70 }, allIn(200)
   ]);
   assert.deepEqual(protocol.computeQuickBetTargets({ ...legal, maxTargetStreetBet: 45 }, 30, 20), [
-    allIn(45)
+    third, allIn(45)
   ]);
   assert.deepEqual(protocol.computeQuickBetTargets({ ...legal, maxTargetStreetBet: 70 }, 30, 20), [
-    half, twoThirds, allIn(70)
+    third, half, allIn(70)
   ]);
   assert.deepEqual(protocol.computeQuickBetTargets({ ...legal, callAmount: 0, minTargetStreetBet: 21 }, 2, 20), [
-    { id: 'third', label: '1/3 池', target: 21 }, { id: 'pot', label: '满池', target: 22 }, allIn(200)
+    allIn(200)
   ]);
+});
+
+test('blind-multiple betting: 10/20 blinds reject non-multiples unless short-stack all-in', () => {
+  const engine = createThreeSeatEngine([2000, 2000, 2000]);
+  assert.equal(engine.getSeatView(0).legalActions.betUnit, 10);
+  assert.equal(act(engine, 0, ACTION_TYPES.RAISE, 43).code, ERROR_CODES.BAD_AMOUNT);
+  assert.equal(act(engine, 0, ACTION_TYPES.RAISE, 67).code, ERROR_CODES.BAD_AMOUNT);
+  assert.equal(act(engine, 0, ACTION_TYPES.RAISE, 50).ok, true);
+  assert.equal(act(engine, 1, ACTION_TYPES.RAISE, 80).ok, true);
+
+  // Short-stack player with 43 chips remaining can shove all-in for 43 despite not being a multiple of 10
+  const shortEngine = createThreeSeatEngine([43, 2000, 2000]);
+  const shortLegal = shortEngine.getSeatView(0).legalActions;
+  assert.equal(shortLegal.betUnit, 10);
+  assert.equal(shortLegal.maxTargetStreetBet, 43);
+  assert.equal(act(shortEngine, 0, ACTION_TYPES.RAISE, 43).ok, true);
+  assert.equal(shortEngine.seats[0].allIn, true);
 });
