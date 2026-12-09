@@ -20,20 +20,28 @@ const SUIT_META = {
 // Seat 0 in this layout is always the local viewer at bottom (+PI/2).
 // Opponents fill sides and upper-sides while leaving a clean gap around -PI/2 for the anime dealer.
 const SEAT_ANGLE_TEMPLATES = {
-  2: [Math.PI * 0.5, -Math.PI * 0.24],
+  2: [Math.PI * 0.5, -Math.PI * 0.72],
   3: [Math.PI * 0.5, Math.PI * 0.96, Math.PI * 0.04],
   4: [Math.PI * 0.5, Math.PI * 0.92, -Math.PI * 0.72, -Math.PI * 0.28],
   5: [Math.PI * 0.5, Math.PI * 0.88, -Math.PI * 0.78, -Math.PI * 0.22, Math.PI * 0.12],
   6: [Math.PI * 0.5, Math.PI * 0.82, Math.PI * 1.08, -Math.PI * 0.72, -Math.PI * 0.28, Math.PI * 0.18],
   7: [Math.PI * 0.5, Math.PI * 0.78, Math.PI * 1.0, -Math.PI * 0.76, -Math.PI * 0.24, 0.0, Math.PI * 0.22],
-  8: [Math.PI * 0.5, Math.PI * 0.74, Math.PI * 0.94, -Math.PI * 0.82, -Math.PI * 0.66, -Math.PI * 0.34, -Math.PI * 0.18, Math.PI * 0.26]
+  8: [Math.PI * 0.5, Math.PI * 0.74, Math.PI * 0.94, -Math.PI * 0.83, -Math.PI * 0.66, -Math.PI * 0.34, -Math.PI * 0.17, Math.PI * 0.26]
 };
 
-// Table dimensions (oval radii)
-const TABLE_RX = 5.45;
-const TABLE_RZ = 3.45;
-const TABLE_TOP_Y = 0.78;
-const DEALER_POS = new THREE.Vector3(0, 0.02, -4.45);
+const TABLE_RX = 5.1;
+const TABLE_RZ = 3.15;
+const TABLE_OUTER_RX = TABLE_RX + 0.48;
+const TABLE_OUTER_RZ = TABLE_RZ + 0.48;
+const CHAIR_CLEARANCE = 1.15;
+const SEAT_CUSHION_TOP_Y = 0.62;
+const AVATAR_SCALE = 0.9;
+const TABLE_TOP_Y = 0.88;
+const DEALER_POS = new THREE.Vector3(0, 0, -(TABLE_OUTER_RZ + 0.92));
+const DEAL_ORIGIN = new THREE.Vector3(0, 1.5, -TABLE_OUTER_RZ + 0.17);
+const DEAL_DURATION = 0.24;
+const DEAL_STAGGER = 0.14;
+const TAU = Math.PI * 2;
 
 // ------------------------------------------------------------------ easing helpers
 function clamp01(t) {
@@ -52,11 +60,6 @@ function easeOutBack(t) {
   return 1 + c3 * x * x * x + c1 * x * x;
 }
 
-function easeInOutQuad(t) {
-  const x = clamp01(t);
-  return x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2;
-}
-
 // ------------------------------------------------------------------ procedural textures
 function createFeltTexture() {
   const canvas = document.createElement('canvas');
@@ -64,56 +67,53 @@ function createFeltTexture() {
   canvas.height = 640;
   const ctx = canvas.getContext('2d');
 
-  // Rich emerald-jade Mahjong-Soul gradient
-  const grad = ctx.createRadialGradient(512, 320, 60, 512, 320, 520);
-  grad.addColorStop(0, '#238264');
-  grad.addColorStop(0.62, '#18664e');
-  grad.addColorStop(1, '#104938');
+  const grad = ctx.createRadialGradient(512, 320, 60, 512, 320, 580);
+  grad.addColorStop(0, '#15765b');
+  grad.addColorStop(0.65, '#0e5741');
+  grad.addColorStop(1, '#073227');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 1024, 640);
 
-  // Fine woven felt grain
-  ctx.fillStyle = 'rgba(255, 245, 225, 0.025)';
-  for (let i = 0; i < 3200; i++) {
-    const x = (i * 197) % 1024;
-    const y = (i * 353) % 640;
-    ctx.fillRect(x, y, 2, 2);
+  for (let x = 0; x < 1024; x += 3) {
+    ctx.fillStyle = x % 2 ? '#dbc99b0d' : '#02181422';
+    ctx.fillRect(x, 0, 1, 640);
+  }
+  for (let y = 0; y < 640; y += 3) {
+    ctx.fillStyle = y % 2 ? '#f8dfb019' : '#02181428';
+    ctx.fillRect(0, y, 1024, 1);
   }
 
-  // Ornamental gold inner oval border
-  ctx.save();
-  ctx.strokeStyle = 'rgba(242, 206, 128, 0.52)';
-  ctx.lineWidth = 4;
-  ctx.beginPath();
-  ctx.ellipse(512, 320, 428, 246, 0, 0, Math.PI * 2);
-  ctx.stroke();
-
-  ctx.strokeStyle = 'rgba(242, 206, 128, 0.24)';
+  ctx.strokeStyle = '#e6c58f9e';
   ctx.lineWidth = 2;
-  ctx.setLineDash([12, 10]);
   ctx.beginPath();
-  ctx.ellipse(512, 320, 412, 232, 0, 0, Math.PI * 2);
+  ctx.ellipse(512, 320, 399, 244, 0, 0, TAU);
   ctx.stroke();
-  ctx.setLineDash([]);
-
-  // Center pot filigree medallion
-  ctx.strokeStyle = 'rgba(248, 217, 148, 0.36)';
-  ctx.lineWidth = 3;
+  ctx.strokeStyle = '#e6c58f52';
+  ctx.lineWidth = 1;
   ctx.beginPath();
-  ctx.ellipse(512, 320, 142, 86, 0, 0, Math.PI * 2);
+  ctx.ellipse(512, 320, 389, 234, 0, 0, TAU);
   ctx.stroke();
 
-  // Subtle sakura-petal motif around center circle
-  ctx.fillStyle = 'rgba(248, 217, 148, 0.12)';
-  for (let i = 0; i < 8; i++) {
-    const a = (i / 8) * Math.PI * 2;
-    const px = 512 + Math.cos(a) * 142;
-    const py = 320 + Math.sin(a) * 86;
+  ctx.strokeStyle = '#e6c58f86';
+  ctx.strokeRect(398, 81, 228, 86);
+  ctx.beginPath();
+  ctx.moveTo(442, 112);
+  ctx.lineTo(582, 112);
+  ctx.stroke();
+
+  for (const radius of [72, 83]) {
     ctx.beginPath();
-    ctx.arc(px, py, 6, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.ellipse(512, 402, radius * 1.65, radius * 0.66, 0, 0, TAU);
+    ctx.stroke();
   }
-  ctx.restore();
+  ctx.fillStyle = '#e6c58fa0';
+  ctx.font = 'small-caps 22px Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('HoldLab', 512, 410);
+  for (let i = 0; i < 12; i++) {
+    const a = TAU * i / 12;
+    ctx.fillRect(512 + 127 * Math.cos(a), 402 + 52 * Math.sin(a), 3, 3);
+  }
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -436,85 +436,697 @@ function makeMat(color, roughness = 0.55, metalness = 0.05, extra = {}) {
   return new THREE.MeshStandardMaterial({ color, roughness, metalness, ...extra });
 }
 
+function paintedTexture(width, height, paint) {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  paint(canvas.getContext('2d'), width, height);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  return texture;
+}
+
+function randomSequence(seed) {
+  return () => {
+    seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+}
+
+function placeMesh(parent, geometry, material, x, y, z) {
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.position.set(x, y, z);
+  parent.add(mesh);
+  return mesh;
+}
+
+function box(parent, material, x, y, z, w, h, d) {
+  return placeMesh(parent, new THREE.BoxGeometry(w, h, d), material, x, y, z);
+}
+
+function beam(parent, material, from, to, radius, sides = 8) {
+  const direction = new THREE.Vector3().subVectors(to, from);
+  const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, direction.length(), sides), material);
+  mesh.position.copy(from).lerp(to, 0.5);
+  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction.normalize());
+  parent.add(mesh);
+  return mesh;
+}
+
+function unlit(color, extra = {}) {
+  return new THREE.MeshBasicMaterial({ color, ...extra });
+}
+
+function createStoneTexture() {
+  return paintedTexture(1024, 1024, (ctx, w, h) => {
+    const rng = randomSequence(27);
+    ctx.fillStyle = '#211719';
+    ctx.fillRect(0, 0, w, h);
+    for (let row = 0; row < 4; row++) {
+      for (let col = 0; col < 4; col++) {
+        const x = col * 256;
+        const y = row * 256;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(x + 1, y + 1, 254, 254);
+        ctx.clip();
+        const grad = ctx.createLinearGradient(x, y, x + 256, y + 256);
+        grad.addColorStop(0, '#392827');
+        grad.addColorStop(0.45 + rng() * 0.35, '#1c161a');
+        grad.addColorStop(1, '#46302b');
+        ctx.fillStyle = grad;
+        ctx.fillRect(x, y, 256, 256);
+        for (let j = 0; j < 21; j++) {
+          const offset = rng() * 460 - 230;
+          const phase = rng() * TAU;
+          ctx.strokeStyle = j % 3 ? '#d0a48324' : '#d8b18b55';
+          ctx.lineWidth = 0.35 + rng() * 1.65;
+          ctx.beginPath();
+          for (let u = 0; u <= 256; u += 4) {
+            const v = offset + u * 0.86 + Math.sin(u * 0.027 + phase) * 21 + Math.sin(u * 0.113 + phase) * 4;
+            if (u) ctx.lineTo(x + u, y + v);
+            else ctx.moveTo(x, y + v);
+          }
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+    }
+  });
+}
+
+function createWalnutTexture() {
+  return paintedTexture(1024, 256, (ctx, w, h) => {
+    const rng = randomSequence(226);
+    const grad = ctx.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0, '#27110d');
+    grad.addColorStop(0.45, '#6b3324');
+    grad.addColorStop(1, '#31150f');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 320; i++) {
+      const y = rng() * h;
+      const phase = rng() * TAU;
+      ctx.strokeStyle = i % 4 ? '#15080624' : '#d7916035';
+      ctx.lineWidth = rng() * 1.7 + 0.2;
+      ctx.beginPath();
+      for (let x = 0; x <= w; x += 8) {
+        const v = y + Math.sin(x / w * TAU + phase) * 8 + Math.sin(x / w * TAU * 5 + phase) * 2.2;
+        if (x) ctx.lineTo(x, v);
+        else ctx.moveTo(x, v);
+      }
+      ctx.stroke();
+    }
+  });
+}
+
+function createRoomReflections() {
+  const texture = paintedTexture(512, 256, (ctx, w, h) => {
+    const base = ctx.createLinearGradient(0, 0, 0, h);
+    base.addColorStop(0, '#3d3434');
+    base.addColorStop(0.48, '#171b27');
+    base.addColorStop(1, '#251a21');
+    ctx.fillStyle = base;
+    ctx.fillRect(0, 0, w, h);
+    for (const [x, y, radius, color] of [[125, 53, 83, '#ffdab1'], [330, 83, 44, '#ffd5a1'],
+      [402, 119, 60, '#7191b9'], [512, 115, 54, '#879cba'], [0, 115, 54, '#879cba']]) {
+      const softbox = ctx.createRadialGradient(x, y, radius * 0.12, x, y, radius);
+      softbox.addColorStop(0, color);
+      softbox.addColorStop(0.45, color + '80');
+      softbox.addColorStop(1, color + '00');
+      ctx.fillStyle = softbox;
+      ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+    }
+  });
+  texture.mapping = THREE.EquirectangularReflectionMapping;
+  return texture;
+}
+
+function createNightSky() {
+  return paintedTexture(2048, 1024, (ctx, w, h) => {
+    const rng = randomSequence(512);
+    const grad = ctx.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0, '#030713');
+    grad.addColorStop(0.35, '#09142c');
+    grad.addColorStop(0.66, '#1d2451');
+    grad.addColorStop(0.87, '#493950');
+    grad.addColorStop(1, '#18263d');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 480; i++) {
+      ctx.fillStyle = 'rgba(207,221,255,' + (0.12 + rng() * 0.45) + ')';
+      ctx.fillRect(rng() * w, rng() * h * 0.7, 0.6 + rng() * 2, 0.7 + rng() * 1.5);
+    }
+    ctx.save();
+    ctx.scale(1, 0.16);
+    for (let i = 0; i < 24; i++) {
+      const x = rng() * w;
+      const y = (0.55 + rng() * 0.39) * h / 0.16;
+      const mist = ctx.createRadialGradient(x, y, 3, x, y, 120 + rng() * 300);
+      mist.addColorStop(0, '#c18eb822');
+      mist.addColorStop(1, '#c18eb800');
+      ctx.fillStyle = mist;
+      ctx.fillRect(x - 420, y - 420, 840, 840);
+    }
+    ctx.restore();
+  });
+}
+
+const RIVER_WIDTH = 75;
+const RIVER_NEAR_Z = -10.5;
+const RIVER_FAR_Z = -29;
+const WATER_Y = -3.4;
+
+function createRiver(parent) {
+  const rng = randomSequence(716);
+  const lamps = [
+    [-10, 330, 1.6], [-6.1, 323, 0.9], [-3.2, 41, 0.6], [0.7, 189, 0.75],
+    [4.3, 211, 1.12], [8.8, 190, 1.4], [12.7, 38, 1.2], [16.4, 313, 0.8]
+  ];
+  const ripples = Array.from({ length: 1250 }, () => {
+    const lamp = lamps[Math.floor(rng() * lamps.length)];
+    return { lamp, d: rng(), spread: rng() * 2 - 1, phase: rng() * TAU, strength: rng() };
+  });
+  const waterTexture = paintedTexture(1536, 768, (ctx, w, h) => {
+    const grad = ctx.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0, '#282c48');
+    grad.addColorStop(0.24, '#141e37');
+    grad.addColorStop(1, '#060d19');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 2700; i++) {
+      const y = rng() * h;
+      ctx.fillStyle = i % 4 ? '#57729629' : '#92aec935';
+      ctx.fillRect(rng() * w, y, (3 + rng() * 26) * (0.2 + y / h), 1);
+    }
+  });
+
+  const plane = new THREE.PlaneGeometry(RIVER_WIDTH, RIVER_NEAR_Z - RIVER_FAR_Z);
+  const middleZ = (RIVER_NEAR_Z + RIVER_FAR_Z) / 2;
+  placeMesh(parent, plane, unlit(0xffffff, { map: waterTexture }), 0, WATER_Y, middleZ).rotation.x = -Math.PI / 2;
+
+  const highlights = paintedTexture(1024, 512, () => {});
+  const canvas = highlights.image;
+  const ctx = canvas.getContext('2d');
+  placeMesh(parent, plane, unlit(0xffffff, {
+    map: highlights, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending
+  }), 0, WATER_Y + 0.012, middleZ).rotation.x = -Math.PI / 2;
+
+  let lastFrame = -Infinity;
+  return time => {
+    if (time - lastFrame < 1 / 18) return;
+    lastFrame = time;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    for (const { lamp, d, spread, phase, strength } of ripples) {
+      const [worldX, hue, width] = lamp;
+      const y = d * canvas.height;
+      const x = (0.5 + (worldX + spread * width * (0.26 + d * 1.75)) / RIVER_WIDTH) * canvas.width;
+      const wave = Math.sin(time * (1.3 + d * 1.5) + phase);
+      const length = (3 + strength * 12) * (0.33 + d);
+      const opacity = (0.13 + wave * 0.1) * (1 - d * 0.84) * (0.2 + strength);
+      ctx.fillStyle = 'hsla(' + hue + ',88%,64%,' + opacity + ')';
+      ctx.fillRect(x + wave * 3, y, length, 1 + 1.5 * d);
+    }
+    highlights.needsUpdate = true;
+  };
+}
+
+function facadeTexture(seed, hue, columns, rows) {
+  return paintedTexture(256, 512, (ctx, w, h) => {
+    const rng = randomSequence(seed);
+    ctx.fillStyle = '#0a1427';
+    ctx.fillRect(0, 0, w, h);
+    const cellX = w / columns;
+    const cellY = h / rows;
+    for (let row = 0; row < rows; row++) {
+      for (let col = 0; col < columns; col++) {
+        const light = rng();
+        const x = col * cellX;
+        const y = row * cellY;
+        ctx.fillStyle = light < 0.43 ? '#192c48' :
+          'hsl(' + (light > 0.82 ? 42 : hue) + ',68%,' + (16 + light * light * 62) + '%)';
+        ctx.fillRect(x + 3, y + 2, cellX - 5, cellY * 0.55);
+        ctx.fillStyle = '#7595be35';
+        ctx.fillRect(x, y, 1, cellY);
+      }
+    }
+  });
+}
+
+function createSkyline(penthouse) {
+  const sky = createNightSky();
+  placeMesh(penthouse, new THREE.PlaneGeometry(184, 76), unlit(0xffffff, { map: sky }), 0, 16, -78);
+  const room = new THREE.Group();
+  room.scale.y = 0.42;
+  room.position.y = WATER_Y + 1.36 * room.scale.y;
+  penthouse.add(room);
+  const ground = unlit(0x0c1423);
+  box(room, ground, 0, -1.67, -34, 89, 0.55, 10);
+  box(room, unlit(0xdd9d58), 0, -1.32, -29.05, 86, 0.03, 0.14);
+  const shoreLights = new THREE.InstancedMesh(new THREE.BoxGeometry(0.13, 0.075, 0.12), unlit(0xffcc86), 98);
+  const transform = new THREE.Matrix4();
+  for (let i = 0; i < shoreLights.count; i++) {
+    shoreLights.setMatrixAt(i, transform.makeTranslation((i - 49) * 0.69, -1.19, -29.08));
+  }
+  room.add(shoreLights);
+
+  const cyan = unlit(0x7edcff);
+  const blue = unlit(0x649cff);
+  const gold = unlit(0xffc47b);
+  const violet = unlit(0xd759f4);
+  const pink = unlit(0xff6da8);
+  const dark = unlit(0x1f2841);
+  const base = -1.36;
+  const rng = randomSequence(89);
+  const facades = [
+    unlit(0xe2eeff, { map: facadeTexture(100, 205, 8, 39) }),
+    unlit(0xf0deef, { map: facadeTexture(231, 287, 7, 34) }),
+    unlit(0xffe6d4, { map: facadeTexture(582, 31, 10, 42) }),
+    unlit(0xd2e5f4, { map: facadeTexture(911, 214, 10, 49) })
+  ];
+  for (let i = 0; i < 28; i++) {
+    const x = (i - 13.5) * 2.05 + rng() * 0.65;
+    const z = -34 - rng() * 4;
+    const h = 2.7 + rng() * 4.3;
+    const w = 0.72 + rng() * 1.1;
+    const d = 0.8 + rng() * 1.7;
+    box(room, facades[i % facades.length], x, base + h / 2, z, w, h, d);
+    box(room, dark, x, base + h + 0.13, z, w * 0.72, 0.26, d * 0.7);
+    if (i % 2 === 0) {
+      const accent = [gold, cyan, violet, blue][i % 7 % 4];
+      box(room, accent, x, base + h - 0.12, z + d / 2 + 0.03, w, 0.055, 0.05);
+      box(room, accent, x + w * 0.37, base + h * 0.56, z + d / 2 + 0.035, 0.033, h * 0.82, 0.03);
+    }
+  }
+  for (const [x, z, h, w, index] of [[-15.2, -30.1, 5.6, 2.05, 2], [-5.8, -31, 4.1, 1.6, 1],
+    [-2.8, -32, 4.7, 2.2, 2], [1.1, -30.8, 5.1, 1.78, 0], [16.5, -31.2, 6.3, 1.8, 1]]) {
+    box(room, facades[index], x, base + h / 2, z, w, h, 1.5);
+    box(room, [cyan, violet, gold][index], x, base + h, z + 0.76, w, 0.07, 0.065);
+  }
+
+  // Oriental Pearl Tower
+  const pearl = new THREE.Group();
+  pearl.position.set(-10, base, -30);
+  pearl.scale.set(0.42, 1, 0.42);
+  room.add(pearl);
+  const pearlMetal = unlit(0x6c5274);
+  const bloom = paintedTexture(128, 128, (ctx, w, h) => {
+    const g = ctx.createRadialGradient(w / 2, h / 2, w * 0.05, w / 2, h / 2, w / 2);
+    g.addColorStop(0, '#fff4c8');
+    g.addColorStop(0.3, '#ffddacaa');
+    g.addColorStop(1, '#ffae7100');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+  });
+  const addGlow = (parent, x, y, z, scale, color, opacity) => {
+    const glow = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: bloom, color, transparent: true, opacity, depthWrite: false, blending: THREE.AdditiveBlending
+    }));
+    glow.position.set(x, y, z);
+    glow.scale.setScalar(scale);
+    parent.add(glow);
+  };
+  placeMesh(pearl, new THREE.CylinderGeometry(0.2, 0.31, 8.3, 24), pearlMetal, 0, 4.15, 0);
+  for (let i = 0; i < 3; i++) {
+    const a = TAU * i / 3 + Math.PI / 2;
+    beam(pearl, pearlMetal, new THREE.Vector3(Math.cos(a) * 1.48, 0, Math.sin(a) * 1.48),
+      new THREE.Vector3(Math.cos(a) * 0.38, 3.35, Math.sin(a) * 0.38), 0.115);
+  }
+  for (const [y, r] of [[3.45, 1.05], [7.61, 0.65], [8.98, 0.25]]) {
+    const ball = placeMesh(pearl, new THREE.SphereGeometry(r, 32, 20), unlit(0xa81964), 0, y, 0);
+    if (y > 8) ball.scale.y = 1.36;
+    for (const latitude of [-0.48, -0.22, 0.03, 0.29, 0.53]) {
+      const ring = placeMesh(pearl, new THREE.TorusGeometry(r * Math.sqrt(1 - latitude ** 2), r * 0.027, 6, 40),
+        latitude === 0.03 ? pink : unlit(0xe447a2), 0, y + r * latitude, 0);
+      ring.rotation.x = Math.PI / 2;
+    }
+    addGlow(pearl, 0, y, r * 0.78, r * 3.5, 0xff419c, 0.29);
+  }
+  beam(pearl, pink, new THREE.Vector3(0, 8.23, 0), new THREE.Vector3(0, 10.58, 0), 0.039);
+  beam(pearl, violet, new THREE.Vector3(0.22, 4.35, 0.05), new THREE.Vector3(0.21, 7.03, 0.05), 0.024);
+  addGlow(pearl, 0, 10.58, 0, 0.62, 0xff799c, 0.72);
+
+  // Shanghai World Financial Center. The sloping jambs and bridge enclose a real void.
+  const swfc = new THREE.Group();
+  swfc.position.set(4.25, base, -32.1);
+  swfc.scale.set(0.73, 1, 0.73);
+  room.add(swfc);
+  const swfcFacade = unlit(0xc8deff, { map: facadeTexture(314, 218, 9, 76) });
+  const tapered = placeMesh(swfc, new THREE.CylinderGeometry(0.79, 1.44, 8.83, 4, 1, false, Math.PI / 4),
+    swfcFacade, 0, 4.415, 0);
+  tapered.scale.z = 0.86;
+  const crown = new THREE.Shape();
+  crown.moveTo(-0.56, 0);
+  crown.lineTo(0.56, 0);
+  crown.lineTo(0.87, 2.0);
+  crown.lineTo(-0.87, 2.0);
+  crown.closePath();
+  const opening = new THREE.Path();
+  opening.moveTo(-0.32, 0.27);
+  opening.lineTo(-0.57, 1.58);
+  opening.lineTo(0.57, 1.58);
+  opening.lineTo(0.32, 0.27);
+  opening.closePath();
+  crown.holes.push(opening);
+  placeMesh(swfc, new THREE.ExtrudeGeometry(crown, { depth: 0.79, bevelEnabled: false }),
+    unlit(0x3f6e9c), 0, 8.82, -0.39);
+  for (const side of [-1, 1]) {
+    beam(swfc, cyan, new THREE.Vector3(side * 0.33, 9.09, 0.42), new THREE.Vector3(side * 0.58, 10.4, 0.42), 0.027);
+    beam(swfc, blue, new THREE.Vector3(side * 1.02, 0.2, 0.88), new THREE.Vector3(side * 0.55, 8.82, 0.48), 0.027);
+  }
+  box(swfc, cyan, 0, 10.42, 0.41, 1.16, 0.045, 0.055);
+  box(swfc, blue, 0, 10.78, 0.41, 1.68, 0.051, 0.055);
+
+  // The layered, bronze-lit pagoda crown of Jin Mao Tower.
+  const jin = new THREE.Group();
+  jin.position.set(12.7, base, -31.0);
+  jin.scale.set(0.69, 1, 0.69);
+  room.add(jin);
+  const jinFacade = facades[2];
+  for (let i = 0, y = 0; i < 12; i++) {
+    const h = i === 0 ? 3.1 : 0.93 - i * 0.054;
+    const w = 2.12 * Math.pow(0.863, i);
+    box(jin, jinFacade, 0, y + h / 2, 0, w, h, w * 0.76);
+    box(jin, i < 2 ? dark : gold, 0, y + h, 0, w * 1.045, 0.06, w * 0.8);
+    y += h;
+    if (i === 11) {
+      beam(jin, gold, new THREE.Vector3(0, y, 0), new THREE.Vector3(0, y + 1.15, 0), 0.043);
+      addGlow(jin, 0, y + 0.7, 0.05, 1.0, 0xffba67, 0.5);
+    }
+  }
+
+  // Shanghai Tower's twisted envelope and curved exterior lighting.
+  const tower = new THREE.Group();
+  tower.position.set(8.86, base, -34.5);
+  tower.scale.set(0.7, 1, 0.7);
+  room.add(tower);
+  const towerHeight = 12.3;
+  const profile = (u, v, extra = 0) => {
+    const angle = u + v * 1.9;
+    const radius = (1.45 - v * 0.65) * (1 + 0.12 * Math.cos(u * 3)) + extra;
+    return new THREE.Vector3(Math.cos(angle) * radius, v * towerHeight - 0.43 * v ** 12 * Math.cos(u - 0.7),
+      Math.sin(angle) * radius * 0.78);
+  };
+  const pos = [];
+  const uv = [];
+  const indices = [];
+  const segments = 42;
+  const levels = 36;
+  for (let j = 0; j <= levels; j++) {
+    for (let k = 0; k <= segments; k++) {
+      pos.push(...profile(k / segments * TAU, j / levels).toArray());
+      uv.push(k / segments, j / levels);
+      if (j && k) {
+        const end = j * (segments + 1) + k;
+        indices.push(end - segments - 2, end - 1, end, end - segments - 2, end, end - segments - 1);
+      }
+    }
+  }
+  const twisted = new THREE.BufferGeometry();
+  twisted.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  twisted.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  twisted.setIndex(indices);
+  twisted.computeVertexNormals();
+  placeMesh(tower, twisted, unlit(0xcfe5ff, {
+    map: facadeTexture(741, 201, 27, 88), side: THREE.DoubleSide
+  }), 0, 0, 0);
+  for (let i = 0; i < 7; i++) {
+    const points = Array.from({ length: 21 }, (_, j) => profile(i * TAU / 7, j / 20, 0.018));
+    const curve = new THREE.CatmullRomCurve3(points);
+    placeMesh(tower, new THREE.TubeGeometry(curve, 38, i % 2 ? 0.024 : 0.044, 6, false),
+      i % 2 ? blue : cyan, 0, 0, 0);
+  }
+  const crownPoints = Array.from({ length: 42 }, (_, i) => profile(i * TAU / 42, 1));
+  placeMesh(tower, new THREE.TubeGeometry(new THREE.CatmullRomCurve3(crownPoints, true), 64, 0.045, 8, true),
+    cyan, 0, 0, 0);
+  return addGlow;
+}
+
+function createPenthouse() {
+  const room = new THREE.Group();
+  const updateWater = createRiver(room);
+  const addGlow = createSkyline(room);
+  const gold = makeMat(0xc4a077, 0.31, 0.69);
+  const goldEdge = unlit(0xd9ac76);
+  const dark = makeMat(0x24181d, 0.48, 0.24);
+  const wall = makeMat(0x39252a, 0.63);
+  const stone = makeMat(0xc4a398, 0.37, 0.17, { map: createStoneTexture() });
+  const glass = unlit(0x4e7caf, { transparent: true, opacity: 0.065, depthWrite: false, side: THREE.DoubleSide });
+  const glassSheen = paintedTexture(1024, 256, (ctx, w, h) => {
+    const g = ctx.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0, '#ffca895c');
+    g.addColorStop(0.23, '#d8a08215');
+    g.addColorStop(0.42, '#95b5fe00');
+    g.addColorStop(0.75, '#95b5fe00');
+    g.addColorStop(1, '#c2a7a432');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+  });
+
+  const floor = box(room, stone, 0, -0.13, 5.35, 36, 0.25, 31.9);
+  floor.receiveShadow = true;
+  const windowZ = -10.5;
+  const ceilingY = 9.6;
+  const width = 28;
+  const pane = placeMesh(room, new THREE.PlaneGeometry(width, ceilingY), glass, 0, ceilingY / 2, windowZ);
+  pane.renderOrder = 2;
+  const sheen = placeMesh(room, new THREE.PlaneGeometry(width, ceilingY), unlit(0xffffff, {
+    map: glassSheen, transparent: true, opacity: 0.65, depthWrite: false
+  }), 0, ceilingY / 2, windowZ + 0.008);
+  sheen.renderOrder = 3;
+  for (const x of [-14, -10.5, -7, -3.5, 3.5, 7, 10.5, 14]) {
+    box(room, gold, x, ceilingY / 2, windowZ + 0.09, 0.105, ceilingY, 0.18);
+    box(room, goldEdge, x - 0.027, ceilingY / 2, windowZ + 0.19, 0.016, ceilingY, 0.014);
+  }
+  for (const y of [0.09, ceilingY - 0.08]) {
+    box(room, gold, 0, y, windowZ + 0.12, width, 0.17, 0.21);
+  }
+  box(room, dark, 0, ceilingY + 0.1, 2.85, 36, 0.28, 26.75);
+  box(room, goldEdge, 0, ceilingY - 0.1, windowZ + 0.37, 33, 0.045, 0.21);
+
+  for (const side of [-1, 1]) {
+    box(room, wall, side * 16.05, ceilingY / 2, windowZ + 0.3, 4.1, ceilingY, 0.58);
+    for (const x of [side * 13.98, side * 16.1]) {
+      box(room, gold, x, ceilingY / 2, windowZ + 0.29, 0.72, ceilingY, 0.48);
+      for (let j = -4; j <= 4; j++) {
+        placeMesh(room, new THREE.CylinderGeometry(0.045, 0.045, ceilingY - 0.55, 9),
+          gold, x + j * 0.075, ceilingY / 2, windowZ + 0.55);
+      }
+      for (const y of [0.15, ceilingY - 0.15]) {
+        box(room, dark, x, y, windowZ + 0.34, 0.96, 0.27, 0.69);
+      }
+    }
+    box(room, goldEdge, side * 9.8, 0.002, 0.5, 0.032, 0.012, 21.5);
+  }
+
+  // Crystal chandelier and warm reflection across the window header.
+  const warm = unlit(0xffd28e);
+  const crystal = makeMat(0xf3ddc4, 0.18, 0.37, { emissive: 0xcb8b50, emissiveIntensity: 0.34 });
+  const chandelier = new THREE.Group();
+  chandelier.position.set(0, 4.98, 2.20);
+  chandelier.scale.setScalar(0.65);
+  room.add(chandelier);
+  const drops = new THREE.InstancedMesh(new THREE.OctahedronGeometry(1), crystal, 72);
+  const dummy = new THREE.Object3D();
+  let index = 0;
+  for (const [r, y, n] of [[1.42, 0.5, 30], [1.06, 0.15, 24], [0.63, -0.26, 18]]) {
+    const rim = placeMesh(chandelier, new THREE.TorusGeometry(r, 0.027, 9, 60), goldEdge, 0, y, 0);
+    rim.rotation.x = Math.PI / 2;
+    for (let j = 0; j < n; j++) {
+      const a = j * TAU / n;
+      const x = Math.cos(a) * r;
+      const z = Math.sin(a) * r;
+      dummy.position.set(x, y - 0.16 - (j % 3) * 0.055, z);
+      dummy.rotation.y = a;
+      dummy.scale.set(0.065, 0.21 + (j % 3) * 0.048, 0.065);
+      dummy.updateMatrix();
+      drops.setMatrixAt(index++, dummy.matrix);
+      if (!(j % 5)) {
+        placeMesh(chandelier, new THREE.SphereGeometry(0.052, 8, 6), warm, x, y + 0.02, z);
+      }
+    }
+  }
+  chandelier.add(drops);
+  beam(chandelier, gold, new THREE.Vector3(0, 0.5, 0), new THREE.Vector3(0, (ceilingY - chandelier.position.y) / chandelier.scale.y, 0), 0.053);
+  for (let i = 0; i < 4; i++) {
+    const a = i * TAU / 4;
+    beam(chandelier, goldEdge, new THREE.Vector3(0, 1.36, 0),
+      new THREE.Vector3(1.42 * Math.cos(a), 0.5, 1.42 * Math.sin(a)), 0.015);
+  }
+  addGlow(chandelier, 0, 0.26, 0.49, 3.8, 0xffbe72, 0.32);
+  const reflection = new THREE.PointLight(0xffb772, 105, 15, 2);
+  reflection.position.copy(chandelier.position);
+  room.add(reflection);
+  return { room, updateWater };
+}
+
+function ellipsePath(path, rx, rz) {
+  path.absellipse(0, 0, rx, rz, 0, TAU, false);
+  return path;
+}
+
 function createOvalTable(feltTex) {
   const group = new THREE.Group();
+  const walnut = makeMat(0xffffff, 0.32, 0.24, { map: createWalnutTexture() });
+  const gold = makeMat(0xd8b486, 0.30, 0.67);
+  const railLeather = makeMat(0x1d1519, 0.48, 0.06);
+  const wellInterior = makeMat(0x31201b, 0.55, 0.16);
+  const potBase = placeMesh(group, new THREE.CylinderGeometry(1.12, 1.27, 0.56, 64),
+    walnut, 0, 0.28, 0);
+  potBase.scale.x = 2.4;
+  const foot = placeMesh(group, new THREE.CylinderGeometry(1.29, 1.3, 0.055, 64),
+    gold, 0, 0.043, 0);
+  foot.scale.x = 2.4;
 
-  // Warm wood floor plane catching soft shadows
-  const floorGeo = new THREE.CircleGeometry(22, 64);
-  const floorMat = makeMat(0x24192b, 0.88, 0.04);
-  const floor = new THREE.Mesh(floorGeo, floorMat);
-  floor.rotation.x = -Math.PI / 2;
-  floor.position.y = 0;
-  floor.receiveShadow = true;
-  group.add(floor);
+  for (const [height, y, inset, mat] of [[0.28, 0.71, 0.018, walnut], [0.036, 0.647, 0.009, gold]]) {
+    const frame = placeMesh(group, new THREE.CylinderGeometry(1, 1, height, 100), mat, 0, y, 0);
+    frame.scale.set(TABLE_OUTER_RX - inset, 1, TABLE_OUTER_RZ - inset);
+    frame.castShadow = true;
+    frame.receiveShadow = true;
+  }
 
-  // Pedestal base
-  const pedGeo = new THREE.CylinderGeometry(2.2, 2.75, 0.68, 32);
-  const woodDarkMat = makeMat(0x3a1c1a, 0.52, 0.1);
-  const ped = new THREE.Mesh(pedGeo, woodDarkMat);
-  ped.scale.set(1.4, 1, 0.9);
-  ped.position.y = 0.34;
-  ped.castShadow = true;
-  ped.receiveShadow = true;
-  group.add(ped);
+  // Beveled leather bolster with real circular cutouts over the recessed cup wells.
+  const bolster = ellipsePath(new THREE.Shape(), TABLE_OUTER_RX - 0.045, TABLE_OUTER_RZ - 0.045);
+  bolster.holes.push(ellipsePath(new THREE.Path(), TABLE_RX + 0.021, TABLE_RZ + 0.021));
+  const wellPositions = SEAT_ANGLE_TEMPLATES[8].map(a => new THREE.Vector2(
+    Math.cos(a) * (TABLE_RX + 0.234), Math.sin(a) * (TABLE_RZ + 0.234)
+  ));
+  for (const { x, y } of wellPositions) {
+    const hole = new THREE.Path();
+    hole.absarc(x, y, 0.162, 0, TAU, false);
+    bolster.holes.push(hole);
+  }
+  const rail = placeMesh(group, new THREE.ExtrudeGeometry(bolster, {
+    depth: 0.135, bevelEnabled: true, bevelThickness: 0.035, bevelSize: 0.035,
+    bevelSegments: 4, curveSegments: 56
+  }), railLeather, 0, 1.015, 0);
+  rail.rotation.x = Math.PI / 2;
+  rail.castShadow = true;
+  rail.receiveShadow = true;
 
-  // Outer sakura-mahogany oval body
-  const outerGeo = new THREE.CylinderGeometry(1, 1.02, 0.42, 64);
-  const woodRailMat = makeMat(0x632d25, 0.38, 0.14);
-  const outerBody = new THREE.Mesh(outerGeo, woodRailMat);
-  outerBody.scale.set(TABLE_RX + 0.46, 1, TABLE_RZ + 0.46);
-  outerBody.position.y = TABLE_TOP_Y - 0.18;
-  outerBody.castShadow = true;
-  outerBody.receiveShadow = true;
-  group.add(outerBody);
+  const lipGeo = new THREE.RingGeometry(0.11, 0.161, 32);
+  const wellGeo = new THREE.CylinderGeometry(0.11, 0.095, 0.13, 32, 1, true);
+  const baseGeo = new THREE.CircleGeometry(0.111, 32);
+  const inside = makeMat(0x97764f, 0.37, 0.65, { side: THREE.BackSide });
+  for (const { x, y: z } of wellPositions) {
+    placeMesh(group, lipGeo, gold, x, 1.056, z).rotation.x = -Math.PI / 2;
+    placeMesh(group, wellGeo, inside, x, 0.991, z);
+    placeMesh(group, baseGeo, wellInterior, x, 0.927, z).rotation.x = -Math.PI / 2;
+  }
 
-  // Plush rounded mahogany rim (torus stretched to oval)
-  const railGeo = new THREE.TorusGeometry(1, 0.088, 20, 72);
-  const railMesh = new THREE.Mesh(railGeo, makeMat(0x74352c, 0.32, 0.12));
-  railMesh.rotation.x = Math.PI / 2;
-  railMesh.scale.set(TABLE_RX + 0.16, TABLE_RZ + 0.16, 1.45);
-  railMesh.position.y = TABLE_TOP_Y + 0.06;
-  railMesh.castShadow = true;
-  railMesh.receiveShadow = true;
-  group.add(railMesh);
-
-  // Brushed-gold inner trim ring
-  const goldGeo = new THREE.TorusGeometry(1, 0.028, 14, 72);
-  const goldMat = makeMat(0xebc168, 0.24, 0.82);
-  const goldRing = new THREE.Mesh(goldGeo, goldMat);
-  goldRing.rotation.x = Math.PI / 2;
-  goldRing.scale.set(TABLE_RX - 0.24, TABLE_RZ - 0.24, 1.1);
-  goldRing.position.y = TABLE_TOP_Y + 0.04;
-  group.add(goldRing);
-
-  // Emerald-jade velvet felt surface
-  const feltGeo = new THREE.CylinderGeometry(1, 1, 0.08, 64);
-  const feltMat = new THREE.MeshStandardMaterial({
-    map: feltTex,
-    roughness: 0.82,
-    metalness: 0.02
-  });
-  const felt = new THREE.Mesh(feltGeo, feltMat);
-  felt.scale.set(TABLE_RX - 0.22, 1, TABLE_RZ - 0.22);
-  felt.position.y = TABLE_TOP_Y - 0.02;
+  const felt = placeMesh(group, new THREE.CircleGeometry(1, 112),
+    makeMat(0xffffff, 0.88, 0.01, { map: feltTex }), 0, TABLE_TOP_Y, 0);
+  felt.rotation.x = -Math.PI / 2;
+  felt.scale.set(TABLE_RX, TABLE_RZ, 1);
   felt.receiveShadow = true;
-  group.add(felt);
 
-  // Center pot glowing golden ring accent
-  const centerRingGeo = new THREE.RingGeometry(0.95, 1.01, 48);
-  const centerRingMat = new THREE.MeshBasicMaterial({
-    color: 0xf6d586,
-    transparent: true,
-    opacity: 0.35,
+  const edge = placeMesh(group, new THREE.RingGeometry(0.995, 1.004, 112),
+    gold, 0, TABLE_TOP_Y + 0.006, 0);
+  edge.rotation.x = -Math.PI / 2;
+  edge.scale.set(TABLE_RX, TABLE_RZ, 1);
+  return group;
+}
+
+function createCasinoChair() {
+  const root = new THREE.Group();
+  const leather = makeMat(0x302127, 0.46, 0.06);
+  const backLeather = makeMat(0x3b282d, 0.52, 0.06);
+  const stitching = makeMat(0x865c4b, 0.61, 0.12);
+  const metal = makeMat(0xc4a17a, 0.30, 0.72);
+  const cyl = (r1, r2, h, y, material) => placeMesh(root,
+    new THREE.CylinderGeometry(r1, r2, h, 30), material, 0, y, 0);
+  cyl(0.40, 0.49, 0.07, 0.045, metal);
+  cyl(0.21, 0.29, 0.085, 0.12, leather);
+  cyl(0.105, 0.13, 0.34, 0.27, metal);
+  cyl(0.33, 0.26, 0.085, 0.425, metal);
+
+  const cushion = placeMesh(root, new THREE.SphereGeometry(1, 30, 16), leather,
+    0, SEAT_CUSHION_TOP_Y - 0.115, 0.075);
+  cushion.scale.set(0.66, 0.115, 0.56);
+  const welt = placeMesh(root, new THREE.TorusGeometry(1, 0.017, 8, 48), stitching,
+    0, SEAT_CUSHION_TOP_Y - 0.125, 0.075);
+  welt.rotation.x = Math.PI / 2;
+  welt.scale.set(0.645, 0.549, 0.65);
+
+  const back = new THREE.Shape();
+  back.moveTo(-0.48, 0.52);
+  back.quadraticCurveTo(-0.61, 0.79, -0.57, 1.44);
+  back.quadraticCurveTo(-0.58, 1.88, -0.33, 1.94);
+  back.quadraticCurveTo(0, 2.02, 0.33, 1.94);
+  back.quadraticCurveTo(0.58, 1.88, 0.57, 1.44);
+  back.quadraticCurveTo(0.61, 0.79, 0.48, 0.52);
+  back.closePath();
+  const backGeo = new THREE.ExtrudeGeometry(back, {
+    depth: 0.13, bevelEnabled: true, bevelThickness: 0.075, bevelSize: 0.075, bevelSegments: 4
+  });
+  const backVertices = backGeo.attributes.position;
+  // Sides curl toward the sitter. Even the beveled front stays behind local z = -0.53.
+  for (let i = 0; i < backVertices.count; i++) {
+    const x = backVertices.getX(i);
+    const y = backVertices.getY(i);
+    backVertices.setZ(i, backVertices.getZ(i) + x * x * 0.26 - Math.max(0, y - 0.7) * 0.12);
+  }
+  backGeo.computeVertexNormals();
+  placeMesh(root, backGeo, backLeather, 0, 0, -0.86);
+
+  for (const side of [-1, 1]) {
+    const x = side * 0.665;
+    beam(root, metal, new THREE.Vector3(x * 0.84, 0.48, 0.28), new THREE.Vector3(x, 0.94, 0.37), 0.037);
+    beam(root, metal, new THREE.Vector3(x * 0.79, 0.52, -0.48), new THREE.Vector3(x, 0.94, -0.35), 0.035);
+    const pad = placeMesh(root, new THREE.CapsuleGeometry(0.073, 0.66, 7, 12),
+      backLeather, x, 0.98, 0.005);
+    pad.rotation.x = Math.PI / 2;
+    const seam = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(side * 0.38, 0.64, -0.991),
+      new THREE.Vector3(side * 0.55, 1.23, -0.917),
+      new THREE.Vector3(side * 0.49, 1.76, -0.924),
+      new THREE.Vector3(side * 0.30, 1.93, -0.938),
+      new THREE.Vector3(0, 1.96, -0.959)
+    ]);
+    placeMesh(root, new THREE.TubeGeometry(seam, 24, 0.008, 5, false), stitching, 0, 0, 0);
+  }
+  root.traverse(node => {
+    if (!node.isMesh) return;
+    node.castShadow = true;
+    node.receiveShadow = true;
+  });
+  return root;
+}
+
+function createTurnArc() {
+  const texture = paintedTexture(128, 32, (ctx, w, h) => {
+    for (let x = 0; x < w; x++) {
+      const envelope = Math.sin(Math.PI * x / (w - 1)) ** 0.7;
+      for (let y = 0; y < h; y++) {
+        const core = Math.exp(-((y - h / 2) ** 2) / 32);
+        ctx.fillStyle = 'rgba(255,194,94,' + envelope * core + ')';
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+  });
+  const geometry = new THREE.PlaneGeometry(1, 1, 48, 1);
+  const material = unlit(0xffffff, {
+    map: texture, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
     side: THREE.DoubleSide
   });
-  const centerRing = new THREE.Mesh(centerRingGeo, centerRingMat);
-  centerRing.rotation.x = -Math.PI / 2;
-  centerRing.scale.set(1.55, 0.96, 1);
-  centerRing.position.y = TABLE_TOP_Y + 0.025;
-  group.add(centerRing);
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.frustumCulled = false;
+  mesh.visible = false;
+  return mesh;
+}
 
-  return group;
+function aimTurnArc(mesh, angle) {
+  const geometry = mesh.geometry;
+  const points = geometry.attributes.position;
+  const uv = geometry.attributes.uv;
+  for (let i = 0; i < points.count; i++) {
+    const a = angle + (uv.getX(i) - 0.5) * 0.51;
+    const inset = 0.034 + uv.getY(i) * 0.11;
+    points.setXYZ(i, (TABLE_OUTER_RX - inset) * Math.cos(a), 1.059,
+      (TABLE_OUTER_RZ - inset) * Math.sin(a));
+  }
+  points.needsUpdate = true;
 }
 
 // Helper to add kawaii eyes + rosy blush cheeks onto any animal head
@@ -554,15 +1166,6 @@ function createAnimalAvatar(avatarId) {
   const bodyPivot = new THREE.Group();
   root.add(bodyPivot);
 
-  // Cozy cushioned stool base
-  const cushion = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.5, 0.54, 0.18, 24),
-    makeMat(0x4a2a3e, 0.7, 0.05)
-  );
-  cushion.position.y = 0.09;
-  cushion.receiveShadow = true;
-  root.add(cushion);
-
   // Acting turn golden halo ring (hidden unless active)
   const haloMat = new THREE.MeshBasicMaterial({
     color: 0xffd86b,
@@ -572,15 +1175,16 @@ function createAnimalAvatar(avatarId) {
   });
   const halo = new THREE.Mesh(new THREE.RingGeometry(0.58, 0.78, 36), haloMat);
   halo.rotation.x = -Math.PI / 2;
-  halo.position.y = 0.03;
+  halo.position.set(0, (0.016 - SEAT_CUSHION_TOP_Y) / AVATAR_SCALE, -0.18 / AVATAR_SCALE);
   root.add(halo);
 
   const headGroup = new THREE.Group();
   headGroup.position.set(0, 1.08, 0);
   bodyPivot.add(headGroup);
 
-  const armL = new THREE.Mesh(new THREE.CapsuleGeometry(0.1, 0.2, 8, 12), makeMat(0xffffff));
-  const armR = new THREE.Mesh(new THREE.CapsuleGeometry(0.1, 0.2, 8, 12), makeMat(0xffffff));
+  root.scale.setScalar(AVATAR_SCALE);
+  const armL = new THREE.Mesh(new THREE.CapsuleGeometry(0.1, 0.2, 8, 12), null);
+  const armR = new THREE.Mesh(new THREE.CapsuleGeometry(0.1, 0.2, 8, 12), null);
 
   if (type === 'bear') {
     const fur = makeMat(0xa86b42, 0.72);
@@ -830,13 +1434,13 @@ function createAnimalAvatar(avatarId) {
     // Fluffy kitsune tail with white tip
     const tail = new THREE.Mesh(new THREE.SphereGeometry(0.24, 16, 14), orange);
     tail.scale.set(0.85, 1.35, 0.95);
-    tail.position.set(0.22, 0.52, -0.44);
+    tail.position.set(0.27, 0.46, -0.29);
     tail.rotation.x = -0.35;
-    tail.rotation.z = -0.25;
+    tail.rotation.z = -0.42;
     bodyPivot.add(tail);
 
     const tailTip = new THREE.Mesh(new THREE.SphereGeometry(0.16, 14, 12), cream);
-    tailTip.position.set(0.28, 0.76, -0.52);
+    tailTip.position.set(0.39, 0.69, -0.31);
     bodyPivot.add(tailTip);
 
     armL.material = orange;
@@ -935,6 +1539,14 @@ function createAnimalAvatar(avatarId) {
     addKawaiiEyesAndBlush(headGroup, { z: 0.37, eyeX: 0.16, eyeY: 0.05 });
   }
 
+  const pawGeo = new THREE.SphereGeometry(1, 16, 12);
+  const fur = bodyPivot.children.find(node => node.isMesh).material;
+  for (const side of [-1, 1]) {
+    const paw = placeMesh(root, pawGeo, fur, side * 0.2, 0.1, 0.19);
+    paw.scale.set(0.155, 0.1, 0.22);
+    paw.castShadow = true;
+  }
+
   return {
     type,
     root,
@@ -987,6 +1599,20 @@ function createAnimeDealer(dealerId, faceTextures) {
   torso.position.y = 1.24;
   torso.castShadow = true;
   bodyGroup.add(torso);
+
+  const trimGold = makeMat(0xd5ae78, 0.37, 0.53);
+  const satin = makeMat(type === 'sakura' ? 0x661e32 : 0x202736, 0.52, 0.1);
+  for (const side of [-1, 1]) {
+    beam(bodyGroup, satin, new THREE.Vector3(side * 0.20, 1.49, 0.22),
+      new THREE.Vector3(side * 0.065, 1.21, 0.306), 0.045);
+    beam(bodyGroup, trimGold, new THREE.Vector3(side * 0.20, 1.49, 0.258),
+      new THREE.Vector3(side * 0.065, 1.21, 0.341), 0.009);
+  }
+  for (const y of [1.075, 1.145, 1.215]) {
+    placeMesh(bodyGroup, new THREE.SphereGeometry(0.023, 10, 8), trimGold, 0, y, 0.337);
+  }
+  const badge = box(bodyGroup, trimGold, 0.19, 1.37, 0.254, 0.097, 0.039, 0.015);
+  badge.rotation.y = 0.52;
 
   // Outfit-specific details
   if (type === 'miku') {
@@ -1042,6 +1668,9 @@ function createAnimeDealer(dealerId, faceTextures) {
     const hand = new THREE.Mesh(new THREE.SphereGeometry(0.085, 14, 12), skinMat);
     hand.position.set(side * 0.16, -0.44, 0.14);
     pivot.add(hand);
+    const cuff = placeMesh(pivot, new THREE.CylinderGeometry(0.098, 0.094, 0.062, 14),
+      trimGold, side * 0.136, -0.367, 0.113);
+    cuff.rotation.z = side * 0.28;
 
     bodyGroup.add(pivot);
     return pivot;
@@ -1071,15 +1700,14 @@ function createAnimeDealer(dealerId, faceTextures) {
   head.castShadow = true;
   headGroup.add(head);
 
-  // Hair cap (back & crown)
-  const hairCap = new THREE.Mesh(
-    new THREE.SphereGeometry(0.485, 26, 22, 0, Math.PI * 2, 0, Math.PI * 0.62),
-    hairMat
-  );
-  hairCap.position.set(0, 0.04, -0.04);
-  hairCap.rotation.x = -0.26;
+  // Keep the crown above the eyes and extend the hairline only across the back.
+  const hairCap = placeMesh(headGroup, new THREE.SphereGeometry(0.485, 28, 16, 0, TAU, 0, Math.PI * 0.42),
+    hairMat, 0, 0.027, -0.04);
+  hairCap.rotation.x = -0.12;
   hairCap.castShadow = true;
-  headGroup.add(hairCap);
+  const backCap = placeMesh(headGroup, new THREE.SphereGeometry(0.48, 20, 18, Math.PI, Math.PI, 0, Math.PI * 0.67),
+    hairMat, 0, 0.022, -0.058);
+  backCap.castShadow = true;
 
   // Cute anime front bangs (5 sculpted strands)
   for (let i = -2; i <= 2; i++) {
@@ -1191,6 +1819,67 @@ function createAnimeDealer(dealerId, faceTextures) {
   };
 }
 
+function disposeObjects(root, textures = false, resources = new Set()) {
+  root.traverse(node => {
+    if (node.geometry) resources.add(node.geometry);
+    if (node.shadow) resources.add(node.shadow);
+    if (node.isInstancedMesh) resources.add(node);
+    if (!node.material) return;
+    for (const material of [].concat(node.material)) {
+      resources.add(material);
+      if (textures && material.map) resources.add(material.map);
+    }
+  });
+  for (const resource of resources) resource.dispose();
+}
+
+function fitCamera(camera, aspect) {
+  // At 31 degrees objects project along these up and depth axes.
+  const pitch = THREE.MathUtils.degToRad(31);
+  const sin = Math.sin(pitch);
+  const cos = Math.cos(pitch);
+  const halfFov = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  let distance = 12;
+  for (const angles of Object.values(SEAT_ANGLE_TEMPLATES)) {
+    for (const angle of angles) {
+      const x = Math.cos(angle) * (TABLE_OUTER_RX + CHAIR_CLEARANCE);
+      const z = Math.sin(angle) * (TABLE_OUTER_RZ + CHAIR_CLEARANCE);
+      const yaw = Math.atan2(-x, -z);
+      for (const side of [-0.76, 0.76]) {
+        for (const reach of [-1.0, 0.90]) {
+          const edgeX = x + side * Math.cos(yaw) + reach * Math.sin(yaw);
+          const edgeZ = z - side * Math.sin(yaw) + reach * Math.cos(yaw);
+          const depth = 2.9 * sin + edgeZ * cos;
+          distance = Math.max(distance, depth + Math.abs(edgeX) / (0.92 * aspect * halfFov));
+        }
+      }
+    }
+  }
+  // Hold the upper edge of the dealer's accessories at 17.5% from the top.
+  const headY = 2.73;
+  const headZ = DEALER_POS.z - 0.29;
+  const up = cos * headY - sin * headZ;
+  const depth = sin * headY + cos * headZ;
+  const shift = up - 0.65 * halfFov * (distance - depth);
+  camera.aspect = aspect;
+  camera.position.set(0, sin * distance + cos * shift, cos * distance - sin * shift);
+  camera.lookAt(0, cos * shift, -sin * shift);
+  camera.updateProjectionMatrix();
+}
+
+function getDealingOrder(sortedSeats, sbSeat, buttonSeat) {
+  const eligible = sortedSeats.filter(seat => seat.hasCards && !seat.folded);
+  if (!eligible.length) return eligible;
+  const anchor = Number.isFinite(sbSeat) ? sbSeat : buttonSeat;
+  let start = 0;
+  if (Number.isFinite(anchor)) {
+    start = eligible.findIndex(seat => Number.isFinite(sbSeat)
+      ? seat.seatIndex >= anchor : seat.seatIndex > anchor);
+    if (start === -1) start = 0;
+  }
+  return eligible.slice(start).concat(eligible.slice(0, start));
+}
+
 // ------------------------------------------------------------------ main controller
 function createSceneController() {
   let initialized = false;
@@ -1217,11 +1906,15 @@ function createSceneController() {
   let chipGeo = null;
 
   // Scene groups
-  let tableGroup = null;
   let dealerObj = null;
   let currentDealerId = 'miku';
   let dealerPopTimer = 0;
   let dealerWaveTimer = 0;
+  let activeToss = null;
+  let updateWater = null;
+  let turnArc = null;
+  let turnLight = null;
+  let actingRecord = null;
   let dealerCheerTimer = 0;
 
   let seatsGroup = null;
@@ -1233,9 +1926,9 @@ function createSceneController() {
   let ambientMotes = null;
 
   // Dynamic entities
-  const seatRecords = new Map(); // seatIndex -> { avatarObj, avatarType, pos, lookAngle, holeCardsGroup, leanTimer, celebrateTimer, folded, isActing }
-  const boardCardMeshes = []; // up to 5 { mesh, code, flipProgress, flipActive, ringMesh }
-  const flyingCards = []; // { mesh, p0, p1, p2, elapsed, delay, duration, onComplete }
+  const seatRecords = new Map();
+  const boardCardMeshes = [];
+  const flyingCards = [];
   const flyingChips = []; // { mesh, p0, p1, p2, elapsed, delay, duration }
   const particles = []; // { sprite, vel, life, maxLife, baseScale }
 
@@ -1244,16 +1937,10 @@ function createSceneController() {
 
   // ---------------------------------------------------------------- helpers
   function getCardFaceMat(code) {
-    let tex = cardFaceCache.get(code);
-    if (!tex) {
-      tex = createCardFaceTexture(code);
-      cardFaceCache.set(code, tex);
+    if (!cardFaceCache.has(code)) {
+      cardFaceCache.set(code, makeMat(0xffffff, 0.36, 0.04, { map: createCardFaceTexture(code) }));
     }
-    return new THREE.MeshStandardMaterial({
-      map: tex,
-      roughness: 0.36,
-      metalness: 0.04
-    });
+    return cardFaceCache.get(code);
   }
 
   function createCardMesh(code, faceUp) {
@@ -1329,24 +2016,64 @@ function createSceneController() {
     }
   }
 
-  function launchFlyingCard(startPos, endPos, delay, onComplete) {
-    const mesh = createCardMesh(null, false);
-    mesh.position.copy(startPos);
-    mesh.scale.setScalar(0.75);
-    fxGroup.add(mesh);
+  function cardSlot(slot, target) {
+    return target.set(slot === 0 ? -0.228 : 0.228, slot * 0.012, 0);
+  }
 
-    const mid = startPos.clone().lerp(endPos, 0.5);
-    mid.y += 1.45;
-    flyingCards.push({
-      mesh,
-      p0: startPos.clone(),
-      p1: mid,
-      p2: endPos.clone(),
-      elapsed: 0,
-      delay,
-      duration: 0.46,
-      onComplete
-    });
+  function clearDeal() {
+    for (const card of flyingCards) fxGroup.remove(card.mesh);
+    flyingCards.length = 0;
+    activeToss = null;
+  }
+
+  function queueDeal(eligible) {
+    const start = clock.elapsedTime;
+    for (let slot = 0; slot < 2; slot++) {
+      eligible.forEach((seat, index) => {
+        const rec = seatRecords.get(seat.seatIndex);
+        const mesh = createCardMesh(null, true);
+        mesh.visible = false;
+        mesh.scale.setScalar(0.76);
+        fxGroup.add(mesh);
+        flyingCards.push({
+          mesh, rec, seatIndex: seat.seatIndex, slot,
+          launchesAt: start + DEAL_STAGGER * (slot * eligible.length + index),
+          end: new THREE.Vector3()
+        });
+      });
+    }
+  }
+
+  function animateDeal(time) {
+    let remaining = 0;
+    for (const flight of flyingCards) {
+      const { mesh, seatIndex, rec, slot, launchesAt, end } = flight;
+      if (seatRecords.get(seatIndex) !== rec) {
+        fxGroup.remove(mesh);
+        continue;
+      }
+      const elapsed = time - launchesAt;
+      if (elapsed >= 0) {
+        rec.holeCardsGroup.localToWorld(cardSlot(slot, end));
+        if (!mesh.visible) {
+          mesh.visible = true;
+          activeToss = { time: launchesAt, yaw: Math.atan2(end.x, Math.max(0.55, end.z - DEAL_ORIGIN.z)) };
+        }
+        const u = clamp01(elapsed / DEAL_DURATION);
+        const yaw = rec.holeCardsGroup.rotation.y + (slot === 0 ? 0.13 : -0.13);
+        mesh.rotation.set(0.32 * Math.sin(u * Math.PI), yaw + 0.85 * (1 - u), 0);
+        mesh.position.copy(DEAL_ORIGIN).lerp(end, u);
+        mesh.position.y += 2.9 * u * (1 - u);
+        if (u >= 1) {
+          fxGroup.remove(mesh);
+          rec.landedCards = slot + 1;
+          updateSeatHoleCards(rec);
+          continue;
+        }
+      }
+      flyingCards[remaining++] = flight;
+    }
+    flyingCards.length = remaining;
   }
 
   function launchChipArc(startPos, endPos, count = 4, baseDelay = 0) {
@@ -1408,18 +2135,18 @@ function createSceneController() {
     });
   }
 
-  function seatAngleToPos(angle, radiusScale = 1.14) {
+  function seatAngleToPos(angle) {
     return new THREE.Vector3(
-      Math.cos(angle) * (TABLE_RX * radiusScale),
-      0.02,
-      Math.sin(angle) * (TABLE_RZ * radiusScale)
+      Math.cos(angle) * (TABLE_OUTER_RX + CHAIR_CLEARANCE),
+      0,
+      Math.sin(angle) * (TABLE_OUTER_RZ + CHAIR_CLEARANCE)
     );
   }
 
   function seatAngleToCardPos(angle) {
     return new THREE.Vector3(
       Math.cos(angle) * (TABLE_RX * 0.72),
-      TABLE_TOP_Y + 0.035,
+      TABLE_TOP_Y + 0.021,
       Math.sin(angle) * (TABLE_RZ * 0.72)
     );
   }
@@ -1453,101 +2180,68 @@ function createSceneController() {
     return [...set].filter((n) => Number.isFinite(n));
   }
 
-  function setAvatarOpacity(avatarObj, folded) {
-    avatarObj.bodyPivot.traverse((obj) => {
-      if (obj.isMesh && obj.material) {
-        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-        for (const m of mats) {
-          if (!m.userData._origColor) {
-            m.userData._origColor = m.color.clone();
-          }
-          if (folded) {
-            m.transparent = true;
-            m.opacity = 0.52;
-            m.color.copy(m.userData._origColor).lerp(new THREE.Color(0x6d6a78), 0.55);
-          } else {
-            m.opacity = 1;
-            m.transparent = false;
-            m.color.copy(m.userData._origColor);
-          }
-        }
-      }
+  function setAvatarFolded(avatarObj, folded) {
+    const materials = new Set();
+    avatarObj.bodyPivot.traverse(node => {
+      if (node.isMesh) materials.add(node.material);
+    });
+    for (const material of materials) {
+      material.userData.originalColor ??= material.color.clone();
+      material.color.copy(material.userData.originalColor);
+      if (folded) material.color.lerp(new THREE.Color(0x726977), 0.72);
+    }
+  }
+
+  function updateSeatHoleCards(rec) {
+    const seat = rec.latestSeat;
+    const count = seat.hasCards && !seat.folded ? rec.landedCards : 0;
+    const cards = Array.from({ length: count }, (_, slot) => seat.holeCards?.[slot] ?? null);
+    const key = cards.join('|') + ':' + count;
+    if (key === rec.cardKey) return;
+    rec.cardKey = key;
+    rec.holeCardsGroup.clear();
+    cards.forEach((code, slot) => {
+      const mesh = createCardMesh(code, true);
+      mesh.scale.setScalar(0.76);
+      cardSlot(slot, mesh.position);
+      mesh.rotation.y = slot === 0 ? 0.13 : -0.13;
+      rec.holeCardsGroup.add(mesh);
     });
   }
 
-  function updateSeatHoleCards(rec, seat, angle) {
-    while (rec.holeCardsGroup.children.length > 0) {
-      rec.holeCardsGroup.remove(rec.holeCardsGroup.children[0]);
-    }
-    if (!seat || seat.folded || !seat.hasCards) return;
-
-    const cardPos = seatAngleToCardPos(angle);
-    rec.holeCardsGroup.position.copy(cardPos);
-    rec.holeCardsGroup.rotation.y = Math.atan2(-cardPos.x, -cardPos.z);
-
-    const revealed = Array.isArray(seat.holeCards) && seat.holeCards.length > 0;
-    const count = revealed ? seat.holeCards.length : 2;
-    for (let i = 0; i < count; i++) {
-      const code = revealed ? seat.holeCards[i] : null;
-      const mesh = createCardMesh(code, revealed);
-      mesh.scale.setScalar(0.76);
-      mesh.position.set((i - (count - 1) / 2) * 0.42, i * 0.008, 0);
-      mesh.rotation.y = (i - (count - 1) / 2) * -0.14;
-      rec.holeCardsGroup.add(mesh);
-    }
+  function removeBoardCard(item) {
+    boardGroup.remove(item.group);
+    item.ring.geometry.dispose();
+    item.ringMat.dispose();
   }
 
-  function syncBoardCards(board, isNewHand) {
+  function syncBoardCards(board, reset) {
     const cards = Array.isArray(board) ? board.slice(0, 5) : [];
-    if (isNewHand || cards.length < boardCardMeshes.length) {
-      while (boardGroup.children.length > 0) {
-        boardGroup.remove(boardGroup.children[0]);
-      }
+    if (reset || cards.length < boardCardMeshes.length) {
+      boardCardMeshes.forEach(removeBoardCard);
       boardCardMeshes.length = 0;
     }
 
-    const spacing = 0.86;
-    const startX = -((5 - 1) * spacing) / 2;
-
+    let newCards = 0;
     for (let i = 0; i < cards.length; i++) {
       const code = cards[i];
-      if (boardCardMeshes[i] && boardCardMeshes[i].code === code) {
-        continue;
-      }
-      if (boardCardMeshes[i]) {
-        boardGroup.remove(boardCardMeshes[i].group);
-      }
+      if (boardCardMeshes[i]?.code === code) continue;
+      if (boardCardMeshes[i]) removeBoardCard(boardCardMeshes[i]);
 
-      const cardHolder = new THREE.Group();
-      const targetX = startX + i * spacing;
-      cardHolder.position.set(targetX, TABLE_TOP_Y + 0.04, -0.34);
-
+      const group = new THREE.Group();
+      group.position.set((i - 2) * 0.86, TABLE_TOP_Y + 0.027, -0.34);
       const mesh = createCardMesh(code, false);
-      cardHolder.add(mesh);
-
-      // Soft golden landing shimmer ring
-      const ringMat = new THREE.MeshBasicMaterial({
-        color: 0xffe494,
-        transparent: true,
-        opacity: 0,
-        side: THREE.DoubleSide
+      mesh.visible = false;
+      group.add(mesh);
+      const ringMat = unlit(0xffe494, {
+        transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending
       });
-      const ring = new THREE.Mesh(new THREE.RingGeometry(0.32, 0.46, 24), ringMat);
+      const ring = placeMesh(group, new THREE.RingGeometry(0.31, 0.405, 40), ringMat, 0, -0.017, 0);
       ring.rotation.x = -Math.PI / 2;
-      ring.position.y = -0.015;
-      cardHolder.add(ring);
-
-      boardGroup.add(cardHolder);
+      boardGroup.add(group);
       boardCardMeshes[i] = {
-        group: cardHolder,
-        mesh,
-        ring,
-        ringMat,
-        code,
-        flipProgress: 0,
-        flipDelay: (i - (prevSnapshot && prevSnapshot.board ? prevSnapshot.board.length : 0)) * 0.14
+        group, mesh, ring, ringMat, code, flipProgress: 0, flipDelay: newCards++ * 0.19
       };
-      if (boardCardMeshes[i].flipDelay < 0) boardCardMeshes[i].flipDelay = 0;
     }
   }
 
@@ -1581,18 +2275,21 @@ function createSceneController() {
 
     const dt = Math.min(clock.getDelta(), 0.05);
     const t = clock.elapsedTime;
+    updateWater(t);
+    animateDeal(t);
 
     // 1. Anime Dealer animations (idle sway + deal wave + cheer clap + pop-in)
     if (dealerObj) {
       if (dealerPopTimer > 0) {
         dealerPopTimer = Math.max(0, dealerPopTimer - dt);
         const s = easeOutBack(1 - dealerPopTimer / 0.45);
-        dealerObj.root.scale.setScalar(Math.max(0.01, s));
+        dealerObj.root.scale.setScalar(0.93 + Math.min(1.025, s) * 0.07);
       } else {
         dealerObj.root.scale.setScalar(1);
       }
 
       dealerObj.bodyGroup.position.y = Math.sin(t * 2.2) * 0.035;
+      dealerObj.headGroup.rotation.x = -0.24;
       dealerObj.headGroup.rotation.z = Math.sin(t * 1.4) * 0.045;
       dealerObj.headGroup.rotation.y = Math.sin(t * 0.9) * 0.08;
 
@@ -1600,7 +2297,15 @@ function createSceneController() {
         sp.node.rotation.z = sp.baseZ + Math.sin(t * 2.1 + sp.side) * 0.07;
       }
 
-      if (dealerCheerTimer > 0) {
+      const tossAge = activeToss ? t - activeToss.time : Infinity;
+      dealerObj.rightArm.rotation.y = 0;
+      if (tossAge < 0.20) {
+        const extension = Math.pow(1 - tossAge / 0.20, 0.8);
+        dealerObj.rightArm.rotation.set(-0.25 - 1.15 * extension,
+          activeToss.yaw * extension, -0.07 + activeToss.yaw * 0.40 * extension, 'YXZ');
+        dealerObj.leftArm.rotation.set(-0.28, 0, 0.12);
+        dealerObj.headGroup.rotation.y += activeToss.yaw * 0.18 * extension;
+      } else if (dealerCheerTimer > 0) {
         dealerCheerTimer = Math.max(0, dealerCheerTimer - dt);
         const clap = Math.sin(t * 14);
         dealerObj.leftArm.rotation.x = -0.95 + clap * 0.28;
@@ -1631,19 +2336,19 @@ function createSceneController() {
       const hg = rec.avatarObj.headGroup;
 
       // Base gentle breathing
-      let yOffset = Math.sin(t * 2.6 + phase) * 0.032;
+      let yOffset = (1 + Math.sin(t * 2.6 + phase)) * 0.012;
       let leanX = 0;
       let headPitch = 0;
+      hg.rotation.z = Math.sin(t * 1.6 + phase) * 0.04;
 
       if (rec.folded) {
         headPitch = 0.36;
-        yOffset = -0.06;
+        yOffset = 0;
       } else if (rec.celebrateTimer > 0) {
         rec.celebrateTimer = Math.max(0, rec.celebrateTimer - dt);
         yOffset = Math.abs(Math.sin(t * 9.5 + phase)) * 0.38;
         hg.rotation.z = Math.sin(t * 11) * 0.14;
       } else {
-        hg.rotation.z = Math.sin(t * 1.6 + phase) * 0.04;
         if (rec.isActing) {
           yOffset = Math.abs(Math.sin(t * 5.2)) * 0.16;
         }
@@ -1651,7 +2356,7 @@ function createSceneController() {
 
       if (rec.leanTimer > 0) {
         rec.leanTimer = Math.max(0, rec.leanTimer - dt);
-        leanX = Math.sin((rec.leanTimer / 0.65) * Math.PI) * 0.32;
+        leanX = Math.sin((rec.leanTimer / 0.65) * Math.PI) * 0.205;
       }
 
       bp.position.y = yOffset;
@@ -1667,6 +2372,12 @@ function createSceneController() {
       }
     }
 
+    if (actingRecord) {
+      const pulse = 0.7 + 0.28 * Math.sin(t * 5.5);
+      turnArc.material.opacity = pulse;
+      turnLight.intensity = 1.65 * pulse;
+    }
+
     // 3. Board cards flip & shimmer landing
     for (const item of boardCardMeshes) {
       if (!item || item.flipProgress >= 1) continue;
@@ -1674,7 +2385,8 @@ function createSceneController() {
         item.flipDelay -= dt;
         continue;
       }
-      item.flipProgress = Math.min(1, item.flipProgress + dt * 2.15);
+      item.mesh.visible = true;
+      item.flipProgress = Math.min(1, item.flipProgress + dt * 2.45);
       const p = easeOutCubic(item.flipProgress);
       item.mesh.rotation.z = Math.PI * (1 - p);
       item.mesh.position.y = Math.sin(p * Math.PI) * 0.42;
@@ -1691,32 +2403,7 @@ function createSceneController() {
       }
     }
 
-    // 4. Flying dealt cards along parabolic Bezier curves
-    for (let i = flyingCards.length - 1; i >= 0; i--) {
-      const fc = flyingCards[i];
-      if (fc.delay > 0) {
-        fc.delay -= dt;
-        fc.mesh.visible = false;
-        continue;
-      }
-      fc.mesh.visible = true;
-      fc.elapsed += dt;
-      const u = easeInOutQuad(fc.elapsed / fc.duration);
-      const inv = 1 - u;
-      fc.mesh.position.set(
-        inv * inv * fc.p0.x + 2 * inv * u * fc.p1.x + u * u * fc.p2.x,
-        inv * inv * fc.p0.y + 2 * inv * u * fc.p1.y + u * u * fc.p2.y,
-        inv * inv * fc.p0.z + 2 * inv * u * fc.p1.z + u * u * fc.p2.z
-      );
-      fc.mesh.rotation.y = u * Math.PI * 2;
-      if (fc.elapsed >= fc.duration) {
-        fxGroup.remove(fc.mesh);
-        if (typeof fc.onComplete === 'function') fc.onComplete();
-        flyingCards.splice(i, 1);
-      }
-    }
-
-    // 5. Flying betting & payout chips
+    // Flying betting and payout chips
     for (let i = flyingChips.length - 1; i >= 0; i--) {
       const ch = flyingChips[i];
       if (ch.delay > 0) {
@@ -1739,7 +2426,7 @@ function createSceneController() {
       }
     }
 
-    // 6. Starburst particles
+    // Starburst particles
     for (let i = particles.length - 1; i >= 0; i--) {
       const pt = particles[i];
       pt.life += dt;
@@ -1756,7 +2443,7 @@ function createSceneController() {
       pt.sprite.scale.setScalar(pt.baseScale * (1 - u * 0.45));
     }
 
-    // 7. Gentle drifting ambient motes
+    // Ambient motes
     if (ambientMotes) {
       ambientMotes.rotation.y = t * 0.035;
       ambientMotes.position.y = Math.sin(t * 0.45) * 0.18;
@@ -1811,42 +2498,33 @@ function createSceneController() {
     container.appendChild(renderer.domElement);
 
     scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x1f1726);
-    scene.fog = new THREE.FogExp2(0x1f1726, 0.022);
-
+    scene.background = new THREE.Color(0x0a101d);
+    scene.environment = createRoomReflections();
+    scene.environmentIntensity = 0.65;
     const w = Math.max(container.clientWidth || 960, 1);
     const h = Math.max(container.clientHeight || 540, 1);
-    camera = new THREE.PerspectiveCamera(38, w / h, 0.1, 80);
-    // ~42° golden tabletop俯视视角
-    camera.position.set(0, 9.7, 10.7);
-    camera.lookAt(0, 0.38, -0.35);
+    camera = new THREE.PerspectiveCamera(54, w / h, 0.1, 180);
+    fitCamera(camera, w / h);
     renderer.setSize(w, h, false);
 
-    // Warm Mahjong-Soul kawaii lighting rig
-    const hemi = new THREE.HemisphereLight(0xfff4e6, 0x3b2640, 0.96);
+    const hemi = new THREE.HemisphereLight(0xffecda, 0x57404e, 1.6);
     scene.add(hemi);
-
-    const keyLight = new THREE.DirectionalLight(0xfff0d6, 1.38);
-    keyLight.position.set(4.5, 13.5, 7.5);
+    const keyLight = new THREE.DirectionalLight(0xffebcb, 2.1);
+    keyLight.position.set(-4.5, 8.5, 6);
     keyLight.castShadow = true;
-    keyLight.shadow.mapSize.width = 2048;
-    keyLight.shadow.mapSize.height = 2048;
-    keyLight.shadow.camera.near = 2;
-    keyLight.shadow.camera.far = 30;
-    keyLight.shadow.camera.left = -9;
-    keyLight.shadow.camera.right = 9;
-    keyLight.shadow.camera.top = 9;
-    keyLight.shadow.camera.bottom = -9;
-    keyLight.shadow.bias = -0.0005;
+    keyLight.shadow.mapSize.set(2048, 2048);
+    Object.assign(keyLight.shadow.camera, { near: 1, far: 25, left: -9, right: 9, top: 8, bottom: -8 });
+    keyLight.shadow.camera.updateProjectionMatrix();
+    keyLight.shadow.normalBias = 0.022;
     scene.add(keyLight);
 
-    const sakuraRim = new THREE.PointLight(0xffb5d8, 0.85, 22);
-    sakuraRim.position.set(-4.5, 5.2, -6.5);
-    scene.add(sakuraRim);
-
-    const goldOverhead = new THREE.PointLight(0xffe09c, 0.65, 18);
-    goldOverhead.position.set(0, 5.8, 0.6);
-    scene.add(goldOverhead);
+    const dealerFill = new THREE.SpotLight(0xffdabe, 45, 11, 0.43, 0.7, 2);
+    dealerFill.position.set(0.95, 3.2, -0.92);
+    dealerFill.target.position.set(0, 1.64, DEALER_POS.z);
+    scene.add(dealerFill, dealerFill.target);
+    const blueRim = new THREE.DirectionalLight(0x809dff, 1.0);
+    blueRim.position.set(3, 4, -8);
+    scene.add(blueRim);
 
     // Procedural shared textures & geometries
     feltTex = createFeltTexture();
@@ -1870,8 +2548,11 @@ function createSceneController() {
     initChipMaterials();
 
     // Build table & scene layers
-    tableGroup = createOvalTable(feltTex);
-    scene.add(tableGroup);
+    const penthouse = createPenthouse();
+    updateWater = penthouse.updateWater;
+    turnArc = createTurnArc();
+    turnLight = new THREE.PointLight(0xffb845, 0, 2.4, 2);
+    scene.add(penthouse.room, createOvalTable(feltTex), turnArc, turnLight);
 
     seatsGroup = new THREE.Group();
     cardsGroup = new THREE.Group();
@@ -1921,15 +2602,7 @@ function createSceneController() {
 
     if (dealerObj && dealerObj.root) {
       scene.remove(dealerObj.root);
-      dealerObj.root.traverse((obj) => {
-        if (obj.geometry && typeof obj.geometry.dispose === 'function') obj.geometry.dispose();
-        if (obj.material) {
-          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-          for (const m of mats) {
-            if (typeof m.dispose === 'function') m.dispose();
-          }
-        }
-      });
+      disposeObjects(dealerObj.root);
     }
     dealerObj = createAnimeDealer(nextId, dealerFaceTextures);
     dealerObj.root.position.copy(DEALER_POS);
@@ -1955,121 +2628,114 @@ function createSceneController() {
       ? [...sorted.slice(viewerPos), ...sorted.slice(0, viewerPos)]
       : sorted;
 
-    const count = Math.max(2, Math.min(8, ordered.length || 2));
+    const count = Math.max(2, Math.min(8, ordered.length));
     const angles = SEAT_ANGLE_TEMPLATES[count] || SEAT_ANGLE_TEMPLATES[8];
 
-    const isNewHand = !!(
-      view.handId &&
-      view.phase !== 'waiting' &&
-      (!prevSnapshot || prevSnapshot.handId !== view.handId)
-    );
-    const prevBoardLen = prevSnapshot && Array.isArray(prevSnapshot.board) ? prevSnapshot.board.length : 0;
+    const handChanged = prevSnapshot?.handId !== view.handId;
+    const idle = view.phase === 'waiting' || view.phase === 'hand_over';
+    const wasIdle = prevSnapshot && ['waiting', 'hand_over'].includes(prevSnapshot.phase);
+    const startingDeal = !idle && (wasIdle || (handChanged && view.phase === 'preflop'));
+    const dealOrder = startingDeal ? getDealingOrder(sorted, view.sbSeat, view.buttonSeat) : [];
+    const dealSeats = new Set(dealOrder.map(seat => seat.seatIndex));
+    const prevBoardLen = prevSnapshot?.board.length ?? 0;
     const curBoardLen = Array.isArray(view.board) ? view.board.length : 0;
-    const boardAdvanced = !isNewHand && curBoardLen > prevBoardLen;
 
-    const activeSeatIds = new Set(ordered.map((s) => s.seatIndex));
+    if (handChanged || startingDeal || view.phase === 'waiting') clearDeal();
+    if (handChanged || startingDeal) {
+      for (const chip of flyingChips) fxGroup.remove(chip.mesh);
+      flyingChips.length = 0;
+      dealerCheerTimer = 0;
+      dealerWaveTimer = 0;
+    }
 
-    // Remove vacated seats
-    for (const [seatIdx, rec] of seatRecords.entries()) {
-      if (!activeSeatIds.has(seatIdx)) {
-        seatsGroup.remove(rec.avatarObj.root);
-        cardsGroup.remove(rec.holeCardsGroup);
-        seatRecords.delete(seatIdx);
-      }
+    const activeSeatIds = new Set(ordered.map(seat => seat.seatIndex));
+    for (const [seatIndex, rec] of seatRecords) {
+      if (activeSeatIds.has(seatIndex)) continue;
+      seatsGroup.remove(rec.chair);
+      disposeObjects(rec.chair);
+      cardsGroup.remove(rec.holeCardsGroup);
+      seatRecords.delete(seatIndex);
     }
 
     const potCenter = new THREE.Vector3(0, TABLE_TOP_Y + 0.12, 0.85);
-    const dealerHandOrigin = DEALER_POS.clone().add(new THREE.Vector3(0, 1.35, 0.45));
+    dealerButtonMesh.visible = false;
+    actingRecord = null;
 
-    // Sync each occupied seat
-    ordered.forEach((seat, idx) => {
-      const angle = angles[idx] !== undefined ? angles[idx] : (Math.PI * 0.5 + (idx / count) * Math.PI * 2);
+    ordered.slice(0, 8).forEach((seat, idx) => {
+      const angle = angles[idx];
       const avatarType = AVATAR_TYPES.includes(seat.avatar)
-        ? seat.avatar
-        : AVATAR_TYPES[seat.seatIndex % AVATAR_TYPES.length];
-
+        ? seat.avatar : AVATAR_TYPES[seat.seatIndex % AVATAR_TYPES.length];
       let rec = seatRecords.get(seat.seatIndex);
-      if (!rec || rec.avatarType !== avatarType) {
-        if (rec) {
-          seatsGroup.remove(rec.avatarObj.root);
-          cardsGroup.remove(rec.holeCardsGroup);
-        }
-        const avatarObj = createAnimalAvatar(avatarType);
+      if (!rec) {
+        const chair = createCasinoChair();
         const holeCardsGroup = new THREE.Group();
-        seatsGroup.add(avatarObj.root);
+        seatsGroup.add(chair);
         cardsGroup.add(holeCardsGroup);
-        rec = {
-          avatarObj,
-          avatarType,
-          holeCardsGroup,
-          leanTimer: 0,
-          celebrateTimer: 0,
-          folded: false,
-          isActing: false,
-          angle
-        };
+        rec = { chair, holeCardsGroup, leanTimer: 0, celebrateTimer: 0, landedCards: 2 };
         seatRecords.set(seat.seatIndex, rec);
+      }
+      if (rec.avatarObj?.type !== avatarType) {
+        if (rec.avatarObj) {
+          rec.chair.remove(rec.avatarObj.root);
+          disposeObjects(rec.avatarObj.root);
+        }
+        rec.avatarObj = createAnimalAvatar(avatarType);
+        rec.avatarObj.root.position.set(0, SEAT_CUSHION_TOP_Y, 0.18);
+        rec.chair.add(rec.avatarObj.root);
+        rec.folded = false;
+      }
+      if (handChanged || startingDeal || view.phase === 'waiting') {
+        rec.landedCards = dealSeats.has(seat.seatIndex) ? 0 : 2;
+        rec.leanTimer = 0;
+        rec.celebrateTimer = 0;
       }
 
       rec.angle = angle;
       rec.latestSeat = seat;
-      const pos = seatAngleToPos(angle, idx === 0 ? 1.16 : 1.13);
-      rec.avatarObj.root.position.copy(pos);
-      rec.avatarObj.root.rotation.y = Math.atan2(-pos.x, -pos.z);
+      const pos = seatAngleToPos(angle);
+      rec.chair.position.copy(pos);
+      rec.chair.rotation.y = Math.atan2(-pos.x, -pos.z);
+      rec.holeCardsGroup.position.copy(seatAngleToCardPos(angle));
+      rec.holeCardsGroup.rotation.y = Math.atan2(pos.x, pos.z);
+      rec.isActing = !idle && !seat.folded && view.actingSeat === seat.seatIndex;
+      if (rec.isActing) actingRecord = rec;
 
-      const isActing = view.actingSeat === seat.seatIndex && view.phase !== 'waiting' && view.phase !== 'hand_over';
-      rec.isActing = isActing;
-
-      const wasFolded = rec.folded;
-      rec.folded = !!seat.folded;
-      if (rec.folded !== wasFolded) {
-        setAvatarOpacity(rec.avatarObj, rec.folded);
+      if (rec.folded !== !!seat.folded) {
+        rec.folded = !!seat.folded;
+        setAvatarFolded(rec.avatarObj, rec.folded);
       }
-
-      // Detect betting / raising action -> lean forward + fly chips to pot
-      const prevSeat = prevSnapshot && prevSnapshot.seatsByIdx ? prevSnapshot.seatsByIdx.get(seat.seatIndex) : null;
-      if (!isNewHand && prevSeat) {
-        const prevCommit = Number(prevSeat.totalCommitted ?? prevSeat.streetBet ?? 0);
-        const curCommit = Number(seat.totalCommitted ?? seat.streetBet ?? 0);
-        const diff = curCommit - prevCommit;
+      const prevSeat = prevSnapshot?.seatsByIdx.get(seat.seatIndex);
+      if (!handChanged && !startingDeal && prevSeat) {
+        const diff = Number(seat.totalCommitted ?? seat.streetBet ?? 0) -
+          Number(prevSeat.totalCommitted ?? prevSeat.streetBet ?? 0);
         if (diff > 0) {
           rec.leanTimer = 0.65;
           const chipCount = Math.max(2, Math.min(6, Math.ceil(diff / 40)));
-          const chipOrigin = seatAngleToCardPos(angle).add(new THREE.Vector3(0, 0.08, 0));
-          launchChipArc(chipOrigin, potCenter, chipCount, 0);
+          const origin = seatAngleToCardPos(angle);
+          origin.y += 0.095;
+          launchChipArc(origin, potCenter, chipCount);
         }
       }
 
-      // Update hole cards (on new hand, fly cards from dealer first!)
-      if (isNewHand && seat.hasCards && !seat.folded) {
-        while (rec.holeCardsGroup.children.length > 0) {
-          rec.holeCardsGroup.remove(rec.holeCardsGroup.children[0]);
-        }
-        const target = seatAngleToCardPos(angle);
-        launchFlyingCard(dealerHandOrigin, target, idx * 0.09, null);
-        launchFlyingCard(dealerHandOrigin, target, idx * 0.09 + 0.14, () => {
-          if (initialized && seatRecords.get(seat.seatIndex) === rec) {
-            updateSeatHoleCards(rec, rec.latestSeat || seat, rec.angle);
-          }
-        });
-      } else {
-        updateSeatHoleCards(rec, seat, angle);
-      }
-
-      // Position dealer button puck
+      updateSeatHoleCards(rec);
       if (seat.isButton || view.buttonSeat === seat.seatIndex) {
         dealerButtonMesh.visible = true;
         dealerButtonMesh.position.copy(seatAngleToButtonPos(angle));
       }
     });
 
-    if (isNewHand || boardAdvanced) {
-      dealerWaveTimer = 0.85;
+    turnArc.visible = !!actingRecord;
+    turnLight.intensity = 0;
+    if (actingRecord) {
+      aimTurnArc(turnArc, actingRecord.angle);
+      const { angle } = actingRecord;
+      turnLight.position.set((TABLE_RX - 0.07) * Math.cos(angle), 1.42, (TABLE_RZ - 0.07) * Math.sin(angle));
     }
+    if (startingDeal) queueDeal(dealOrder);
+    if (curBoardLen > (handChanged ? 0 : prevBoardLen)) dealerWaveTimer = 0.85;
 
-    // Sync community cards & pot stacks
-    syncBoardCards(view.board, isNewHand);
-    rebuildPotChips(view.pot);
+    syncBoardCards(view.board, handChanged || startingDeal);
+    if (prevSnapshot?.pot !== view.pot && !view.settlement) rebuildPotChips(view.pot);
 
     // Settlement celebration: winner jumps + golden starburst + pot chips stream to winners
     const curSettlementKey = view.settlement ? `${view.handId}:${view.settlement.reason || 'end'}` : null;
@@ -2078,11 +2744,12 @@ function createSceneController() {
       const winners = extractWinnerSeats(view.settlement);
       if (winners.length > 0) {
         dealerCheerTimer = 2.5;
+        potGroup.clear();
         winners.forEach((wSeat, wIdx) => {
           const rec = seatRecords.get(wSeat);
           if (!rec) return;
           rec.celebrateTimer = 3.0;
-          const seatWorld = rec.avatarObj.root.position.clone().add(new THREE.Vector3(0, 1.35, 0));
+          const seatWorld = rec.avatarObj.root.localToWorld(new THREE.Vector3(0, 1.35, 0));
           spawnSparkles(seatWorld, 26, 0xffe07a, 3.0);
           const chipTarget = seatAngleToCardPos(rec.angle);
           launchChipArc(potCenter, chipTarget, 6, wIdx * 0.14);
@@ -2113,8 +2780,7 @@ function createSceneController() {
     if (!initialized || !container || !renderer || !camera) return;
     const w = Math.max(container.clientWidth || 1, 1);
     const h = Math.max(container.clientHeight || 1, 1);
-    camera.aspect = w / h;
-    camera.updateProjectionMatrix();
+    fitCamera(camera, w / h);
     renderer.setSize(w, h, false);
   }
 
@@ -2133,33 +2799,22 @@ function createSceneController() {
     }
 
     if (scene) {
-      scene.traverse((obj) => {
-        if (obj.geometry && typeof obj.geometry.dispose === 'function') {
-          obj.geometry.dispose();
+      const resources = new Set([
+        feltTex, cardBackTex, starTex, dealerBtnTex, cardGeo, cardEdgeMat, cardBackMat, chipGeo,
+        scene.environment, ...Object.values(dealerFaceTextures)
+      ]);
+      for (const material of cardFaceCache.values()) resources.add(material).add(material.map);
+      for (const { mats } of chipMatBank) {
+        for (const material of mats) {
+          resources.add(material);
+          if (material.map) resources.add(material.map);
         }
-        if (obj.material) {
-          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-          for (const m of mats) {
-            if (m.map && typeof m.map.dispose === 'function') m.map.dispose();
-            if (typeof m.dispose === 'function') m.dispose();
-          }
-        }
-      });
-    }
-
-    for (const tex of cardFaceCache.values()) {
-      tex.dispose();
+      }
+      disposeObjects(scene, true, resources);
     }
     cardFaceCache.clear();
-
-    if (feltTex) { feltTex.dispose(); feltTex = null; }
-    if (cardBackTex) { cardBackTex.dispose(); cardBackTex = null; }
-    if (starTex) { starTex.dispose(); starTex = null; }
-    if (dealerBtnTex) { dealerBtnTex.dispose(); dealerBtnTex = null; }
-    if (dealerFaceTextures) {
-      Object.values(dealerFaceTextures).forEach((t) => t.dispose());
-      dealerFaceTextures = null;
-    }
+    feltTex = cardBackTex = starTex = dealerBtnTex = dealerFaceTextures = null;
+    cardGeo = cardEdgeMat = cardBackMat = chipGeo = chipMatBank = null;
 
     if (renderer) {
       renderer.dispose();
@@ -2175,7 +2830,10 @@ function createSceneController() {
     flyingChips.length = 0;
     particles.length = 0;
     prevSnapshot = null;
-    dealerObj = null;
+    dealerObj = activeToss = actingRecord = null;
+    turnArc = turnLight = ambientMotes = updateWater = null;
+    seatsGroup = cardsGroup = boardGroup = potGroup = fxGroup = dealerButtonMesh = null;
+    clock = null;
     scene = null;
     camera = null;
     container = null;
