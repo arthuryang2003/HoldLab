@@ -28,6 +28,41 @@ test('sample view: my turn, call button reads 跟注 20', () => {
   assert.equal(s.opponents.length, 1);
 });
 
+test('quick bet and raise popover targets use 3 BB preflop and pot fractions otherwise', () => {
+  const legalActions = {
+    canRaise: true,
+    minTargetStreetBet: 40,
+    maxTargetStreetBet: 400,
+    callAmount: 10,
+    myStreetBet: 10
+  };
+  const legacyTargets = [
+    { id: 'third', label: '1/3 池', target: 47 },
+    { id: 'half', label: '半池', target: 60 },
+    { id: 'two_thirds', label: '2/3 池', target: 73 },
+    { id: 'pot', label: '满池', target: 100 },
+    { id: 'allin', label: '全下', target: 400 }
+  ];
+  const preflopTargets = [
+    { id: 'three_bb', label: '3 大盲', target: 60 },
+    ...legacyTargets.slice(2)
+  ];
+  for (const computeTargets of [protocol.computeQuickBetTargets, L.computeRaisePopoverTargets]) {
+    assert.deepEqual(computeTargets(legalActions, 70, 20), legacyTargets);
+    assert.deepEqual(computeTargets(legalActions, 70, 20, { phase: 'flop', bigBlind: 20 }), legacyTargets);
+    assert.deepEqual(computeTargets(legalActions, 70, 20, { phase: 'preflop', bigBlind: 20 }), preflopTargets);
+    assert.deepEqual(computeTargets(legalActions, 70, 20, { phase: 'preflop', bigBlind: 0 }), preflopTargets);
+    assert.deepEqual(computeTargets(legalActions, 70, 20, { phase: 'preflop', bigBlind: '25.5' }), [
+      { id: 'three_bb', label: '3 大盲', target: 77 },
+      ...legacyTargets.slice(1)
+    ]);
+    assert.deepEqual(computeTargets(legalActions, 70, 20, { phase: 'preflop', bigBlind: 10 }), legacyTargets.slice(1));
+    assert.deepEqual(computeTargets({ ...legalActions, maxTargetStreetBet: 60 }, 70, 20, { phase: 'preflop' }), [
+      { id: 'allin', label: '全下', target: 60 }
+    ]);
+  }
+});
+
 test('pot odds: pot 120, call 40 -> 3∶1 / 25.0%', () => {
   assert.equal(L.potOddsTextFor(120, 40), '底池赔率 3∶1 · 所需权益 25.0%');
   const v = clone(SAMPLE_RAISE_80_VIEW);

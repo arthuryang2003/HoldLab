@@ -74,8 +74,8 @@
     return { value, preview: protocol.computeBetPreview(legalActions, value) };
   }
 
-  function computeRaisePopoverTargets(legalActions, pot, currentBet) {
-    return protocol.computeQuickBetTargets(legalActions, pot, currentBet);
+  function computeRaisePopoverTargets(legalActions, pot, currentBet, options) {
+    return protocol.computeQuickBetTargets(legalActions, pot, currentBet, options);
   }
 
   function seatName(view, seatIndex) {
