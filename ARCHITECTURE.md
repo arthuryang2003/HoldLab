@@ -24,10 +24,11 @@
 
 | 事项 | 当前实现 |
 | --- | --- |
-| 桌面框架与打包 | Electron（`contextIsolation: true`、`sandbox: true`、`nodeIntegration: false`，严格 CSP `default-src 'self'`），通过 `electron-builder --win portable` 打出单一便携版 `dist/HoldLab.exe`。 |
-| 通信协议与房间服务 | 房主主进程通过 IPC 按需启动 `src/server/roomServer.js`（Node.js + `ws` WebSocket，默认端口 `37890`，占用时顺延）。邀请地址格式为 `IP:PORT/ROOMCODE`，重连口令格式为 `IP:PORT/ROOMCODE#playerToken`。 |
-| 跨模块动作与视图契约 | `src/shared/protocol.js` 统一定义消息类型、`SeatView`、`computePotOdds`、`computeBetPreview` 与 `computeQuickBetTargets`。加注/下注统一提交本轮目标总额 `targetStreetBet` 并携带唯一 `actionId` 保证重连幂等；服务端按座位过滤下发 `SeatView`（仅下发本座位底牌或摊牌亮牌）。 |
-| 牌局引擎 | `src/engine/`（`deck.js`、`evaluator.js`、`game.js`）纯函数/确定性实现双人桌按钮位与盲注、翻前/翻后顺序、合法动作范围、弃牌收池、全下自动发牌、平分底池与摊牌比牌。 |
+| 桌面框架与打包 | Electron（`contextIsolation: true`、`sandbox: true`、`nodeIntegration: false`，严格 CSP `default-src 'self'`），引入本地 `three`（Three.js）渲染 3D 牌桌、3D 动物角色与 3D 二次元荷官，通过 `electron-builder --win portable` 打出单一便携版 `dist/HoldLab.exe`。 |
+| 通信协议与房间服务 | 房主主进程通过 IPC 按需启动 `src/server/roomServer.js`（Node.js + `ws` WebSocket，默认端口 `37890`，占用时顺延），支持 2–8 人桌与 AI 补位（`aiCount`、`aiDifficulty`、`dealerAvatar`、`avatar`）。邀请地址格式为 `IP:PORT/ROOMCODE`，重连口令格式为 `IP:PORT/ROOMCODE#playerToken`。 |
+| 跨模块动作与视图契约 | `src/shared/protocol.js` 统一定义消息类型、`SeatView`（含 `isAI`、`aiDifficulty`、`avatar`、`stats` 与 `dealerAvatar`）、`computePotOdds`、`computeBetPreview` 与 `computeQuickBetTargets`。加注/下注统一提交本轮目标总额 `targetStreetBet` 并携带唯一 `actionId` 保证重连幂等；服务端按座位过滤下发 `SeatView`。 |
+| AI 决策与玩家标签 | `src/engine/ai.js` 实现入门/标准/进阶三档 AI 决策器（仅读取自身底牌、公共牌与合法动作，经由服务端带节拍延时自动提交）；客户端支持给任意座位打打牌类型标签（TAG/LAG/跟注站/岩石/疯狂）并持久化到 `localStorage`，同时展示服务端累计的 VPIP/PFR/面对下注弃牌统计。 |
+| 牌局引擎 | `src/engine/`（`deck.js`、`evaluator.js`、`game.js`）纯函数/确定性实现 2–8 人桌盲注与行动顺序、合法动作范围、弃牌收池、全下自动发牌、主/边池与平分底池结算。 |
 
 ## 待定的技术选择
 
