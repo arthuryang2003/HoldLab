@@ -311,6 +311,7 @@
 
     dealerAvatar: DEALER_LIST[0].id,
     scene3dReady: false,
+    scene3dWebgl: false,
     scene3dRetryTimer: null,
     scene3dRetries: 0,
 
@@ -428,7 +429,7 @@
     clear3DRetry();
     if (!state.scene3dReady) {
       try {
-        api.init(el.scene3dMount);
+        state.scene3dWebgl = api.init(el.scene3dMount)?.webgl === true;
         state.scene3dReady = true;
         if (typeof api.setDealer === 'function' && state.dealerAvatar) {
           api.setDealer(state.dealerAvatar);
@@ -439,6 +440,7 @@
         if (typeof api.resize === 'function') {
           api.resize();
         }
+        syncStageAnchors();
       } catch (err) {
         window.__holdlabErrors.push(`HoldLab3D.init: ${err && err.message ? err.message : err}`);
         return false;
@@ -485,6 +487,7 @@
         /* ignore */
       }
     }
+    syncStageAnchors();
   }
 
   function dispose3D() {
@@ -499,6 +502,167 @@
       }
     }
     state.scene3dReady = false;
+    state.scene3dWebgl = false;
+    el.stageWrap.classList.remove('webgl-active');
+  }
+
+  function visibleAnchor(point) {
+    return point?.visible && Number.isFinite(point.x) && Number.isFinite(point.y);
+  }
+
+  function clampCenter(value, size, start, end) {
+    const half = size / 2;
+    if (end - start < size) return (start + end) / 2;
+    return Math.max(start + half, Math.min(end - half, value));
+  }
+
+  function stageBounds(element, stage) {
+    if (!element.offsetWidth || !element.offsetHeight) return null;
+    const rect = element.getBoundingClientRect();
+    return {
+      left: rect.left - stage.left, right: rect.right - stage.left,
+      top: rect.top - stage.top, bottom: rect.bottom - stage.top
+    };
+  }
+
+  function placeOpponent(slot, point, area, obstacles) {
+    const gap = 8;
+    const halfWidth = slot.offsetWidth / 2;
+    const halfHeight = slot.offsetHeight / 2;
+    const xs = [point.x];
+    const ys = [point.y];
+    for (const { left, right, top, bottom } of obstacles) {
+      xs.push(left - halfWidth - gap, right + halfWidth + gap);
+      ys.push(top - halfHeight - gap, bottom + halfHeight + gap);
+    }
+
+    let best;
+    let bestOverlap = Infinity;
+    let bestDistance = Infinity;
+    for (const xCandidate of xs) {
+      const x = clampCenter(xCandidate, 2 * halfWidth, gap, area.width - gap);
+      for (const yCandidate of ys) {
+        const y = clampCenter(yCandidate, 2 * halfHeight, area.top, area.bottom);
+        let overlap = 0;
+        for (const box of obstacles) {
+          const dx = Math.min(x + halfWidth + gap, box.right) - Math.max(x - halfWidth - gap, box.left);
+          const dy = Math.min(y + halfHeight + gap, box.bottom) - Math.max(y - halfHeight - gap, box.top);
+          overlap += Math.max(0, dx) * Math.max(0, dy) * (box.weight ?? 1);
+        }
+        const distance = (x - point.x) ** 2 + (y - point.y) ** 2;
+        if (overlap < bestOverlap || (overlap === bestOverlap && distance < bestDistance)) {
+          best = { x, y };
+          bestOverlap = overlap;
+          bestDistance = distance;
+        }
+      }
+    }
+    slot.style.setProperty('--seat-x', `${best.x}px`);
+    slot.style.setProperty('--seat-y', `${best.y}px`);
+    obstacles.push({
+      left: best.x - halfWidth, right: best.x + halfWidth,
+      top: best.y - halfHeight, bottom: best.y + halfHeight
+    });
+  }
+
+  function layoutStageActions(width, height, edge, handBounds) {
+    const bar = el.actionBar;
+    if (bar.hidden) return null;
+
+    let bottom = edge;
+    if (handBounds && width - edge - bar.offsetWidth < handBounds.right + edge &&
+        height - edge > handBounds.top - edge && height - edge - bar.offsetHeight < handBounds.bottom + edge) {
+      bottom = height - handBounds.top + edge;
+    }
+    bar.style.setProperty('--action-bottom', `${bottom}px`);
+
+    const barTop = height - bottom - bar.offsetHeight;
+    const popover = el.raisePopover;
+    let raiseBottomY = barTop - 9;
+    if (!popover.hidden && handBounds && width - edge - popover.offsetWidth < handBounds.right + edge) {
+      raiseBottomY = Math.min(raiseBottomY, handBounds.top - edge);
+    }
+    bar.style.setProperty('--raise-bottom', `${height - bottom - raiseBottomY}px`);
+    bar.style.setProperty('--raise-max-height', `${Math.max(0, raiseBottomY - edge)}px`);
+
+    return {
+      left: width - edge - bar.offsetWidth, right: width,
+      top: barTop, bottom: height - bottom
+    };
+  }
+
+  function syncStageAnchors() {
+    const stageWrap = el.stageWrap;
+    const width = stageWrap.clientWidth;
+    const height = stageWrap.clientHeight;
+    if (!width || !height) return;
+
+    let anchors;
+    try {
+      anchors = window.HoldLab3D?.getAnchors?.();
+    } catch (_) {
+      // An unavailable projection leaves the percentage layout usable.
+    }
+    const webgl = state.scene3dWebgl || anchors?.webgl === true;
+    stageWrap.classList.toggle('webgl-active', webgl);
+    if (anchors?.webgl !== true) anchors = null;
+
+    const stage = stageWrap.getBoundingClientRect();
+    const edge = 8;
+    const phase = stageBounds(el.phaseLabel.parentElement, stage);
+    const top = Math.max(edge, (phase?.bottom ?? 0) + edge);
+    const pot = el.pot;
+    const dealerPot = anchors?.dealerPot;
+    if (visibleAnchor(dealerPot)) {
+      const x = clampCenter(dealerPot.x, pot.offsetWidth, edge, width - edge);
+      const y = clampCenter(dealerPot.y, pot.offsetHeight, edge, height - edge);
+      pot.style.setProperty('--pot-x', `${x}px`);
+      pot.style.setProperty('--pot-y', `${y}px`);
+    } else {
+      pot.style.removeProperty('--pot-x');
+      pot.style.removeProperty('--pot-y');
+    }
+
+    const mySeat = el.mySeat;
+    const myEdge = anchors?.myEdge;
+    const cards = mySeat.querySelector('.cards');
+    const cardsOffset = cards ? cards.offsetLeft + cards.offsetWidth / 2 - mySeat.offsetWidth / 2 : 0;
+    const ownX = clampCenter((visibleAnchor(myEdge) ? myEdge.x : width / 2) - cardsOffset,
+      mySeat.offsetWidth, edge, width - edge);
+    mySeat.style.setProperty('--my-x', `${ownX}px`);
+    if (visibleAnchor(myEdge)) {
+      const y = clampCenter(myEdge.y, mySeat.offsetHeight, top, height - 14);
+      mySeat.style.setProperty('--my-bottom', `${height - y - mySeat.offsetHeight / 2}px`);
+    } else {
+      mySeat.style.removeProperty('--my-bottom');
+    }
+
+    const ownBounds = stageBounds(mySeat, stage);
+    const handBounds = cards ? stageBounds(cards, stage) : ownBounds;
+    const actionEdge = parseFloat(getComputedStyle(stageWrap).getPropertyValue('--overlay-edge')) || edge;
+    const actionBounds = layoutStageActions(width, height, actionEdge, handBounds);
+    const potBounds = stageBounds(pot, stage);
+    const obstacles = [stageBounds(el.coachPanel, stage), stageBounds(el.board, stage),
+      ownBounds, actionBounds, potBounds].filter(Boolean).map(box => ({ ...box, weight: 8 }));
+    if (webgl && potBounds) {
+      // Keep the central strip above the chips clear for the dealer.
+      const dealerX = (potBounds.left + potBounds.right) / 2;
+      const dealerHalfWidth = Math.min(55, width * 0.09);
+      obstacles.push({ left: dealerX - dealerHalfWidth, right: dealerX + dealerHalfWidth,
+        top, bottom: potBounds.top, weight: 4 });
+    }
+
+    const slots = Array.from(el.opponents.children);
+    const positions = logic.getOpponentArcPositions(slots.length);
+    const area = { width, top, bottom: height - edge };
+    slots.forEach((slot, index) => {
+      const anchor = anchors?.seats?.[slot.dataset.seatIndex];
+      const position = positions[index];
+      const point = visibleAnchor(anchor)
+        ? { x: anchor.x + (anchor.x < width / 2 ? -18 : 18), y: anchor.y + 12 }
+        : { x: width * position.left / 100, y: height * position.top / 100 };
+      placeOpponent(slot, point, area, obstacles);
+    });
   }
 
   // ------------------------------------------------------------------ lobby pickers init
@@ -774,7 +938,7 @@
     }
 
     if (isMe) {
-      const leftBlock = createEl('div', 'seat-identity');
+      const leftBlock = createEl('div', 'seat-identity my-plaque');
       leftBlock.appendChild(topRow);
       if (metaRow.childNodes.length) leftBlock.appendChild(metaRow);
       card.appendChild(leftBlock);
@@ -805,6 +969,7 @@
   }
 
   function setRaiseOpen(open, restoreFocus = false) {
+    const changed = state.raiseOpen !== open;
     state.raiseOpen = open;
     setOverlayOpen(el.raisePopover, open);
     el.btnOpenRaise.setAttribute('aria-expanded', String(open));
@@ -814,6 +979,7 @@
       }
       state.jarPointer = null;
     }
+    if (changed) syncStageAnchors();
     if (restoreFocus) el.btnOpenRaise.focus();
   }
 
@@ -1142,6 +1308,7 @@
     el.btnCoachToggle.setAttribute('aria-pressed', String(open));
     setOverlayOpen(el.coachPanel, open);
     renderCoachPanel(state.view);
+    syncStageAnchors();
   }
 
   function renderSettlementContent(container, settlement) {
@@ -1267,22 +1434,16 @@
 
     renderBoard(view);
 
-    // Opponents arranged around 3D stage arc
     clearChildren(el.opponents);
     if (derived.opponents.length > 0) {
-      const positions = logic.getOpponentArcPositions(derived.opponents.length);
-      derived.opponents.forEach((opp, idx) => {
+      derived.opponents.forEach(opp => {
         const slot = createEl('div', 'opponent-slot');
-        const pos = positions[idx] || positions[0];
-        slot.style.setProperty('--seat-x', `${pos.left}%`);
-        slot.classList.toggle('coach-side', pos.left < 40 && pos.top >= 25);
-        slot.style.top = `${pos.top}%`;
+        slot.dataset.seatIndex = opp.seatIndex;
         slot.appendChild(renderSeatCard(opp, view, false));
         el.opponents.appendChild(slot);
       });
     } else if (view) {
       const slot = createEl('div', 'opponent-slot');
-      slot.style.top = '20%';
       slot.appendChild(createEl('div', 'seat-card empty-wait', '等待好友入座…'));
       el.opponents.appendChild(slot);
     }
@@ -1296,6 +1457,7 @@
     renderCoachPanel(view);
     renderSettlementAndSidebar(view, derived);
     sync3DView(view);
+    syncStageAnchors();
   }
 
   // ------------------------------------------------------------------ Player Tag Modal
@@ -1784,7 +1946,10 @@
   if (el.btnToggleSidebar && el.tableScreen) {
     el.btnToggleSidebar.addEventListener('click', () => {
       el.tableScreen.classList.toggle('sidebar-collapsed');
-      setTimeout(resize3D, 220);
+      resize3D();
+    });
+    el.tableScreen.addEventListener('transitionend', event => {
+      if (event.target === el.tableScreen && event.propertyName === 'grid-template-columns') resize3D();
     });
   }
 
@@ -1850,6 +2015,13 @@
   window.addEventListener('resize', () => {
     if (state.mode === 'online') resize3D();
   });
+
+  if (typeof ResizeObserver === 'function') {
+    new ResizeObserver(() => {
+      if (state.mode === 'online') resize3D();
+    }).observe(el.stageWrap);
+    new ResizeObserver(() => syncStageAnchors()).observe(el.coachPanel);
+  }
 
   showScreen('lobby');
 })();
