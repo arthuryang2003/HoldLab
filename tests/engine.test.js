@@ -800,3 +800,31 @@ test('blind-multiple betting: 10/20 blinds reject non-multiples unless short-sta
   assert.equal(act(shortEngine, 0, ACTION_TYPES.RAISE, 43).ok, true);
   assert.equal(shortEngine.seats[0].allIn, true);
 });
+
+test('getSeatView exposes live myHandStrength preflop and postflop without leaking opponent cards', () => {
+  // Seat 0 (SB/BTN) gets Ks Kh, Seat 1 (BB) gets Ah Qc, board Kc 7h Ad -> 8d -> 2c
+  const deck = stackedDeck(['Ks', 'Kh', 'Ah', 'Qc', 'Kc', '7h', 'Ad', '8d', '2c']);
+  const engine = new PokerEngine(
+    { smallBlind: 10, bigBlind: 20, startingStack: 2000, maxSeats: 2 },
+    { deckFactory: () => deck }
+  );
+  engine.addPlayer(0, { nickname: 'A', isHost: true });
+  engine.addPlayer(1, { nickname: 'B' });
+  assert.equal(engine.startHand().ok, true);
+
+  const pre0 = engine.getSeatView(0);
+  const pre1 = engine.getSeatView(1);
+  assert.deepEqual(pre0.myHandStrength, { category: 1, handName: '一对', detail: '一对 K' });
+  assert.deepEqual(pre1.myHandStrength, { category: 0, handName: '高牌', detail: '高牌 A' });
+  assert.equal(pre0.seats[1].holeCards, null);
+
+  assert.equal(act(engine, 0, ACTION_TYPES.CALL).ok, true);
+  assert.equal(act(engine, 1, ACTION_TYPES.CHECK).ok, true);
+
+  const flop0 = engine.getSeatView(0);
+  const flop1 = engine.getSeatView(1);
+  assert.equal(flop0.myHandStrength.handName, '三条');
+  assert.equal(flop0.myHandStrength.detail, '三条 K');
+  assert.equal(flop1.myHandStrength.handName, '一对');
+  assert.equal(flop1.myHandStrength.detail, '一对 A');
+});

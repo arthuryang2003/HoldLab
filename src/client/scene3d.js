@@ -3521,12 +3521,19 @@ function createSceneController() {
       headPos.y = 2.82;
       const headPt = projectToContainer(headPos);
 
+      const betPos = seatAngleToBetPos(rec.angle);
+      betPos.y = TABLE_TOP_Y + 0.16;
+      const betPt = projectToContainer(betPos);
+
       seats[seatIndex] = {
         x: basePt.x,
         y: basePt.y,
         visible: basePt.visible,
         headX: headPt.x,
-        headY: headPt.y
+        headY: headPt.y,
+        betX: betPt.x,
+        betY: betPt.y,
+        betVisible: betPt.visible
       };
     }
     const potAnchor = DEALER_POT_POS.clone();

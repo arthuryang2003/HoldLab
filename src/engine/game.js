@@ -32,6 +32,46 @@ function normalizeDifficulty(raw, fallback = 'standard') {
   return typeof raw === 'string' && VALID_DIFFICULTY_IDS.has(raw) ? raw : fallback;
 }
 
+const RANK_CHARS = '23456789TJQKA';
+
+function rankVal(card) {
+  return RANK_CHARS.indexOf(String(card || '')[0]?.toUpperCase()) + 2;
+}
+
+function rankLabel(val) {
+  if (val === 14) return 'A';
+  if (val === 13) return 'K';
+  if (val === 12) return 'Q';
+  if (val === 11) return 'J';
+  if (val === 10) return '10';
+  return String(val);
+}
+
+function describeCurrentHand(holeCards, board) {
+  if (!Array.isArray(holeCards) || holeCards.length < 2) return null;
+  if (!Array.isArray(board) || board.length < 3) {
+    const r1 = rankVal(holeCards[0]);
+    const r2 = rankVal(holeCards[1]);
+    if (r1 < 2 || r2 < 2) return null;
+    if (r1 === r2) {
+      return { category: 1, handName: '一对', detail: `一对 ${rankLabel(r1)}` };
+    }
+    return { category: 0, handName: '高牌', detail: `高牌 ${rankLabel(Math.max(r1, r2))}` };
+  }
+  const res = evaluateHand([...holeCards, ...board]);
+  const s = res.score || [];
+  let detail = res.handName;
+  if (res.category === 0) detail = `高牌 ${rankLabel(s[1])}`;
+  else if (res.category === 1) detail = `一对 ${rankLabel(s[1])}`;
+  else if (res.category === 2) detail = `两对 ${rankLabel(s[1])}/${rankLabel(s[2])}`;
+  else if (res.category === 3) detail = `三条 ${rankLabel(s[1])}`;
+  else if (res.category === 4) detail = `顺子 ${rankLabel(s[1])}高`;
+  else if (res.category === 5) detail = `同花 ${rankLabel(s[1])}高`;
+  else if (res.category === 6) detail = '葫芦';
+  else if (res.category === 7) detail = `四条 ${rankLabel(s[1])}`;
+  return { category: res.category, handName: res.handName, detail };
+}
+
 function fmtCards(cards) {
   return cards.map((c) => protocol.formatCard(c).display).join(' ');
 }
@@ -701,6 +741,9 @@ class PokerEngine {
         raiseLevel: p.raiseLevel
       };
     });
+    const viewerHoleCards = this.seats[viewerSeat] && this.seats[viewerSeat].inHand
+      ? this.seats[viewerSeat].holeCards
+      : null;
     const view = {
       roomId: meta.roomId ?? null,
       roomCode: meta.roomCode ?? null,
@@ -720,6 +763,7 @@ class PokerEngine {
       minRaiseIncrement: this.minRaiseIncrement,
       board: this.board.slice(),
       viewerSeat,
+      myHandStrength: describeCurrentHand(viewerHoleCards, this.board),
       seats,
       legalActions: this.computeLegalActions(viewerSeat),
       settlement: this.settlement ? clone(this.settlement) : null,

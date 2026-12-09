@@ -227,6 +227,7 @@
 
     stageWrap: $('stage-wrap'),
     scene3dMount: $('scene3d-mount'),
+    tableBadges: $('table-badges'),
     opponents: $('opponents'),
     phaseLabel: $('phase-label'),
     turnText: $('turn-text'),
@@ -676,6 +677,22 @@
       }
       return box;
     });
+    if (el.tableBadges) {
+      el.tableBadges.hidden = !webgl;
+      if (webgl) {
+        for (const badge of el.tableBadges.children) {
+          const anchor = anchors?.seats?.[badge.dataset.seatIndex];
+          const ok = anchor && anchor.betVisible !== false && Number.isFinite(anchor.betX) && Number.isFinite(anchor.betY);
+          badge.hidden = !ok;
+          if (ok) {
+            const bx = clampCenter(anchor.betX, badge.offsetWidth, edge, width - edge);
+            const by = clampCenter(anchor.betY, badge.offsetHeight, top, height - edge);
+            badge.style.setProperty('--badge-x', `${bx}px`);
+            badge.style.setProperty('--badge-y', `${by}px`);
+          }
+        }
+      }
+    }
     if (!el.coachPanel.hidden) {
       const coachWidth = ownBounds ? ownBounds.left - actionEdge - edge : Infinity;
       const liftCoach = coachWidth < 120;
@@ -960,6 +977,7 @@
     }
 
     if (isMe) {
+      const cardsCol = createEl('div', 'my-cards-col');
       const cardsWrap = createEl('div', 'cards');
       if (holeCards?.length) {
         for (const c of holeCards) {
@@ -969,7 +987,11 @@
         cardsWrap.appendChild(renderCard(null, true));
         cardsWrap.appendChild(renderCard(null, true));
       }
-      if (cardsWrap.childNodes.length) card.appendChild(cardsWrap);
+      if (cardsWrap.childNodes.length) cardsCol.appendChild(cardsWrap);
+      if (view?.myHandStrength?.detail && !seat.folded) {
+        cardsCol.appendChild(createEl('div', 'my-hand-strength', view.myHandStrength.detail));
+      }
+      if (cardsCol.childNodes.length) card.appendChild(cardsCol);
     } else if (revealed && holeCards?.length) {
       const headCards = createEl('div', 'cards is-revealed showdown-head-cards');
       for (const c of holeCards) {
@@ -979,6 +1001,51 @@
     }
 
     return card;
+  }
+
+  function renderTableBadges(view) {
+    if (!el.tableBadges) return;
+    clearChildren(el.tableBadges);
+    if (!view || !Array.isArray(view.seats)) return;
+    const isBetting = view.phase && view.phase !== protocol.PHASES.WAITING && view.phase !== protocol.PHASES.HAND_OVER;
+    for (const seat of view.seats) {
+      if (!seat) continue;
+      const action = logic.describeSeatAction(seat);
+      const raw = String(seat.lastAction || '').trim();
+      let text = '';
+      let kind = '';
+      if (seat.folded) {
+        text = '弃牌';
+        kind = 'fold';
+      } else if (seat.lastActionType === 'blind' || raw.startsWith('小盲') || raw.startsWith('大盲')) {
+        if (seat.streetBet > 0) {
+          const prefix = raw.startsWith('小盲') ? '小盲' : raw.startsWith('大盲') ? '大盲' : '盲注';
+          text = `${prefix} ${seat.streetBet}`;
+          kind = 'blind';
+        }
+      } else if (seat.lastActionType === 'check' || raw === '过牌') {
+        if (isBetting) {
+          text = '✓ 过牌';
+          kind = 'check';
+        }
+      } else if (seat.allIn && seat.streetBet > 0) {
+        text = `全下 ${seat.streetBet}`;
+        kind = 'allin';
+      } else if (action.type === 'raise' && seat.streetBet > 0) {
+        text = `${action.isReRaise ? '再加注' : '加注'} ${seat.streetBet}`;
+        kind = action.isReRaise ? 'reraise' : 'raise';
+      } else if (action.type === 'bet' && seat.streetBet > 0) {
+        text = `下注 ${seat.streetBet}`;
+        kind = 'bet';
+      } else if (action.type === 'call' && seat.streetBet > 0) {
+        text = `跟注 ${seat.streetBet}`;
+        kind = 'call';
+      }
+      if (!text) continue;
+      const badge = createEl('div', `table-action-badge kind-${kind}`, text);
+      badge.dataset.seatIndex = String(seat.seatIndex);
+      el.tableBadges.appendChild(badge);
+    }
   }
 
   function renderBoard(view) {
@@ -1542,6 +1609,7 @@
     renderActionBar(view, derived);
     renderCoachPanel(view);
     renderSettlementAndSidebar(view, derived);
+    renderTableBadges(view);
     sync3DView(view);
     syncStageAnchors();
   }
