@@ -1,19 +1,22 @@
 # 德州扑克好友教学桌 · 开发进度
 
-更新于 2026-12-09。产品需求和牌例见 [PROJECT.md](PROJECT.md)，技术方案和待定选择见 [ARCHITECTURE.md](ARCHITECTURE.md)。
+更新于 2026-12-10。产品需求和牌例见 [PROJECT.md](PROJECT.md)，技术方案和待定选择见 [ARCHITECTURE.md](ARCHITECTURE.md)。
 
 ## 当前进度
 
-已完成里程碑 1（双人局域网联机原型与单一 Windows 便携版 EXE）的全部代码实现、自动化测试与打包：
+已完成 **v0.2（3D 雀魂风萌系 AI 对局桌 + 玩家打牌类型标签）** 升级，并重新构建便携版 Windows EXE：
 
+- **v0.2 新增能力**：
+  - **直接与 AI 实战开打（取消静态示例牌局）**：大厅主入口「AI 实战练习桌」可自由选择 AI 数量（1–7 名 AI，即 2–8 人桌）、AI 难度（入门/标准/进阶）、己方动物形象与 3D 荷官形象，一键开桌即自动发牌，每手结束后点「再来一手」无限连续打牌。
+  - **3D 雀魂风萌系牌桌与动画**：本地打包 `Three.js`（`src/client/vendor/` + `src/client/scene3d.js`，零外链符合 CSP），支持 6 种 Q 版 3D 动物玩家形象（布偶熊、波波鲨、毛球狮、招财柴、九尾狐、团子兔）、3 位可实时切换的 3D 二次元荷官（苍音·双马尾歌姬风 / 樱咲·和服少女风 / 白雪·猫耳女仆风），以及弧线发牌、公共牌翻转、筹码飞入底池、赢牌收池与动作气泡动画。
+  - **对手打牌类型标签系统**：点击任意对手名片可打上紧凶 TAG / 松凶 LAG / 跟注站 / 岩石紧弱 / 疯狂浪打 / 娱乐玩家等徽章并记录自定义备注（本地持久化），同时展示本桌实时统计（手数、VPIP 入池率、PFR 翻前加注率、面对下注弃牌次数）。
 - **可运行入口**：
-  - 开发模式：`npm start`（本机双实例联调可用 `npx electron . --user-data=host` 与 `npx electron . --user-data=guest`）
-  - 便携版 Windows EXE：`dist/HoldLab.exe`（约 105.2 MB，由 `npm run build:win` 构建）
+  - 开发模式：`npm start`
+  - 便携版 Windows EXE：`dist/HoldLab.exe`（由 `npm run build:win` 构建）
 - **本轮实测记录（Windows 11 / Node v22.22.1 / Electron 45.6.2）**：
-  - `npm test`：**28/28 通过**（`tests/client-logic.test.js` 9 项 + `tests/engine.test.js` 11 项 + `tests/server.test.js` 8 项），覆盖固定牌序弃牌收池、完整四街摊牌结算、平分底池、全下自动发牌、跨模块「已投 20、加注到 80（再投入 60）」验收牌例、座位底牌隐私隔离以及断线重连防重复扣款。
-  - `npx electron . --smoke-test`：**通过（`SMOKE_OK`，退出码 0）**，验证 Electron 窗口无渲染报错、preload 桥接正常、示例牌桌输入 `80` 后实时预览「加注到 80」「再投入 60」「跟注 20」。
-  - `npm run build:win`：**通过（退出码 0）**，产出 `dist/HoldLab.exe` 及 `dist/win-unpacked/HoldLab.exe`（`--smoke-test` 退出码 0）。
-- **验证状态标注**：自动化联机与重连测试、本机 Electron 冒烟测试已测；**本机人工双窗口可视化手测与双台 Windows 电脑局域网实测待做**。
+  - `npm test`：**34/34 通过**（`tests/ai.test.js` 6 项 + `tests/client-logic.test.js` 9 项 + `tests/engine.test.js` 11 项 + `tests/server.test.js` 8 项），覆盖三档 AI 合法性与风格差异、4 人全下边池与统计、1 人类 + 5 AI 6 人桌连续多手对局与实时切换荷官。
+  - `npx electron . --smoke-test`：**通过（`SMOKE_OK`，退出码 0）**，验证一键 AI 开桌、3D 场景挂载（`window.HoldLab3D`）、多 AI 对手渲染、实时切换荷官（`sakura`）与零渲染报错。
+- **验证状态标注**：自动化 AI 多人全流程测试与 Electron 3D 实机冒烟已测；**人工打开 `dist/HoldLab.exe` 体验 3D 视觉手感、动画节奏与两台 Windows 电脑局域网联机实测待做**。
 
 已按组合数核过一组可用于验收的数字。拿到 8♠ 7♠ 时，翻牌直接成黑桃同花为 165 / 19,600，显示 **0.8%**。截至河牌成黑桃同花为 135,597 / 2,118,760，显示 **6.4%**。实现教学面板后应从正常发牌流程重放这手牌，检查显示是否随公共牌更新。
 

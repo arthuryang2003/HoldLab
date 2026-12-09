@@ -88,19 +88,34 @@ function runSmoke(win) {
     setTimeout(async () => {
       try {
         const res = await wc.executeJavaScript(`(async () => {
-          const btn = document.getElementById('btn-sample');
-          if (!btn) return { ok: false, detail: 'no sample button' };
+          const btn = document.getElementById('btn-ai-start');
+          if (!btn) return { ok: false, detail: 'no #btn-ai-start button' };
           btn.click();
-          await new Promise((r) => setTimeout(r, 300));
-          const input = document.getElementById('bet-input');
-          if (input) { input.value = '80'; input.dispatchEvent(new Event('input', { bubbles: true })); }
-          await new Promise((r) => setTimeout(r, 200));
+          let ready = false;
+          for (let i = 0; i < 40; i++) {
+            await new Promise((r) => setTimeout(r, 150));
+            const tbl = document.getElementById('table-screen');
+            const opp = document.getElementById('opponents');
+            if (tbl && !tbl.classList.contains('hidden') && opp && opp.children.length >= 2) {
+              ready = true;
+              break;
+            }
+          }
+          const dealerSel = document.getElementById('dealer-select');
+          if (dealerSel) {
+            dealerSel.value = 'sakura';
+            dealerSel.dispatchEvent(new Event('change', { bubbles: true }));
+          }
+          await new Promise((r) => setTimeout(r, 250));
+          const oppCount = (document.getElementById('opponents') || {}).children?.length || 0;
+          const has3d = !!window.HoldLab3D;
+          const hasMount = !!document.getElementById('scene3d-mount');
           const text = document.body.innerText;
           return {
-            ok: text.includes('加注到') && text.includes('加注到 80') && text.includes('再投入 60') && text.includes('跟注 20'),
+            ok: ready && has3d && hasMount && oppCount >= 2 && text.includes('底池'),
             hasBridge: !!window.holdlab,
             pageErrors: (window.__holdlabErrors || []).slice(),
-            detail: text.slice(0, 200)
+            detail: { ready, has3d, hasMount, oppCount, sample: text.slice(0, 180) }
           };
         })()`);
         clearTimeout(timer);
