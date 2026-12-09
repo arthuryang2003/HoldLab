@@ -540,6 +540,7 @@ class PokerEngine {
       canRaise,
       minTargetStreetBet: canBet || canRaise ? minTarget : 0,
       maxTargetStreetBet: canBet || canRaise ? maxTarget : 0,
+      betUnit: Math.max(1, this.config.smallBlind || 1),
       myStreetBet: p.streetBet,
       myStack: p.stack,
       potOdds: protocol.computePotOdds(this.potTotal(), callAmount)
@@ -593,6 +594,13 @@ class PokerEngine {
           return fail(
             ERROR_CODES.BAD_AMOUNT,
             `金额需在 ${legal.minTargetStreetBet} 到 ${legal.maxTargetStreetBet} 之间`
+          );
+        }
+        const betUnit = Math.max(1, legal.betUnit || this.config.smallBlind || 1);
+        if (target !== legal.maxTargetStreetBet && target % betUnit !== 0) {
+          return fail(
+            ERROR_CODES.BAD_AMOUNT,
+            `金额须为最小盲注单位（${betUnit}）的整数倍，或全下 ${legal.maxTargetStreetBet}`
           );
         }
         const add = target - p.streetBet;

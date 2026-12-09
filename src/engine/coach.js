@@ -337,8 +337,18 @@ function preflopSpot(view, player, legal) {
 }
 
 function aggressiveAction(legal, size, freqPct) {
-  const targetStreetBet = Math.min(legal.maxTargetStreetBet,
-    Math.max(legal.minTargetStreetBet, Math.round(size)));
+  const unit = Math.max(1, Number(legal.betUnit) || 1);
+  const rawClamped = Math.min(legal.maxTargetStreetBet, Math.max(legal.minTargetStreetBet, Math.round(size)));
+  let targetStreetBet = rawClamped;
+  if (targetStreetBet < legal.maxTargetStreetBet && targetStreetBet % unit !== 0) {
+    const snapped = Math.round(targetStreetBet / unit) * unit;
+    if (snapped >= legal.minTargetStreetBet && snapped <= legal.maxTargetStreetBet) {
+      targetStreetBet = snapped;
+    } else {
+      const ceilSnapped = Math.ceil(legal.minTargetStreetBet / unit) * unit;
+      targetStreetBet = ceilSnapped <= legal.maxTargetStreetBet ? ceilSnapped : legal.maxTargetStreetBet;
+    }
+  }
   const preview = computeBetPreview(legal, targetStreetBet);
   return { label: preview.buttonText, actionType: preview.actionType, targetStreetBet, freqPct };
 }

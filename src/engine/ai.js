@@ -271,7 +271,13 @@ function countLiveOpponents(seatView) {
 function clampTarget(rawTarget, legal) {
   const minT = legal.minTargetStreetBet;
   const maxT = legal.maxTargetStreetBet;
-  return Math.max(minT, Math.min(maxT, Math.round(rawTarget)));
+  const unit = Math.max(1, Number(legal.betUnit) || 1);
+  const clamped = Math.max(minT, Math.min(maxT, Math.round(rawTarget)));
+  if (clamped >= maxT) return maxT;
+  const snapped = Math.round(clamped / unit) * unit;
+  if (snapped >= minT && snapped <= maxT) return snapped;
+  const ceilSnapped = Math.ceil(minT / unit) * unit;
+  return ceilSnapped <= maxT ? ceilSnapped : maxT;
 }
 
 /**
