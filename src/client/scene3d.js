@@ -2733,7 +2733,7 @@ function createSceneController() {
   function updateSeatHoleCards(rec) {
     const seat = rec.latestSeat;
     const count = !seat.folded && (seat.hasCards || rec.revealedCards?.length) ? rec.landedCards : 0;
-    const cards = Array.from({ length: count }, (_, slot) => rec.revealedCards?.[slot] ?? seat.holeCards?.[slot] ?? null);
+    const cards = Array.from({ length: count }, (_, slot) => rec.revealedCards?.[slot] ?? null);
     const key = cards.join('|') + ':' + count + ':' + (rec.revealedCards ? rec.holeCardsGroup.rotation.y : 'normal');
     if (key === rec.cardKey) return;
     rec.cardKey = key;
