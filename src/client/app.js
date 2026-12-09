@@ -285,6 +285,8 @@
     toast: $('toast')
   };
 
+  const jarSlots = [];
+
   // ------------------------------------------------------------------ state
   const state = {
     mode: 'lobby', // 'lobby' | 'online'
@@ -571,22 +573,22 @@
     });
   }
 
-  function layoutStageActions(width, height, edge, handBounds) {
+  function layoutStageActions(width, height, edge, ownBounds, handBounds) {
     const bar = el.actionBar;
     if (bar.hidden) return null;
 
     let bottom = edge;
-    if (handBounds && width - edge - bar.offsetWidth < handBounds.right + edge &&
-        height - edge > handBounds.top - edge && height - edge - bar.offsetHeight < handBounds.bottom + edge) {
-      bottom = height - handBounds.top + edge;
+    if (ownBounds && width - edge - bar.offsetWidth < ownBounds.right + edge &&
+        height - edge > ownBounds.top - edge && height - edge - bar.offsetHeight < ownBounds.bottom + edge) {
+      bottom = height - ownBounds.top + edge;
     }
     bar.style.setProperty('--action-bottom', `${bottom}px`);
 
     const barTop = height - bottom - bar.offsetHeight;
     const popover = el.raisePopover;
     let raiseBottomY = barTop - 9;
-    if (!popover.hidden && handBounds && width - edge - popover.offsetWidth < handBounds.right + edge) {
-      raiseBottomY = Math.min(raiseBottomY, handBounds.top - edge);
+    if (!popover.hidden && ownBounds && width - edge - popover.offsetWidth < ownBounds.right + edge) {
+      raiseBottomY = Math.min(raiseBottomY, (handBounds ?? ownBounds).top - edge);
     }
     bar.style.setProperty('--raise-bottom', `${height - bottom - raiseBottomY}px`);
     bar.style.setProperty('--raise-max-height', `${Math.max(0, raiseBottomY - edge)}px`);
@@ -680,23 +682,11 @@
     }
 
     const mySeat = el.mySeat;
-    const myEdge = anchors?.myEdge;
     const cards = mySeat.querySelector('.cards');
-    const cardsOffset = cards ? cards.offsetLeft + cards.offsetWidth / 2 - mySeat.offsetWidth / 2 : 0;
-    const ownX = clampCenter((visibleAnchor(myEdge) ? myEdge.x : width / 2) - cardsOffset,
-      mySeat.offsetWidth, edge, width - edge);
-    mySeat.style.setProperty('--my-x', `${ownX}px`);
-    if (visibleAnchor(myEdge)) {
-      const y = clampCenter(myEdge.y, mySeat.offsetHeight, top, height - 14);
-      mySeat.style.setProperty('--my-bottom', `${height - y - mySeat.offsetHeight / 2}px`);
-    } else {
-      mySeat.style.removeProperty('--my-bottom');
-    }
-
     const ownBounds = stageBounds(mySeat, stage);
     const handBounds = cards ? stageBounds(cards, stage) : ownBounds;
     const actionEdge = parseFloat(getComputedStyle(stageWrap).getPropertyValue('--overlay-edge')) || edge;
-    const actionBounds = layoutStageActions(width, height, actionEdge, handBounds);
+    const actionBounds = layoutStageActions(width, height, actionEdge, ownBounds, handBounds);
     layoutWaitingCta(width, height, actionEdge, ownBounds);
     const potBounds = stageBounds(pot, stage);
     const slots = Array.from(el.opponents.children);
@@ -711,11 +701,20 @@
         top: anchor.y - scale * 0.065, bottom: anchor.y + scale * 0.16 };
     });
     if (!el.coachPanel.hidden) {
+      const coachWidth = ownBounds ? ownBounds.left - actionEdge - edge : Infinity;
+      const liftCoach = coachWidth < 120;
+      const coachBottom = liftCoach ? height - ownBounds.top + edge : actionEdge;
+      if (ownBounds && !liftCoach) {
+        el.coachPanel.style.setProperty('--coach-max-width', `${coachWidth}px`);
+      } else {
+        el.coachPanel.style.removeProperty('--coach-max-width');
+      }
+      el.coachPanel.style.setProperty('--coach-bottom', `${coachBottom}px`);
       const coachRight = actionEdge + el.coachPanel.offsetWidth;
       const available = avatarBounds.reduce((limit, avatar) => {
         if (!avatar || avatar.left >= coachRight + edge || avatar.right <= actionEdge) return limit;
-        return Math.min(limit, height - actionEdge - avatar.bottom - edge);
-      }, 290);
+        return Math.min(limit, height - coachBottom - avatar.bottom - edge);
+      }, Math.min(290, height - coachBottom - edge));
       el.coachPanel.style.setProperty('--coach-clearance', `${Math.max(48, available)}px`);
     }
     const obstacles = [stageBounds(el.coachPanel, stage), stageBounds(el.board, stage),
@@ -1044,11 +1043,17 @@
     element.classList.toggle('is-open', open);
   }
 
+  function setAllInFire(active) {
+    el.raiseJar.classList.toggle('is-allin-fire', active);
+    el.raisePopover.classList.toggle('is-allin-fire', active);
+  }
+
   function setRaiseOpen(open, restoreFocus = false) {
     const changed = state.raiseOpen !== open;
     state.raiseOpen = open;
     setOverlayOpen(el.raisePopover, open);
     el.btnOpenRaise.setAttribute('aria-expanded', String(open));
+    if (!open) setAllInFire(false);
     if (!open && state.jarPointer !== null) {
       if (el.raiseJar.hasPointerCapture(state.jarPointer)) {
         el.raiseJar.releasePointerCapture(state.jarPointer);
@@ -1081,17 +1086,17 @@
     el.previewMain.textContent = preview.valid ? preview.buttonText : '金额无效';
     el.previewDetail.textContent = preview.valid ? preview.detailText : preview.previewText;
     el.btnConfirm.disabled = !preview.valid || !state.raiseOpen || state.pending || !isWsOpen();
+    setAllInFire(state.raiseOpen && preview.valid && preview.isAllIn);
 
     const min = legalActions.minTargetStreetBet;
     const max = legalActions.maxTargetStreetBet;
     const value = logic.clampTarget(legalActions, state.betRaw);
-    const slots = el.raiseJar.children;
     const ratio = min === max ? 1 : (value - min) / (max - min);
     const curve = jarCurve(min, max);
     const fraction = (curve * ratio) / (1 - ratio + curve * ratio);
-    const litCount = Math.round(1 + (slots.length - 1) * fraction);
-    for (let index = 0; index < slots.length; index += 1) {
-      slots[index].classList.toggle('lit', index < litCount);
+    const litCount = Math.round(1 + (jarSlots.length - 1) * fraction);
+    for (let index = 0; index < jarSlots.length; index += 1) {
+      jarSlots[index].classList.toggle('lit', index < litCount);
     }
 
     el.raiseJar.setAttribute('aria-valuemin', String(min));
@@ -1144,13 +1149,17 @@
     el.betInput.max = derived.slider.max;
     el.betInput.step = derived.slider.step;
 
-    const targets = logic.computeRaisePopoverTargets(legalActions, view.pot, view.currentBet);
+    const targets = logic.computeRaisePopoverTargets(legalActions, view.pot, view.currentBet, {
+      phase: view.phase, bigBlind: view.config?.bigBlind
+    });
     const signature = JSON.stringify(targets);
     if (signature !== el.quickBets.dataset.targets) {
       el.quickBets.dataset.targets = signature;
       clearChildren(el.quickBets);
-      for (const item of targets) {
-        const button = createEl('button', 'btn small', item.label);
+      for (const item of targets.slice().reverse()) {
+        const allIn = item.id === 'allin';
+        const button = createEl('button', allIn ? 'btn small btn-allin-quick' : 'btn small',
+          allIn ? '全下 ALL IN' : item.label);
         button.type = 'button';
         button.dataset.target = item.target;
         button.title = String(item.target);
@@ -1169,8 +1178,8 @@
   function moveJarPointer(event) {
     if (event.pointerId !== state.jarPointer || !state.raiseOpen) return;
     const { minTargetStreetBet: min, maxTargetStreetBet: max } = state.view.legalActions;
-    const low = el.raiseJar.firstElementChild.getBoundingClientRect();
-    const high = el.raiseJar.lastElementChild.getBoundingClientRect();
+    const low = jarSlots[0].getBoundingClientRect();
+    const high = jarSlots.at(-1).getBoundingClientRect();
     const bottom = low.top + low.height / 2;
     const top = high.top + high.height / 2;
     if (bottom <= top) return;
@@ -1190,7 +1199,12 @@
       const slot = createEl('span', 'jar-coin-slot');
       slot.setAttribute('aria-hidden', 'true');
       el.raiseJar.appendChild(slot);
+      jarSlots.push(slot);
     }
+    const fire = createEl('div', 'jar-fire');
+    fire.setAttribute('aria-hidden', 'true');
+    fire.append(createEl('span', 'jar-ember'), createEl('span', 'jar-ember'), createEl('span', 'jar-ember'));
+    el.raiseJar.appendChild(fire);
 
     el.btnOpenRaise.addEventListener('click', () => {
       if (el.btnOpenRaise.hidden) return;

@@ -196,8 +196,9 @@
   /**
    * Quick sizing targets (street totals) within the legal range.
    * pot: total pot including all current street bets, before calling.
+   * options: table phase and big blind for preflop sizing.
    */
-  function computeQuickBetTargets(legalActions, pot, currentBet) {
+  function computeQuickBetTargets(legalActions, pot, currentBet, options) {
     if (!legalActions || (!legalActions.canBet && !legalActions.canRaise)) return [];
     const minT = legalActions.minTargetStreetBet;
     const maxT = legalActions.maxTargetStreetBet;
@@ -205,9 +206,15 @@
     const potAfterCall = (pot || 0) + callAmount;
     const base = Math.max(currentBet || 0, legalActions.myStreetBet || 0);
     const sizeTarget = (ratio) => Math.round(base + potAfterCall * ratio);
+    let firstTarget = { id: 'third', label: '1/3 池', target: sizeTarget(1 / 3) };
+    if (options?.phase === PHASES.PREFLOP) {
+      const bigBlind = Number(options.bigBlind);
+      const effectiveBigBlind = bigBlind > 0 ? bigBlind : DEFAULT_CONFIG.bigBlind;
+      firstTarget = { id: 'three_bb', label: '3 大盲', target: Math.round(effectiveBigBlind * 3) };
+    }
 
     const candidates = [
-      { id: 'third', label: '1/3 池', target: sizeTarget(1 / 3) },
+      firstTarget,
       { id: 'half', label: '半池', target: sizeTarget(1 / 2) },
       { id: 'two_thirds', label: '2/3 池', target: sizeTarget(2 / 3) },
       { id: 'pot', label: '满池', target: sizeTarget(1) }
