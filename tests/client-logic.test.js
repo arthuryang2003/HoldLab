@@ -22,7 +22,7 @@ test('sample view: my turn, call button reads 跟注 20', () => {
   assert.equal(s.potOddsText, '底池赔率 3∶1 · 所需权益 25.0%');
   assert.deepEqual(s.slider, { min: 60, max: 2000, step: 1, defaultValue: 60 });
   assert.ok(s.quickTargets.length >= 2);
-  assert.equal(s.quickTargets[0].target, 67);
+  assert.equal(s.quickTargets[0].target, 70);
   assert.equal(s.quickTargets[s.quickTargets.length - 1].target, 2000);
   assert.equal(s.me.nickname, '好友');
   assert.equal(s.opponents.length, 1);
@@ -37,9 +37,9 @@ test('quick bet and raise popover targets use 3 BB preflop and pot fractions oth
     myStreetBet: 10
   };
   const legacyTargets = [
-    { id: 'third', label: '1/3 池', target: 47 },
+    { id: 'third', label: '1/3 池', target: 50 },
     { id: 'half', label: '半池', target: 60 },
-    { id: 'two_thirds', label: '2/3 池', target: 73 },
+    { id: 'two_thirds', label: '2/3 池', target: 70 },
     { id: 'pot', label: '满池', target: 100 },
     { id: 'allin', label: '全下', target: 400 }
   ];
@@ -53,7 +53,7 @@ test('quick bet and raise popover targets use 3 BB preflop and pot fractions oth
     assert.deepEqual(computeTargets(legalActions, 70, 20, { phase: 'preflop', bigBlind: 20 }), preflopTargets);
     assert.deepEqual(computeTargets(legalActions, 70, 20, { phase: 'preflop', bigBlind: 0 }), preflopTargets);
     assert.deepEqual(computeTargets(legalActions, 70, 20, { phase: 'preflop', bigBlind: '25.5' }), [
-      { id: 'three_bb', label: '3 大盲', target: 77 },
+      { id: 'three_bb', label: '3 大盲', target: 80 },
       ...legacyTargets.slice(1)
     ]);
     assert.deepEqual(computeTargets(legalActions, 70, 20, { phase: 'preflop', bigBlind: 10 }), legacyTargets.slice(1));
@@ -97,6 +97,10 @@ test('preview 80 -> 加注到 80 / 再投入 60, slider sync clamps', () => {
   assert.equal(L.clampTarget(la, 'abc'), 60);
   assert.equal(L.clampTarget(la, 80.9), 80);
   assert.equal(L.syncBetTarget(la, 5000).preview.buttonText, '全下 2000');
+  const unitInvalid = protocol.computeBetPreview({ ...la, betUnit: 10 }, 67);
+  assert.equal(unitInvalid.valid, false);
+  assert.equal(unitInvalid.previewText, '金额须为 10 的整数倍，或全下 2000');
+  assert.equal(protocol.computeBetPreview({ ...la, betUnit: 10 }, 2000).valid, true);
   const msg = L.buildActionMessage(SAMPLE_RAISE_80_VIEW, 'raise', 80, 'a-test');
   assert.deepEqual(msg, { type: 'action', handId: 1, actionId: 'a-test', actionType: 'raise', targetStreetBet: 80 });
   const call = L.buildActionMessage(SAMPLE_RAISE_80_VIEW, 'call', 80);

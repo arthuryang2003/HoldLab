@@ -181,14 +181,18 @@
       };
     }
 
-    const valid = parsed >= minTarget && parsed <= maxTarget;
+    const betUnit = Math.max(1, Number(legalActions.betUnit) || 1);
+    const unitValid = parsed === maxTarget || parsed % betUnit === 0;
+    const valid = parsed >= minTarget && parsed <= maxTarget && unitValid;
     const additionalChips = Math.max(0, parsed - myStreetBet);
     const isAllIn = parsed === maxTarget;
     const buttonText = isAllIn ? `全下 ${parsed}` : `${verb} ${parsed}`;
     const detailText = `再投入 ${additionalChips}`;
     const previewText = valid
       ? `${buttonText}，${detailText}`
-      : `金额超出允许范围（${minTarget} – ${maxTarget}）`;
+      : parsed >= minTarget && parsed <= maxTarget
+        ? `金额须为 ${betUnit} 的整数倍，或全下 ${maxTarget}`
+        : `金额超出允许范围（${minTarget} – ${maxTarget}）`;
 
     return { valid, actionType, targetStreetBet: parsed, additionalChips, buttonText, detailText, previewText, isAllIn };
   }
@@ -196,7 +200,7 @@
   /**
    * Quick sizing targets (street totals) within the legal range.
    * pot: total pot including all current street bets, before calling.
-   * options: table phase and big blind for preflop sizing.
+   * options: table phase and big/small blind for preflop sizing and unit snapping.
    */
   function computeQuickBetTargets(legalActions, pot, currentBet, options) {
     if (!legalActions || (!legalActions.canBet && !legalActions.canRaise)) return [];
@@ -205,12 +209,14 @@
     const callAmount = legalActions.callAmount || 0;
     const potAfterCall = (pot || 0) + callAmount;
     const base = Math.max(currentBet || 0, legalActions.myStreetBet || 0);
-    const sizeTarget = (ratio) => Math.round(base + potAfterCall * ratio);
+    const unit = Math.max(1, Math.round(Number(options?.smallBlind) || Number(legalActions.betUnit) || DEFAULT_CONFIG.smallBlind || 1));
+    const snap = (val) => Math.round(val / unit) * unit;
+    const sizeTarget = (ratio) => snap(base + potAfterCall * ratio);
     let firstTarget = { id: 'third', label: '1/3 池', target: sizeTarget(1 / 3) };
     if (options?.phase === PHASES.PREFLOP) {
       const bigBlind = Number(options.bigBlind);
       const effectiveBigBlind = bigBlind > 0 ? bigBlind : DEFAULT_CONFIG.bigBlind;
-      firstTarget = { id: 'three_bb', label: '3 大盲', target: Math.round(effectiveBigBlind * 3) };
+      firstTarget = { id: 'three_bb', label: '3 大盲', target: snap(effectiveBigBlind * 3) };
     }
 
     const candidates = [

@@ -244,8 +244,8 @@ test('荷官简洁命名，快捷加注为五档比例并以本轮总金额验�
   const targets = computeQuickBetTargets(legal, 60, 40);
   assert.deepEqual(targets.map(({ id }) => id), ['third', 'half', 'two_thirds', 'pot', 'allin']);
   assert.deepEqual(targets.map(({ label }) => label), ['1/3 池', '半池', '2/3 池', '满池', '全下']);
-  assert.deepEqual(targets.map(({ target }) => target), [67, 80, 93, 120, 2000]);
-  assert.deepEqual(computeQuickBetTargets({ ...legal, maxTargetStreetBet: 70 }, 60, 40).map(({ target }) => target), [67, 70]);
+  assert.deepEqual(targets.map(({ target }) => target), [70, 80, 90, 120, 2000]);
+  assert.deepEqual(computeQuickBetTargets({ ...legal, maxTargetStreetBet: 70 }, 60, 40).map(({ target }) => target), [70]);
   const opening = { canBet: true, minTargetStreetBet: 10, maxTargetStreetBet: 2000 };
   assert.deepEqual(computeQuickBetTargets(opening, 60, 0).map(({ target }) => target), [20, 30, 40, 60, 2000]);
 });
