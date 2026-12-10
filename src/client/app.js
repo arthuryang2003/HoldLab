@@ -254,7 +254,6 @@
     betInput: $('bet-input'),
     previewMain: $('preview-main'),
     previewDetail: $('preview-detail'),
-    btnConfirm: $('btn-confirm'),
 
     // Sidebar
     sidebar: $('sidebar'),
@@ -518,7 +517,7 @@
   }
 
   function stageBounds(element, stage) {
-    if (!element.offsetWidth || !element.offsetHeight) return null;
+    if (!element || !element.offsetWidth || !element.offsetHeight) return null;
     const rect = element.getBoundingClientRect();
     return {
       left: rect.left - stage.left, right: rect.right - stage.left,
@@ -650,11 +649,21 @@
 
     const mySeat = el.mySeat;
     const cards = mySeat.querySelector('.cards');
+    const plaqueEl = mySeat.querySelector('.my-plaque');
     const ownBounds = stageBounds(mySeat, stage);
+    const plaqueBounds = stageBounds(plaqueEl, stage);
+    const rightSeatBounds = ownBounds && plaqueBounds
+      ? {
+          left: Math.min(ownBounds.left, plaqueBounds.left),
+          right: Math.max(ownBounds.right, plaqueBounds.right),
+          top: Math.min(ownBounds.top, plaqueBounds.top),
+          bottom: Math.max(ownBounds.bottom, plaqueBounds.bottom)
+        }
+      : (ownBounds || plaqueBounds);
     const handBounds = cards ? stageBounds(cards, stage) : ownBounds;
     const actionEdge = parseFloat(getComputedStyle(stageWrap).getPropertyValue('--overlay-edge')) || edge;
-    layoutStageActions(width, height, actionEdge, ownBounds, handBounds);
-    layoutWaitingCta(width, height, actionEdge, ownBounds);
+    layoutStageActions(width, height, actionEdge, rightSeatBounds, handBounds);
+    layoutWaitingCta(width, height, actionEdge, rightSeatBounds);
     const slots = Array.from(el.opponents.children);
     const positions = logic.getOpponentArcPositions(slots.length);
     const area = { width, top, bottom: height - edge };
@@ -1060,6 +1069,21 @@
     el.raisePopover.classList.toggle('is-allin-fire', active);
   }
 
+  function syncRaiseButton(legalActions = state.view?.legalActions, preview = null) {
+    if (state.raiseOpen) {
+      const currentPreview = preview || (legalActions ? protocol.computeBetPreview(legalActions, state.betRaw) : null);
+      el.btnOpenRaise.textContent = (currentPreview && currentPreview.valid && currentPreview.isAllIn)
+        ? '确认全下'
+        : '确认下注';
+      el.btnOpenRaise.classList.add('is-confirm-raise');
+      el.btnOpenRaise.disabled = !currentPreview?.valid || state.pending || !isWsOpen();
+    } else {
+      el.btnOpenRaise.textContent = legalActions?.canRaise ? '加注' : '下注';
+      el.btnOpenRaise.classList.remove('is-confirm-raise');
+      el.btnOpenRaise.disabled = state.pending || !isWsOpen();
+    }
+  }
+
   function setRaiseOpen(open, restoreFocus = false) {
     const changed = state.raiseOpen !== open;
     state.raiseOpen = open;
@@ -1072,6 +1096,7 @@
       }
       state.jarPointer = null;
     }
+    syncRaiseButton();
     if (changed) syncStageAnchors();
     if (restoreFocus) el.btnOpenRaise.focus();
   }
@@ -1097,7 +1122,7 @@
     const preview = protocol.computeBetPreview(legalActions, state.betRaw);
     el.previewMain.textContent = preview.valid ? preview.buttonText : '金额无效';
     el.previewDetail.textContent = preview.valid ? preview.detailText : preview.previewText;
-    el.btnConfirm.disabled = !preview.valid || !state.raiseOpen || state.pending || !isWsOpen();
+    syncRaiseButton(legalActions, preview);
     setAllInFire(state.raiseOpen && preview.valid && preview.isAllIn);
 
     const min = legalActions.minTargetStreetBet;
@@ -1153,8 +1178,7 @@
     if (!canSize) return;
 
     const legalActions = view.legalActions;
-    el.btnOpenRaise.textContent = legalActions.canRaise ? '加注' : '下注';
-    el.btnConfirm.textContent = legalActions.canRaise ? '确认加注' : '确认下注';
+    syncRaiseButton(legalActions);
     const minimumLabel = legalActions.canRaise ? '最低加注到' : '最低下注';
     el.raiseLegalRange.textContent = `${minimumLabel} ${derived.slider.min} · 全下 ${derived.slider.max}`;
     el.betInput.min = derived.slider.min;
@@ -1221,18 +1245,28 @@
     el.raiseJar.appendChild(fire);
 
     el.btnOpenRaise.addEventListener('click', () => {
-      if (el.btnOpenRaise.hidden) return;
-      setRaiseOpen(!state.raiseOpen);
-      updateSizingPreview(state.view.legalActions);
-      if (state.raiseOpen) el.betInput.focus();
+      if (el.btnOpenRaise.hidden || !state.view?.legalActions) return;
+      if (!state.raiseOpen) {
+        setRaiseOpen(true);
+        updateSizingPreview(state.view.legalActions);
+        el.betInput.focus();
+        return;
+      }
+      const preview = updateSizingPreview(state.view.legalActions);
+      if (preview.valid && !state.pending && isWsOpen()) {
+        submitAction(preview.actionType, preview.targetStreetBet);
+      }
     });
     el.btnCloseRaise.addEventListener('click', () => setRaiseOpen(false, true));
     el.betInput.addEventListener('input', () => applyBetTarget(el.betInput.value, true));
     el.betInput.addEventListener('change', () => applyBetTarget(el.betInput.value));
-    el.btnConfirm.addEventListener('click', () => {
-      if (!state.raiseOpen || !state.view?.legalActions) return;
+    el.betInput.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' || !state.raiseOpen || !state.view?.legalActions) return;
+      event.preventDefault();
       const preview = updateSizingPreview(state.view.legalActions);
-      if (preview.valid) submitAction(preview.actionType, preview.targetStreetBet);
+      if (preview.valid && !state.pending && isWsOpen()) {
+        submitAction(preview.actionType, preview.targetStreetBet);
+      }
     });
 
     el.raiseJar.addEventListener('pointerdown', (event) => {

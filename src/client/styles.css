@@ -1335,7 +1335,7 @@ input[type="range"] {
 
 .my-plaque {
   position: absolute;
-  right: calc(100% + 14px);
+  left: calc(100% + 12px);
   bottom: 6px;
   flex: 0 0 auto;
   width: max-content;
@@ -1717,6 +1717,11 @@ input[type="range"] {
   color: #fff;
 }
 
+#btn-open-raise.is-confirm-raise {
+  border-color: #fff0ad;
+  box-shadow: 0 0 14px rgba(244, 217, 146, 0.55), inset 0 1px 0 rgba(255, 250, 224, 0.45);
+}
+
 .pot-odds {
   grid-area: 2 / 1 / 3 / -1;
   max-width: 230px;
@@ -1821,7 +1826,7 @@ input[type="range"] {
 
 .raise-amount {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
   align-items: center;
   gap: 6px;
 }
@@ -1970,7 +1975,7 @@ input[type="range"] {
   z-index: 8;
   display: flex;
   flex-direction: column;
-  width: 320px;
+  width: 420px;
   max-width: min(calc(100% - 2 * var(--overlay-edge)), var(--coach-max-width, 100%));
   max-height: min(290px, var(--coach-clearance, 290px), calc(100% - 2 * var(--overlay-edge)));
   padding: 12px;
