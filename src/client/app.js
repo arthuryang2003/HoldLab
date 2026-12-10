@@ -249,7 +249,6 @@
     btnCloseRaise: $('btn-close-raise'),
     raisePopover: $('raise-popover'),
     raiseJar: $('raise-jar'),
-    raiseLegalRange: $('raise-legal-range'),
     quickBets: $('quick-bets'),
     betInput: $('bet-input'),
     previewMain: $('preview-main'),
@@ -1121,7 +1120,8 @@
   function updateSizingPreview(legalActions) {
     const preview = protocol.computeBetPreview(legalActions, state.betRaw);
     el.previewMain.textContent = preview.valid ? preview.buttonText : '金额无效';
-    el.previewDetail.textContent = preview.valid ? preview.detailText : preview.previewText;
+    el.previewDetail.textContent = preview.valid ? '' : preview.previewText;
+    el.betInput.setAttribute('aria-invalid', String(!preview.valid));
     syncRaiseButton(legalActions, preview);
     setAllInFire(state.raiseOpen && preview.valid && preview.isAllIn);
 
@@ -1179,8 +1179,6 @@
 
     const legalActions = view.legalActions;
     syncRaiseButton(legalActions);
-    const minimumLabel = legalActions.canRaise ? '最低加注到' : '最低下注';
-    el.raiseLegalRange.textContent = `${minimumLabel} ${derived.slider.min} · 全下 ${derived.slider.max}`;
     el.betInput.min = derived.slider.min;
     el.betInput.max = derived.slider.max;
     el.betInput.step = jarStep();
@@ -1196,7 +1194,7 @@
       clearChildren(el.quickBets);
       for (const item of targets.slice().reverse()) {
         const allIn = item.id === 'allin';
-        const button = createEl('button', allIn ? 'btn small btn-allin-quick' : 'btn small',
+        const button = createEl('button', allIn ? 'btn btn-allin-quick' : 'btn',
           allIn ? '全下 ALL IN' : item.label);
         button.type = 'button';
         button.dataset.target = item.target;

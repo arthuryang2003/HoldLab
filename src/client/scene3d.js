@@ -2,12 +2,26 @@ import * as THREE from './vendor/three.module.js';
 
 /**
  * HoldLab v0.6 — 3D Table, Animal Avatars, Anime Dealers & Animation Engine
- * Exposes window.HoldLab3D = { init, syncView, setDealer, resize, dispose, getAnchors }
- * Strictly CSP-compliant: zero external URLs, all textures generated procedurally via offscreen Canvas.
+ * Exposes window.HoldLab3D for the game client.
+ * Textures are painted locally or loaded from the bundled skyline image.
  */
 
 const AVATAR_TYPES = ['bear', 'shark', 'lion', 'shiba', 'fox', 'rabbit'];
 const DEALER_TYPES = ['miku', 'sakura', 'yuki'];
+const DEALER_PALETTES = {
+  miku: {
+    hair: 0x2ca9ac, shadow: 0x176570, highlight: 0x72d8cb, vest: 0x202e3d, silk: 0x117f86,
+    iris: '#227f8e', glint: '#94f2e1', brow: '#477376', blush: '#ef9aaaac'
+  },
+  sakura: {
+    hair: 0xd682a2, shadow: 0x9e4f77, highlight: 0xf8b4c4, vest: 0x392338, silk: 0x9a3f61,
+    iris: '#a94a76', glint: '#ffc4b8', brow: '#9e5b73', blush: '#ed899da8'
+  },
+  yuki: {
+    hair: 0xb7c5df, shadow: 0x7d92ba, highlight: 0xe2eafb, vest: 0x232b43, silk: 0x5269a5,
+    iris: '#455fa8', glint: '#a9e9ff', brow: '#6c6c89', blush: '#eb8daea8'
+  }
+};
 
 const SUIT_META = {
   s: { symbol: '♠', color: '#111827' },
@@ -253,104 +267,101 @@ function createBoardShadowTexture() {
   });
 }
 
-function createDealerFaceTexture(irisColor, cheekColor) {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d');
+function createDealerFaceTexture(palette, openness) {
+  return paintedTexture(512, 512, (ctx, width, height) => {
+    const oval = (x, y, rx, ry, color, angle = 0) => {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.ellipse(x, y, rx, ry, angle, 0, TAU);
+      ctx.fill();
+    };
+    ctx.fillStyle = '#ffdfd0';
+    ctx.fillRect(0, 0, width, height);
+    const porcelain = ctx.createRadialGradient(256, 229, 35, 256, 259, 170);
+    porcelain.addColorStop(0, '#fff2e8');
+    porcelain.addColorStop(1, '#fff2e800');
+    ctx.fillStyle = porcelain;
+    ctx.fillRect(0, 0, width, height);
 
-  // Porcelain anime skin base
-  ctx.fillStyle = '#ffe9dc';
-  ctx.fillRect(0, 0, 512, 512);
+    for (const side of [-1, 1]) {
+      const cheekX = 256 + side * 111;
+      const cheek = ctx.createRadialGradient(cheekX, 301, 1, cheekX, 301, 34);
+      cheek.addColorStop(0, palette.blush);
+      cheek.addColorStop(1, '#ee8c9c00');
+      oval(cheekX, 301, 34, 17, cheek, side * -0.1);
 
-  // Soft anime eyes (centered on UV front meridian u=0.5 -> x=256, v=0.52 -> y=250)
-  const drawEye = (cx, cy, flip) => {
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.scale(flip, 1);
+      ctx.save();
+      ctx.translate(256 + side * 81, 256);
+      ctx.scale(side * 1.19, 1.22);
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = palette.brow;
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(-29, -46);
+      ctx.quadraticCurveTo(1, -57, 27, -43);
+      ctx.stroke();
 
-    // Sclera
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.ellipse(0, 0, 26, 30, 0, 0, Math.PI * 2);
-    ctx.fill();
+      // Compress the painted iris and highlights into a closed lash line.
+      ctx.scale(1, openness);
+      const outline = new Path2D();
+      outline.moveTo(-34, 1);
+      outline.bezierCurveTo(-27, -31, 14, -39, 36, -8);
+      outline.bezierCurveTo(31, 21, -12, 36, -34, 1);
+      const whites = ctx.createLinearGradient(0, -31, 0, 29);
+      whites.addColorStop(0, '#c6bad4');
+      whites.addColorStop(0.77, '#fff9f4');
+      ctx.fillStyle = whites;
+      ctx.fill(outline);
 
-    // Iris gradient
-    const ig = ctx.createLinearGradient(0, -24, 0, 26);
-    ig.addColorStop(0, '#1e2235');
-    ig.addColorStop(0.45, irisColor);
-    ig.addColorStop(1, '#ffffff');
-    ctx.fillStyle = ig;
-    ctx.beginPath();
-    ctx.ellipse(2, 2, 18, 22, 0, 0, Math.PI * 2);
-    ctx.fill();
+      ctx.save();
+      ctx.clip(outline);
+      const iris = ctx.createLinearGradient(0, -28, 0, 27);
+      iris.addColorStop(0, '#211a34');
+      iris.addColorStop(0.50, palette.iris);
+      iris.addColorStop(1, palette.glint);
+      oval(-3, -2, 23, 30, '#30263c');
+      oval(-3, -2, 20, 27, iris);
+      oval(-4, -7, 10, 17, '#32253d');
+      for (const x of [-16, -10, 5, 12]) oval(x, 15, 1.5, 4, '#fff1cf9c', x * 0.031);
+      oval(-11, -13, 7, 8, '#fffaf3', -0.4);
+      oval(9, 7, 4, 4, '#ffffff');
+      ctx.restore();
 
-    // Pupil
-    ctx.fillStyle = '#1b1d2e';
-    ctx.beginPath();
-    ctx.ellipse(2, 1, 8, 10, 0, 0, Math.PI * 2);
-    ctx.fill();
+      ctx.strokeStyle = '#a66576';
+      ctx.lineWidth = 2;
+      ctx.stroke(outline);
+      ctx.fillStyle = '#302032';
+      ctx.beginPath();
+      ctx.moveTo(-34, 2);
+      ctx.bezierCurveTo(-25, -37, 16, -44, 36, -12);
+      ctx.quadraticCurveTo(41, -12, 45, -22);
+      ctx.quadraticCurveTo(44, -4, 34, -1);
+      ctx.bezierCurveTo(14, -30, -22, -28, -34, 2);
+      ctx.fill();
+      ctx.restore();
 
-    // Sparkle catchlights
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.arc(-6, -10, 7, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.arc(9, 8, 3.5, 0, Math.PI * 2);
-    ctx.fill();
+      if (openness < 0.1) {
+        ctx.strokeStyle = '#583144';
+        ctx.lineWidth = 3.5;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(256 + side * 41, 256);
+        ctx.quadraticCurveTo(256 + side * 81, 275, 256 + side * 124, 254);
+        ctx.stroke();
+      }
+    }
 
-    // Upper eyelash arc
-    ctx.strokeStyle = '#2a1f2d';
-    ctx.lineWidth = 7;
+    oval(258, 293, 5, 2.5, '#da9a87', -0.31);
+    oval(255, 288, 4, 2, '#fff7ed', -0.31);
+    oval(256, 329, 13, 3, '#efa79170');
+    ctx.strokeStyle = '#a94860';
+    ctx.lineWidth = 3.6;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.arc(0, 4, 27, Math.PI * 1.12, Math.PI * 1.9);
+    ctx.moveTo(239, 317);
+    ctx.bezierCurveTo(246, 322, 266, 325, 273, 315);
     ctx.stroke();
-
-    // Eyebrow
-    ctx.strokeStyle = '#4a3644';
-    ctx.lineWidth = 3.5;
-    ctx.beginPath();
-    ctx.moveTo(-18, -36);
-    ctx.quadraticCurveTo(0, -42, 18, -34);
-    ctx.stroke();
-
-    ctx.restore();
-  };
-
-  drawEye(206, 258, 1);
-  drawEye(306, 258, -1);
-
-  // Soft kawaii blush cheeks
-  const drawBlush = (cx, cy) => {
-    const bg = ctx.createRadialGradient(cx, cy, 2, cx, cy, 26);
-    bg.addColorStop(0, cheekColor);
-    bg.addColorStop(1, 'rgba(255, 160, 185, 0)');
-    ctx.fillStyle = bg;
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, 26, 14, 0, 0, Math.PI * 2);
-    ctx.fill();
-  };
-  drawBlush(182, 294);
-  drawBlush(330, 294);
-
-  // Cute tiny nose dot & happy anime smile
-  ctx.fillStyle = '#d99e8a';
-  ctx.beginPath();
-  ctx.arc(256, 286, 2.2, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.strokeStyle = '#c45b6f';
-  ctx.lineWidth = 4.5;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.arc(256, 304, 15, Math.PI * 0.15, Math.PI * 0.85);
-  ctx.stroke();
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+  });
 }
 
 function createChipTopTexture(mainHex, accentHex) {
@@ -577,347 +588,107 @@ function createRoomReflections() {
   return texture;
 }
 
-function createNightSky() {
-  return paintedTexture(2048, 1024, (ctx, w, h) => {
-    const rng = randomSequence(512);
-    const grad = ctx.createLinearGradient(0, 0, 0, h);
-    grad.addColorStop(0, '#04060f');
-    grad.addColorStop(0.38, '#0b1022');
-    grad.addColorStop(0.68, '#1b1d33');
-    grad.addColorStop(0.88, '#2b2538');
-    grad.addColorStop(1, '#141928');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, w, h);
-    for (let i = 0; i < 320; i++) {
-      ctx.fillStyle = 'rgba(220,232,255,' + (0.08 + rng() * 0.34) + ')';
-      ctx.fillRect(rng() * w, rng() * h * 0.62, 0.7 + rng() * 1.6, 0.7 + rng() * 1.4);
-    }
-    ctx.save();
-    ctx.scale(1, 0.18);
-    for (let i = 0; i < 20; i++) {
-      const x = rng() * w;
-      const y = (0.58 + rng() * 0.36) * h / 0.18;
-      const mist = ctx.createRadialGradient(x, y, 4, x, y, 140 + rng() * 280);
-      mist.addColorStop(0, '#8d7a9e24');
-      mist.addColorStop(1, '#8d7a9e00');
-      ctx.fillStyle = mist;
-      ctx.fillRect(x - 420, y - 420, 840, 840);
-    }
-    ctx.restore();
-  });
-}
-
-const RIVER_WIDTH = 68;
-const RIVER_NEAR_Z = -5.2;
-const RIVER_FAR_Z = -22;
-const WATER_Y = -4.15;
-
-function createRiver(parent) {
-  const rng = randomSequence(716);
-  const lamps = [
-    [-17.2, 215, 1.55], [-14.2, 38, 1.2], [-7.8, 32, 1.75], [-4.0, 152, 1.15],
-    [2.6, 38, 1.25], [4.2, 204, 1.2], [6.9, 250, 1.45], [10.2, 38, 1.1],
-    [12.6, 332, 1.85], [15.6, 36, 1.15]
-  ];
-  const ripples = Array.from({ length: 1250 }, () => {
-    const lamp = lamps[Math.floor(rng() * lamps.length)];
-    return { lamp, d: rng() ** 1.28, spread: rng() * 2 - 1, phase: rng() * TAU, strength: rng() };
-  });
-  const waterTexture = paintedTexture(1536, 768, (ctx, w, h) => {
-    const grad = ctx.createLinearGradient(0, 0, 0, h);
-    grad.addColorStop(0, '#282c48');
-    grad.addColorStop(0.24, '#141e37');
-    grad.addColorStop(1, '#060d19');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, w, h);
-    for (let i = 0; i < 2700; i++) {
-      const y = rng() * h;
-      ctx.fillStyle = i % 4 ? '#57729629' : '#92aec935';
-      ctx.fillRect(rng() * w, y, (3 + rng() * 26) * (0.2 + y / h), 1);
-    }
-    for (const [worldX, hue, width] of lamps) {
-      const x = (0.5 + worldX / RIVER_WIDTH) * w;
-      ctx.save();
-      ctx.translate(x, 0);
-      ctx.scale(0.24, 1);
-      const radius = h * (0.35 + width * 0.11);
-      const glow = ctx.createRadialGradient(0, 0, 0, 0, 0, radius);
-      glow.addColorStop(0, 'hsla(' + hue + ',80%,61%,0.26)');
-      glow.addColorStop(1, 'hsla(' + hue + ',80%,61%,0)');
-      ctx.fillStyle = glow;
-      ctx.fillRect(-radius, 0, radius * 2, radius);
-      ctx.restore();
-    }
-  });
-
-  const plane = new THREE.PlaneGeometry(RIVER_WIDTH, RIVER_NEAR_Z - RIVER_FAR_Z);
-  const middleZ = (RIVER_NEAR_Z + RIVER_FAR_Z) / 2;
-  placeMesh(parent, plane, unlit(0xffffff, { map: waterTexture }), 0, WATER_Y, middleZ).rotation.x = -Math.PI / 2;
-
-  const highlights = paintedTexture(1024, 512, () => {});
-  const canvas = highlights.image;
-  const ctx = canvas.getContext('2d');
-  placeMesh(parent, plane, unlit(0xffffff, {
-    map: highlights, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending
-  }), 0, WATER_Y + 0.012, middleZ).rotation.x = -Math.PI / 2;
-
-  let lastFrame = -Infinity;
-  return time => {
-    if (time - lastFrame < 1 / 18) return;
-    lastFrame = time;
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    for (const { lamp, d, spread, phase, strength } of ripples) {
-      const [worldX, hue, width] = lamp;
-      const y = d * canvas.height;
-      const x = (0.5 + (worldX + spread * width * (0.26 + d * 1.75)) / RIVER_WIDTH) * canvas.width;
-      const wave = Math.sin(time * (1.3 + d * 1.5) + phase);
-      const length = (3 + strength * 11) * (0.4 + d * 1.2);
-      const opacity = (0.21 + wave * 0.14) * (1 - d * 0.79) * (0.22 + strength);
-      ctx.fillStyle = 'hsla(' + hue + ',88%,64%,' + opacity + ')';
-      ctx.fillRect(x + wave * 3 - length / 2, y, length, 1 + 1.5 * d);
-    }
-    highlights.needsUpdate = true;
-  };
-}
-
-function facadeTexture(seed, hue, columns, rows) {
-  return paintedTexture(256, 512, (ctx, w, h) => {
-    const rng = randomSequence(seed);
-    ctx.fillStyle = '#0a1427';
-    ctx.fillRect(0, 0, w, h);
-    const cellX = w / columns;
-    const cellY = h / rows;
-    for (let row = 0; row < rows; row++) {
-      for (let col = 0; col < columns; col++) {
-        const light = rng();
-        const x = col * cellX;
-        const y = row * cellY;
-        ctx.fillStyle = light < 0.43 ? '#192c48' :
-          'hsl(' + (light > 0.82 ? 42 : hue) + ',68%,' + (16 + light * light * 62) + '%)';
-        ctx.fillRect(x + 3, y + 2, cellX - 5, cellY * 0.55);
-        ctx.fillStyle = '#7595be35';
-        ctx.fillRect(x, y, 1, cellY);
-      }
-    }
-  });
-}
-
-function createSkyline(penthouse) {
-  const sky = createNightSky();
-  placeMesh(penthouse, new THREE.PlaneGeometry(184, 76), unlit(0xffffff, { map: sky }), 0, 16, -78);
-  const room = new THREE.Group();
-  room.scale.y = 0.52;
-  room.position.z = RIVER_FAR_Z + 29;
-  room.position.y = WATER_Y + 1.36 * room.scale.y;
-  penthouse.add(room);
-  const ground = unlit(0x0c1423);
-  box(room, ground, 0, -1.67, -34, 89, 0.55, 10);
-  box(room, unlit(0xdd9d58), 0, -1.32, -29.05, 86, 0.03, 0.14);
-  const shoreLights = new THREE.InstancedMesh(new THREE.BoxGeometry(0.13, 0.075, 0.12), unlit(0xffcc86), 98);
-  const transform = new THREE.Matrix4();
-  for (let i = 0; i < shoreLights.count; i++) {
-    shoreLights.setMatrixAt(i, transform.makeTranslation((i - 49) * 0.69, -1.19, -29.08));
-  }
-  room.add(shoreLights);
-
-  const cyan = unlit(0x76d6ff);
-  const blue = unlit(0x3a82ff);
-  const gold = unlit(0xffcb78);
-  const amber = unlit(0xf59e42);
-  const crimson = unlit(0xff2e76);
-  const emerald = unlit(0x46e0a8);
-  const iceViolet = unlit(0xd6c8ff);
-  const dark = unlit(0x1b2338);
-  const base = -1.36;
-  const rng = randomSequence(89);
-  const facades = [
-    unlit(0xd9ecff, { map: facadeTexture(100, 208, 10, 44) }),
-    unlit(0xffcedb, { map: facadeTexture(231, 334, 8, 38) }),
-    unlit(0xffe9cf, { map: facadeTexture(582, 36, 12, 48) }),
-    unlit(0xd2e5f4, { map: facadeTexture(911, 214, 10, 49) })
-  ];
-  // Background waterfront skyline (denser, finer-grained towers matching Bund reference)
-  for (let i = 0; i < 34; i++) {
-    const x = (i - 16.5) * 1.45 + rng() * 0.45;
-    const z = -34.2 - rng() * 3.8;
-    const h = 2.4 + rng() * 4.4;
-    const w = 0.72 + rng() * 0.95;
-    const d = 0.8 + rng() * 1.4;
-    box(room, facades[i % facades.length], x, base + h / 2, z, w, h, d);
-    box(room, dark, x, base + h + 0.12, z, w * 0.74, 0.24, d * 0.72);
-    if (i % 2 === 0) {
-      const accent = [gold, cyan, blue, amber][i % 4];
-      box(room, accent, x, base + h - 0.10, z + d / 2 + 0.03, w, 0.05, 0.045);
-    }
-  }
-  // Left Bund-facing blue/gold financial waterfront & right warm/crimson waterfront towers
-  for (const [x, z, h, w, fIdx, accent] of [
-    [-19.2, -31.0, 4.4, 1.9, 0, blue],
-    [-17.2, -30.2, 5.2, 2.2, 0, blue],
-    [-14.2, -30.6, 5.8, 1.85, 2, gold],
-    [-11.8, -31.2, 4.7, 1.7, 2, amber],
-    [10.2, -30.8, 5.3, 1.8, 2, gold],
-    [12.6, -30.5, 6.2, 2.2, 1, crimson],
-    [15.6, -31.0, 4.9, 1.9, 2, gold],
-    [18.2, -31.4, 4.1, 1.8, 0, cyan]
-  ]) {
-    box(room, facades[fIdx], x, base + h / 2, z, w, h, 1.5);
-    box(room, accent, x, base + h, z + 0.77, w * 0.96, 0.08, 0.065);
-    if (accent === crimson) {
-      // Glowing crimson media panel on right-hand Citigroup-style tower
-      box(room, crimson, x, base + h * 0.56, z + 0.78, w * 0.74, h * 0.46, 0.04);
-    } else if (accent === blue) {
-      box(room, blue, x, base + h * 0.48, z + 0.78, w * 0.78, h * 0.55, 0.04);
-    }
-  }
-
-  // Oriental Pearl Tower (warm amber-gold matching Bund night photo, center-left)
-  const pearl = new THREE.Group();
-  pearl.position.set(-7.8, base, -30.0);
-  pearl.scale.set(0.42, 1, 0.42);
-  room.add(pearl);
-  const pearlMetal = unlit(0x8e562e);
-  const bloom = paintedTexture(128, 128, (ctx, w, h) => {
-    const g = ctx.createRadialGradient(w / 2, h / 2, w * 0.05, w / 2, h / 2, w / 2);
-    g.addColorStop(0, '#fff4c8');
-    g.addColorStop(0.3, '#ffddacaa');
-    g.addColorStop(1, '#ffae7100');
-    ctx.fillStyle = g;
+function createPenthouseGlow() {
+  const bloom = paintedTexture(96, 96, (ctx, w, h) => {
+    const glow = ctx.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2);
+    glow.addColorStop(0, '#ffffffcf');
+    glow.addColorStop(0.25, '#ffffff60');
+    glow.addColorStop(1, '#ffffff00');
+    ctx.fillStyle = glow;
     ctx.fillRect(0, 0, w, h);
   });
-  const addGlow = (parent, x, y, z, scale, color, opacity) => {
-    const glow = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: bloom, color, transparent: true, opacity, depthWrite: false, blending: THREE.AdditiveBlending
+  return (parent, x, y, z, scale, color, opacity) => {
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+      color, map: bloom, opacity, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending
     }));
-    glow.position.set(x, y, z);
-    glow.scale.setScalar(scale);
-    parent.add(glow);
+    sprite.position.set(x, y, z);
+    sprite.scale.set(scale, scale, 1);
+    parent.add(sprite);
+    return sprite;
   };
-  placeMesh(pearl, new THREE.CylinderGeometry(0.2, 0.31, 8.3, 24), pearlMetal, 0, 4.15, 0);
-  for (let i = 0; i < 3; i++) {
-    const a = TAU * i / 3 + Math.PI / 2;
-    beam(pearl, pearlMetal, new THREE.Vector3(Math.cos(a) * 1.52, 0, Math.sin(a) * 1.52),
-      new THREE.Vector3(Math.cos(a) * 0.38, 3.35, Math.sin(a) * 0.38), 0.115);
-  }
-  for (const [y, r] of [[3.45, 1.05], [7.61, 0.65], [8.98, 0.25]]) {
-    const ball = placeMesh(pearl, new THREE.SphereGeometry(r, 32, 20), unlit(0xd96b27), 0, y, 0);
-    if (y > 8) ball.scale.y = 1.36;
-    for (const latitude of [-0.48, -0.22, 0.03, 0.29, 0.53]) {
-      const ring = placeMesh(pearl, new THREE.TorusGeometry(r * Math.sqrt(1 - latitude ** 2), r * 0.027, 6, 40),
-        latitude === 0.03 ? gold : amber, 0, y + r * latitude, 0);
-      ring.rotation.x = Math.PI / 2;
-    }
-    addGlow(pearl, 0, y, r * 0.78, r * 3.6, 0xffaa4c, 0.32);
-  }
-  beam(pearl, gold, new THREE.Vector3(0, 8.23, 0), new THREE.Vector3(0, 10.95, 0), 0.039);
-  beam(pearl, amber, new THREE.Vector3(0.22, 4.35, 0.05), new THREE.Vector3(0.21, 7.03, 0.05), 0.024);
-  addGlow(pearl, 0, 10.95, 0, 0.68, 0xffe29a, 0.76);
+}
 
-  // Shanghai International Convention Center (low illuminated white facade + twin emerald domes at Pearl's base)
-  box(room, unlit(0xf0e6d2, { map: facadeTexture(402, 42, 12, 8) }), -4.6, base + 0.95, -29.8, 3.8, 1.9, 1.1);
-  for (const domeX of [-5.85, -3.15]) {
-    placeMesh(room, new THREE.SphereGeometry(0.68, 24, 16), unlit(0x289974), domeX, base + 1.15, -29.3);
-    addGlow(room, domeX, base + 1.25, -29.0, 1.85, 0x4ae8ac, 0.26);
-  }
-
-  // Shanghai World Financial Center (behind/left of Jin Mao, cool cyan trapezoid crown)
-  const swfc = new THREE.Group();
-  swfc.position.set(4.2, base, -32.8);
-  swfc.rotation.y = -0.11;
-  swfc.scale.set(0.74, 1.05, 0.74);
-  room.add(swfc);
-  const swfcFacade = unlit(0xc8deff, { map: facadeTexture(314, 218, 9, 76) });
-  const tapered = placeMesh(swfc, new THREE.CylinderGeometry(0.79, 1.44, 8.83, 4, 1, false, Math.PI / 4),
-    swfcFacade, 0, 4.415, 0);
-  tapered.scale.z = 0.86;
-  const crown = new THREE.Shape();
-  crown.moveTo(-0.56, 0);
-  crown.lineTo(0.56, 0);
-  crown.lineTo(0.87, 2.0);
-  crown.lineTo(-0.87, 2.0);
-  crown.closePath();
-  const opening = new THREE.Path();
-  opening.moveTo(-0.32, 0.27);
-  opening.lineTo(-0.57, 1.58);
-  opening.lineTo(0.57, 1.58);
-  opening.lineTo(0.32, 0.27);
-  opening.closePath();
-  crown.holes.push(opening);
-  placeMesh(swfc, new THREE.ExtrudeGeometry(crown, { depth: 0.79, bevelEnabled: false }),
-    unlit(0x3f6e9c), 0, 8.82, -0.39);
-  for (const side of [-1, 1]) {
-    beam(swfc, cyan, new THREE.Vector3(side * 0.33, 9.09, 0.42), new THREE.Vector3(side * 0.58, 10.4, 0.42), 0.027);
-    beam(swfc, blue, new THREE.Vector3(side * 1.02, 0.2, 0.88), new THREE.Vector3(side * 0.55, 8.82, 0.48), 0.027);
-  }
-  box(swfc, cyan, 0, 10.42, 0.41, 1.16, 0.045, 0.055);
-  box(swfc, blue, 0, 10.78, 0.41, 1.68, 0.051, 0.055);
-
-  // Jin Mao Tower (warm amber-gold stepped pagoda foreground, center-right)
-  const jin = new THREE.Group();
-  jin.position.set(2.6, base, -30.5);
-  jin.rotation.y = -0.15;
-  jin.scale.set(0.70, 0.96, 0.70);
-  room.add(jin);
-  const jinFacade = facades[2];
-  for (let i = 0, y = 0; i < 12; i++) {
-    const h = i === 0 ? 3.1 : 0.93 - i * 0.054;
-    const w = 2.12 * Math.pow(0.863, i);
-    box(jin, jinFacade, 0, y + h / 2, 0, w, h, w * 0.76);
-    box(jin, i < 2 ? dark : gold, 0, y + h, 0, w * 1.045, 0.06, w * 0.8);
-    y += h;
-    if (i === 11) {
-      beam(jin, gold, new THREE.Vector3(0, y, 0), new THREE.Vector3(0, y + 1.15, 0), 0.043);
-      addGlow(jin, 0, y + 0.7, 0.05, 1.05, 0xffc36d, 0.52);
-    }
-  }
-
-  // Shanghai Tower (tallest of the Lujiazui Trio, on the right with spiraling ice-violet crown)
-  const tower = new THREE.Group();
-  tower.position.set(6.9, base, -31.4);
-  tower.rotation.y = -0.22;
-  tower.scale.set(0.74, 1.02, 0.74);
-  room.add(tower);
-  const towerHeight = 13.8;
-  const profile = (u, v, extra = 0) => {
-    const angle = u + v * 1.9;
-    const radius = (1.45 - v * 0.65) * (1 + 0.12 * Math.cos(u * 3)) + extra;
-    return new THREE.Vector3(Math.cos(angle) * radius, v * towerHeight - 0.43 * v ** 12 * Math.cos(u - 0.7),
-      Math.sin(angle) * radius * 0.78);
-  };
-  const pos = [];
-  const uv = [];
+function createSkyline(room, anisotropy, addGlow) {
+  const segments = 112;
+  const height = 13.1;
+  const skylineTop = z => 6.8 + (z + 17) * 0.28;
+  const photoWidth = height * 1344 / 756;
+  const vertices = [];
+  const uvs = [];
+  const colors = [];
   const indices = [];
-  const segments = 42;
-  const levels = 36;
-  for (let j = 0; j <= levels; j++) {
-    for (let k = 0; k <= segments; k++) {
-      pos.push(...profile(k / segments * TAU, j / levels).toArray());
-      uv.push(k / segments, j / levels);
-      if (j && k) {
-        const end = j * (segments + 1) + k;
-        indices.push(end - segments - 2, end - 1, end, end - segments - 2, end, end - segments - 1);
-      }
+  const arcPoint = angle => new THREE.Vector2(20.8 * Math.sin(angle), -17 + 9.2 * (1 - Math.cos(angle)));
+  const arc = Array.from({ length: segments + 1 }, (_, i) => arcPoint(1.40 * (2 * i / segments - 1)));
+  const distances = [0];
+  for (let i = 1; i < arc.length; i++) distances.push(distances[i - 1] + arc[i].distanceTo(arc[i - 1]));
+  const center = distances[segments / 2];
+  for (let i = 0; i < arc.length; i++) {
+    const { x, y: z } = arc[i];
+    const top = skylineTop(z);
+    const u = 0.47 + (distances[i] - center) / photoWidth;
+    // Keep the photo at its native aspect along the arc. Fade its edges
+    // into the night color before the last pixels reach the outer panes.
+    const alpha = THREE.MathUtils.smoothstep(Math.min(u, 1 - u), 0, 0.12);
+    vertices.push(x, top - height, z, x, top, z);
+    uvs.push(u, 0, u, 1);
+    colors.push(1, 1, 1, alpha, 1, 1, 1, alpha);
+    if (i < segments) {
+      const n = 2 * i;
+      indices.push(n, n + 2, n + 1, n + 1, n + 2, n + 3);
     }
   }
-  const twisted = new THREE.BufferGeometry();
-  twisted.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  twisted.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  twisted.setIndex(indices);
-  twisted.computeVertexNormals();
-  placeMesh(tower, twisted, unlit(0xd9e6ff, {
-    map: facadeTexture(741, 224, 27, 92), side: THREE.DoubleSide
-  }), 0, 0, 0);
-  for (let i = 0; i < 7; i++) {
-    const points = Array.from({ length: 21 }, (_, j) => profile(i * TAU / 7, j / 20, 0.018));
-    const curve = new THREE.CatmullRomCurve3(points);
-    placeMesh(tower, new THREE.TubeGeometry(curve, 38, i % 2 ? 0.024 : 0.044, 6, false),
-      i % 2 ? blue : iceViolet, 0, 0, 0);
-  }
-  const crownPoints = Array.from({ length: 42 }, (_, i) => profile(i * TAU / 42, 1));
-  placeMesh(tower, new THREE.TubeGeometry(new THREE.CatmullRomCurve3(crownPoints, true), 64, 0.052, 8, true),
-    iceViolet, 0, 0, 0);
-  addGlow(tower, 0, towerHeight - 0.5, 0.2, 2.2, 0xd8ccff, 0.34);
-  return addGlow;
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 4));
+  geometry.setIndex(indices);
+
+  placeMesh(room, geometry, unlit(0x111b2d, { toneMapped: false }), 0, 0, 0);
+  const material = unlit(0xffffff, {
+    toneMapped: false, vertexColors: true, transparent: true, depthWrite: false
+  });
+  const photo = placeMesh(room, geometry, material, 0, 0, 0);
+  photo.visible = false;
+
+  const shimmer = new THREE.Group();
+  shimmer.visible = false;
+  room.add(shimmer);
+  const rng = randomSequence(716);
+  const hues = [0x7cbcff, 0x8ed9f3, 0xf7bb83, 0xea87ad];
+  const motes = Array.from({ length: 38 }, (_, i) => {
+    const angle = (rng() - 0.5) * 1.58;
+    const { x, y: z } = arcPoint(angle);
+    const river = i < 26;
+    const shoreline = skylineTop(z) - height * 0.737;
+    const y = shoreline + (river ? -rng() * 1.15 : 0.05 + rng() * 0.65);
+    const size = 0.09 + rng() * 0.17;
+    const sprite = addGlow(shimmer, x, y, z + 0.18, size, hues[i % hues.length], 0);
+    sprite.renderOrder = 1;
+    return { sprite, x, phase: rng() * TAU, size, river };
+  });
+
+  let disposed = false;
+  material.addEventListener('dispose', () => { disposed = true; });
+  const texture = new THREE.TextureLoader().load('./assets/bund-skyline.jpg', () => {
+    if (disposed) return;
+    photo.visible = shimmer.visible = true;
+  });
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = anisotropy;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.wrapS = texture.wrapT = THREE.ClampToEdgeWrapping;
+  material.map = texture;
+
+  return time => {
+    if (!shimmer.visible) return;
+    for (const { sprite, x, phase, size, river } of motes) {
+      const wave = Math.sin(time * 1.9 + phase);
+      sprite.position.x = x + wave * 0.07;
+      sprite.scale.set(size * (river ? 3.4 + wave * 0.45 : 1), size * (river ? 0.36 : 1), 1);
+      sprite.material.opacity = (river ? 0.12 : 0.075) * (0.62 + 0.38 * wave);
+    }
+  };
 }
 
 function createCarpetTexture() {
@@ -956,11 +727,11 @@ function createCarpetTexture() {
   });
 }
 
-function createPenthouse() {
+function createPenthouse(anisotropy) {
   const room = new THREE.Group();
-  const updateWater = createRiver(room);
-  const addGlow = createSkyline(room);
-  const gold = makeMat(0xc8a478, 0.30, 0.70);
+  const addGlow = createPenthouseGlow();
+  const updateSkyline = createSkyline(room, anisotropy, addGlow);
+  const gold = makeMat(0xcd9d60, 0.27, 0.68);
   const goldEdge = unlit(0xe0b67e);
   const stoneMap = createStoneTexture();
   stoneMap.wrapS = stoneMap.wrapT = THREE.RepeatWrapping;
@@ -974,15 +745,26 @@ function createPenthouse() {
   const trim = makeMat(0x9a7a60, 0.40, 0.36);
   const warm = unlit(0xffd796);
   const coveWarm = unlit(0xffe0a8);
-  const glassSheen = paintedTexture(16, 256, (ctx, w, h) => {
+  const glassSheen = paintedTexture(512, 256, (ctx, w, h) => {
     const g = ctx.createLinearGradient(0, 0, 0, h);
     g.addColorStop(0, '#ffd4a252');
     g.addColorStop(0.10, '#c89b7818');
-    g.addColorStop(0.50, '#8fb4e406');
+    g.addColorStop(0.50, '#8fb4e412');
     g.addColorStop(0.88, '#c89b7814');
     g.addColorStop(1, '#ffd09d44');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, w, h);
+    for (const [x, color] of [[w * 0.24, '#90bdff36'], [w * 0.77, '#f2b78e3d']]) {
+      ctx.save();
+      ctx.translate(x, h * 0.37);
+      ctx.scale(0.42, 1);
+      const reflection = ctx.createRadialGradient(0, 0, 0, 0, 0, 122);
+      reflection.addColorStop(0, color);
+      reflection.addColorStop(1, '#ffffff00');
+      ctx.fillStyle = reflection;
+      ctx.fillRect(-122, -122, 244, 244);
+      ctx.restore();
+    }
   });
   const glass = unlit(0xffffff, {
     map: glassSheen, transparent: true, opacity: 0.28, depthWrite: false, side: THREE.DoubleSide
@@ -1183,7 +965,12 @@ function createPenthouse() {
     room.add(wingLight);
   }
 
-  return { room, updateWater };
+  for (const [x, color] of [[-5.6, 0x83b5ed], [5.6, 0xba87d8]]) {
+    const cityBounce = new THREE.PointLight(color, 7, 8.5, 2);
+    cityBounce.position.set(x, 3.05, -7.45);
+    room.add(cityBounce);
+  }
+  return { room, updateSkyline };
 }
 
 function ellipsePath(path, rx, rz) {
@@ -1791,266 +1578,320 @@ function createAnimalAvatar(avatarId) {
   };
 }
 
-function createAnimeDealer(dealerId, faceTextures) {
-  const type = DEALER_TYPES.includes(dealerId) ? dealerId : 'miku';
+// Smooth profiles for the porcelain head, fitted vest and neck.
+function dealerLathe(profile, depth) {
+  const spline = new THREE.CatmullRomCurve3(profile.map(([radius, y]) => new THREE.Vector3(radius, y, 0)));
+  const points = spline.getPoints(40).map(({ x, y }) => new THREE.Vector2(Math.max(0, x), y));
+  return new THREE.LatheGeometry(points, 48).scale(1, 1, depth);
+}
+
+// Sweep elliptical cross-sections along a curve with individually tapered widths.
+function dealerStrand(parent, material, sections, depth = 0.6, front = new THREE.Vector3(0, 0, 1)) {
+  const curve = new THREE.CatmullRomCurve3(sections.map(([x, y, z]) => new THREE.Vector3(x, y, z)));
+  const lengthSteps = (sections.length - 1) * 6;
+  const sides = 12;
+  const vertices = [];
+  const indices = [];
+  const wide = new THREE.Vector3();
+  const deep = new THREE.Vector3();
+  for (let i = 0; i <= lengthSteps; i++) {
+    const t = i / lengthSteps;
+    const center = curve.getPoint(t);
+    const tangent = curve.getTangent(t);
+    wide.crossVectors(tangent, front).normalize();
+    deep.crossVectors(wide, tangent).normalize();
+    const section = Math.min(sections.length - 2, Math.floor(i / 6));
+    const fraction = THREE.MathUtils.smoothstep(i / 6 - section, 0, 1);
+    const width = THREE.MathUtils.lerp(sections[section][3], sections[section + 1][3], fraction);
+    for (let j = 0; j < sides; j++) {
+      const angle = TAU * j / sides;
+      const point = center.clone().addScaledVector(wide, width * Math.cos(angle))
+        .addScaledVector(deep, width * depth * Math.sin(angle));
+      vertices.push(point.x, point.y, point.z);
+      if (i === lengthSteps) continue;
+      const a = i * sides + j;
+      const b = i * sides + (j + 1) % sides;
+      indices.push(a, a + sides, b, b, a + sides, b + sides);
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  const mesh = placeMesh(parent, geometry, material, 0, 0, 0);
+  mesh.castShadow = true;
+  return mesh;
+}
+
+function dealerFabric(parent, material, x, y, z, outline, bevel = 0.01, depth = 0.012) {
+  const shape = new THREE.Shape();
+  outline(shape);
+  return placeMesh(parent, new THREE.ExtrudeGeometry(shape, {
+    depth, bevelEnabled: true, bevelSize: bevel, bevelThickness: bevel, bevelSegments: 3
+  }), material, x, y, z);
+}
+
+function createDealerShoe(root, gold, vest) {
+  const shoe = new THREE.Group();
+  shoe.position.set(0, TABLE_TOP_Y + 0.015, 1.88);
+  root.add(shoe);
+  const casing = dealerFabric(shoe, vest, 0.32, 0, 0, shape => {
+    shape.moveTo(-0.35, 0).lineTo(0.33, 0).lineTo(0.33, 0.24);
+    shape.quadraticCurveTo(0.33, 0.33, 0.24, 0.31).lineTo(-0.35, 0.075).closePath();
+  }, 0.009, 0.64);
+  casing.rotation.y = -Math.PI / 2;
+  const ivory = makeMat(0xeadbcb, 0.73);
+  for (let i = 0; i < 5; i++) {
+    const card = box(shoe, ivory, 0, 0.261 + i * 0.012, -0.011 - i * 0.024, 0.54, 0.012, 0.39);
+    card.rotation.x = -0.36;
+  }
+  const topCard = box(shoe, makeMat(0x67283e, 0.58), 0, 0.316, -0.108, 0.49, 0.009, 0.34);
+  topCard.rotation.x = -0.36;
+  box(shoe, gold, 0, 0.056, 0.345, 0.59, 0.018, 0.017);
+}
+
+function createAnimeDealer(type, faceTextures) {
+  const palette = DEALER_PALETTES[type];
   const root = new THREE.Group();
   const bodyGroup = new THREE.Group();
   root.add(bodyGroup);
 
-  const skinMat = makeMat(0xffe7d9, 0.62, 0.02);
+  const skin = makeMat(0xffdfd0, 0.65);
+  const hair = makeMat(palette.hair, 0.46, 0.08);
+  const hairShadow = makeMat(palette.shadow, 0.49, 0.06);
+  const hairLight = makeMat(palette.highlight, 0.42, 0.08);
+  const vest = makeMat(palette.vest, 0.58);
+  const white = makeMat(0xfff6ee, 0.72);
+  const cuffMat = makeMat(0xfffbf5, 0.57);
+  const silk = makeMat(palette.silk, 0.36, 0.1);
+  const gold = makeMat(0xd7ad69, 0.36, 0.56);
+  const bead = new THREE.SphereGeometry(1, 16, 12);
+  const oval = (parent, material, x, y, z, sx, sy, sz) => {
+    const mesh = placeMesh(parent, bead, material, x, y, z);
+    mesh.scale.set(sx, sy, sz);
+    return mesh;
+  };
+  const curveLine = (parent, material, points, radius) => {
+    const curve = new THREE.CatmullRomCurve3(points.map(point => new THREE.Vector3(...point)));
+    return placeMesh(parent, new THREE.TubeGeometry(curve, 24, radius, 6), material, 0, 0, 0);
+  };
 
-  // Palette per dealer
-  let hairHex = 0x39c5bb;
-  let outfitMainHex = 0xffffff;
-  let outfitSubHex = 0x262c3d;
-  let accentHex = 0x39c5bb;
-  if (type === 'sakura') {
-    hairHex = 0xf7a1bf;
-    outfitMainHex = 0xd93855;
-    outfitSubHex = 0xffc6d9;
-    accentHex = 0xeec15c;
-  } else if (type === 'yuki') {
-    hairHex = 0xe6ecf5;
-    outfitMainHex = 0x253252;
-    outfitSubHex = 0xffffff;
-    accentHex = 0xd94356;
-  }
+  const jacket = placeMesh(bodyGroup, dealerLathe([
+    [0, 0.03], [0.49, 0.05], [0.57, 0.12], [0.54, 0.48],
+    [0.48, 0.84], [0.47, 1.11], [0.46, 1.19], [0, 1.2]
+  ], 0.62), vest, 0, 0, 0);
+  const waistcoat = placeMesh(bodyGroup, dealerLathe([
+    [0, 0.91], [0.49, 0.94], [0.49, 1.04], [0.40, 1.29], [0.41, 1.5],
+    [0.51, 1.79], [0.51, 1.93], [0.43, 2.03], [0.24, 2.1], [0, 2.11]
+  ], 0.65), vest, 0, 0, 0.02);
+  jacket.castShadow = waistcoat.castShadow = true;
 
-  const hairMat = makeMat(hairHex, 0.46, 0.08);
-  const outfitMainMat = makeMat(outfitMainHex, 0.56, 0.04);
-  const outfitSubMat = makeMat(outfitSubHex, 0.52, 0.06);
-  const accentMat = makeMat(accentHex, 0.35, 0.25);
-
-  // Lower dress / skirt
-  const skirtGeo = new THREE.CylinderGeometry(0.32, 0.72, 1.05, 28);
-  const skirt = new THREE.Mesh(skirtGeo, type === 'miku' ? outfitSubMat : outfitMainMat);
-  skirt.position.y = 0.54;
-  skirt.castShadow = true;
-  bodyGroup.add(skirt);
-
-  // Upper torso
-  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 0.62, 22), outfitMainMat);
-  torso.position.y = 1.24;
-  torso.castShadow = true;
-  bodyGroup.add(torso);
-
-  const trimGold = makeMat(0xd5ae78, 0.37, 0.53);
-  const satin = makeMat(type === 'sakura' ? 0x661e32 : 0x202736, 0.52, 0.1);
+  placeMesh(bodyGroup, dealerLathe([
+    [0, 1.99], [0.15, 2.01], [0.127, 2.2], [0.146, 2.32], [0, 2.33]
+  ], 0.88), skin, 0, 0, 0.027);
+  const bib = new THREE.BufferGeometry();
+  bib.setAttribute('position', new THREE.Float32BufferAttribute([
+    -0.14, 2.09, 0.155, 0.14, 2.09, 0.155, 0, 2.1, 0.225,
+    -0.19, 1.91, 0.334, 0.19, 1.91, 0.334, 0, 1.91, 0.368,
+    -0.095, 1.73, 0.343, 0.095, 1.73, 0.343, 0, 1.58, 0.322
+  ], 3));
+  bib.setIndex([0, 3, 5, 0, 5, 2, 2, 5, 4, 2, 4, 1, 3, 6, 5, 5, 6, 8, 5, 8, 7, 5, 7, 4]);
+  bib.computeVertexNormals();
+  placeMesh(bodyGroup, bib, white, 0, 0, 0);
   for (const side of [-1, 1]) {
-    beam(bodyGroup, satin, new THREE.Vector3(side * 0.20, 1.49, 0.22),
-      new THREE.Vector3(side * 0.065, 1.21, 0.306), 0.045);
-    beam(bodyGroup, trimGold, new THREE.Vector3(side * 0.20, 1.49, 0.258),
-      new THREE.Vector3(side * 0.065, 1.21, 0.341), 0.009);
+    curveLine(bodyGroup, gold, [
+      [side * 0.19, 1.91, 0.339], [side * 0.097, 1.73, 0.35], [0, 1.58, 0.332]
+    ], 0.009);
+    const collar = dealerFabric(bodyGroup, cuffMat, side * 0.022, 2.01, 0.296, shape => {
+      shape.moveTo(0, 0.057).lineTo(0.124, 0.099).lineTo(0.169, -0.005).lineTo(0.081, -0.095).closePath();
+    });
+    collar.scale.x = side;
+    collar.rotation.x = -0.68;
+    const bow = dealerFabric(bodyGroup, silk, 0, 1.959, 0.371, shape => {
+      shape.moveTo(0, 0.009).bezierCurveTo(0.044, 0.035, 0.135, 0.09, 0.153, 0.055);
+      shape.quadraticCurveTo(0.175, 0.01, 0.151, -0.052);
+      shape.bezierCurveTo(0.135, -0.077, 0.043, -0.034, 0, -0.013).closePath();
+    }, 0.014);
+    bow.scale.x = side;
+    bow.rotation.y = side * 0.14;
+    curveLine(bodyGroup, gold, [
+      [side * 0.24, 1.34, 0.244], [side * 0.31, 1.36, 0.205], [side * 0.35, 1.38, 0.154]
+    ], 0.008);
   }
-  for (const y of [1.075, 1.145, 1.215]) {
-    placeMesh(bodyGroup, new THREE.SphereGeometry(0.023, 10, 8), trimGold, 0, y, 0.337);
+  oval(bodyGroup, silk, 0, 1.959, 0.395, 0.039, 0.041, 0.027);
+  for (const [y, z] of [[1.52, 0.294], [1.39, 0.287], [1.26, 0.291], [1.13, 0.306]]) {
+    oval(bodyGroup, gold, 0, y, z, 0.024, 0.024, 0.013);
   }
-  const badge = box(bodyGroup, trimGold, 0.19, 1.37, 0.254, 0.097, 0.039, 0.015);
-  badge.rotation.y = 0.52;
+  const namePin = box(bodyGroup, gold, 0.283, 1.78, 0.295, 0.125, 0.035, 0.015);
+  namePin.rotation.y = 0.42;
 
-  // Outfit-specific details
-  if (type === 'miku') {
-    // Cyan tie + skirt hem trim
-    const tie = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.34, 6), accentMat);
-    tie.rotation.x = Math.PI;
-    tie.position.set(0, 1.28, 0.32);
-    bodyGroup.add(tie);
-
-    const trim = new THREE.Mesh(new THREE.TorusGeometry(0.68, 0.032, 10, 32), accentMat);
-    trim.rotation.x = Math.PI / 2;
-    trim.position.y = 0.08;
-    bodyGroup.add(trim);
-  } else if (type === 'sakura') {
-    // Gold obi sash + kimono pink collar
-    const obi = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.38, 0.24, 24), accentMat);
-    obi.position.y = 1.02;
-    bodyGroup.add(obi);
-
-    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.05, 10, 20), outfitSubMat);
-    collar.rotation.x = Math.PI / 2;
-    collar.position.y = 1.52;
-    bodyGroup.add(collar);
-  } else {
-    // Yuki white maid apron + collar ribbon
-    const apron = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.62, 0.88, 20, 1, false, -0.9, 1.8), outfitSubMat);
-    apron.position.set(0, 0.58, 0.04);
-    bodyGroup.add(apron);
-
-    const bib = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.42, 0.08), outfitSubMat);
-    bib.position.set(0, 1.28, 0.3);
-    bodyGroup.add(bib);
-
-    const bow = new THREE.Mesh(new THREE.SphereGeometry(0.08, 12, 12), accentMat);
-    bow.scale.set(1.5, 0.8, 0.7);
-    bow.position.set(0, 1.48, 0.34);
-    bodyGroup.add(bow);
-  }
-
-  // Articulated arms (pivoted at shoulders)
-  const makeArm = (side) => {
-    const pivot = new THREE.Group();
-    pivot.position.set(side * 0.36, 1.44, 0.04);
-
-    const sleeveGeo = type === 'sakura'
-      ? new THREE.ConeGeometry(0.2, 0.48, 14)
-      : new THREE.CapsuleGeometry(0.095, 0.32, 8, 12);
-    const sleeve = new THREE.Mesh(sleeveGeo, type === 'sakura' ? outfitSubMat : outfitMainMat);
-    sleeve.position.set(side * 0.08, -0.2, 0.06);
-    sleeve.rotation.z = side * 0.28;
-    pivot.add(sleeve);
-
-    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.085, 14, 12), skinMat);
-    hand.position.set(side * 0.16, -0.44, 0.14);
-    pivot.add(hand);
-    const cuff = placeMesh(pivot, new THREE.CylinderGeometry(0.098, 0.094, 0.062, 14),
-      trimGold, side * 0.136, -0.367, 0.113);
-    cuff.rotation.z = side * 0.28;
-
-    bodyGroup.add(pivot);
-    return pivot;
+  const makeArm = side => {
+    const arm = new THREE.Group();
+    arm.position.set(side * 0.46, 1.89, 0.035);
+    bodyGroup.add(arm);
+    dealerStrand(arm, white, [
+      [0, 0.13, -0.025, 0.005], [side * 0.043, -0.034, 0, 0.144],
+      [side * 0.07, -0.22, 0.032, 0.117], [side * 0.065, -0.38, 0.15, 0.103],
+      [side * 0.016, -0.45, 0.34, 0.092], [-side * 0.059, -0.46, 0.52, 0.077]
+    ], 0.91, new THREE.Vector3(1, 0, 0));
+    const glove = new THREE.Group();
+    glove.position.set(-side * 0.062, -0.46, 0.52);
+    glove.rotation.y = -side * 0.25;
+    arm.add(glove);
+    const cuff = placeMesh(glove, new THREE.CylinderGeometry(0.078, 0.083, 0.076, 24),
+      cuffMat, 0, 0, -0.01);
+    cuff.rotation.x = Math.PI / 2;
+    oval(glove, gold, side * 0.039, 0.069, -0.017, 0.018, 0.01, 0.018);
+    oval(glove, cuffMat, 0, 0, 0.064, 0.073, 0.047, 0.09);
+    for (let i = 0; i < 4; i++) {
+      oval(glove, cuffMat, side * (i - 1.5) * 0.032, -0.006, 0.125 - Math.abs(i - 1) * 0.013,
+        0.023, 0.027, 0.064 - Math.abs(i - 1) * 0.007).rotation.x = -0.13;
+    }
+    oval(glove, cuffMat, -side * 0.058, -0.013, 0.064, 0.031, 0.031, 0.054).rotation.y = -side * 0.48;
+    return arm;
   };
   const leftArm = makeArm(-1);
   const rightArm = makeArm(1);
+  createDealerShoe(root, gold, vest);
 
-  // Neck
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.12, 0.16, 14), skinMat);
-  neck.position.y = 1.6;
-  bodyGroup.add(neck);
-
-  // Head group with anime CanvasTexture face
   const headGroup = new THREE.Group();
-  headGroup.position.set(0, 2.02, 0);
+  headGroup.position.set(0, 2.586, 0.034);
   bodyGroup.add(headGroup);
-
-  const faceTex = faceTextures[type] || faceTextures.miku;
-  const headMat = new THREE.MeshStandardMaterial({
-    map: faceTex,
-    roughness: 0.58,
-    metalness: 0.02
-  });
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.45, 28, 24), headMat);
-  // Rotate sphere so UV u=0.5 faces +Z (front towards table)
-  head.rotation.y = -Math.PI / 2;
+  const headGeometry = dealerLathe([
+    [0, -0.435], [0.14, -0.413], [0.265, -0.354], [0.35, -0.267],
+    [0.417, -0.148], [0.449, -0.015], [0.448, 0.119], [0.408, 0.267],
+    [0.314, 0.385], [0.17, 0.45], [0, 0.471]
+  ], 0.86);
+  const faceUV = headGeometry.attributes.uv;
+  const vertices = headGeometry.attributes.position;
+  for (let i = 0; i < faceUV.count; i++) {
+    const x = vertices.getX(i);
+    const z = vertices.getZ(i);
+    const u = 0.5 + x / 1.02;
+    faceUV.setXY(i, z >= 0 ? u : THREE.MathUtils.lerp(u, x < 0 ? 0 : 1, Math.min(1, -z * 7)),
+      0.5 + vertices.getY(i) / 1.02);
+  }
+  const faceMaterial = makeMat(0xe4c8ba, 0.78, 0, { map: faceTextures[0], envMapIntensity: 0.22 });
+  const head = placeMesh(headGroup, headGeometry, faceMaterial, 0, 0, 0);
   head.castShadow = true;
-  headGroup.add(head);
-
-  // Keep the crown above the eyes and extend the hairline only across the back.
-  const hairCap = placeMesh(headGroup, new THREE.SphereGeometry(0.485, 28, 16, 0, TAU, 0, Math.PI * 0.42),
-    hairMat, 0, 0.027, -0.04);
-  hairCap.rotation.x = -0.12;
-  hairCap.castShadow = true;
-  const backCap = placeMesh(headGroup, new THREE.SphereGeometry(0.48, 20, 18, Math.PI, Math.PI, 0, Math.PI * 0.67),
-    hairMat, 0, 0.022, -0.058);
-  backCap.castShadow = true;
-
-  // Cute anime front bangs (5 sculpted strands)
-  for (let i = -2; i <= 2; i++) {
-    const bang = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.28, 10), hairMat);
-    bang.rotation.x = Math.PI + 0.18;
-    bang.rotation.z = i * 0.08;
-    bang.position.set(i * 0.13, 0.25 - Math.abs(i) * 0.02, 0.42 - Math.abs(i) * 0.04);
-    headGroup.add(bang);
+  for (const side of [-1, 1]) {
+    oval(headGroup, skin, side * 0.43, -0.096, 0.019, 0.061, 0.104, 0.064);
+    oval(headGroup, gold, side * 0.437, -0.163, 0.068, 0.023, 0.028, 0.016);
   }
 
-  // Side face-framing hair locks
-  for (const s of [-1, 1]) {
-    const lock = new THREE.Mesh(new THREE.CapsuleGeometry(0.085, 0.36, 8, 12), hairMat);
-    lock.position.set(s * 0.41, -0.06, 0.16);
-    lock.rotation.z = -s * 0.1;
-    headGroup.add(lock);
+  const cap = new THREE.PlaneGeometry(1, 1, 48, 20);
+  const capPositions = cap.attributes.position;
+  const capUV = cap.attributes.uv;
+  for (let i = 0; i < capPositions.count; i++) {
+    const angle = (capUV.getX(i) - 0.5) * TAU;
+    const front = (1 + Math.cos(angle)) / 2;
+    const hem = THREE.MathUtils.lerp(2.24, 1.32, front ** 1.7);
+    const latitude = (1 - capUV.getY(i)) * hem;
+    capPositions.setXYZ(i, 0.488 * Math.sin(angle) * Math.sin(latitude),
+      0.034 + 0.488 * Math.cos(latitude), -0.018 + 0.439 * Math.cos(angle) * Math.sin(latitude));
+  }
+  cap.computeVertexNormals();
+  placeMesh(headGroup, cap, hair, 0, 0, 0).castShadow = true;
+
+  const part = type === 'sakura' ? -1 : 1;
+  for (const [material, sections] of [
+    [hair, [[0.12, 0.497, 0.12, 0.01], [0.052, 0.406, 0.30, 0.133], [-0.098, 0.29, 0.409, 0.133], [-0.241, 0.162, 0.366, 0.005]]],
+    [hairLight, [[0.164, 0.47, 0.15, 0.003], [0.052, 0.392, 0.368, 0.059], [-0.077, 0.295, 0.452, 0.054], [-0.215, 0.193, 0.397, 0.003]]],
+    [hair, [[0.143, 0.465, 0.18, 0.01], [0.226, 0.36, 0.322, 0.118], [0.279, 0.238, 0.344, 0.105], [0.325, 0.113, 0.275, 0.003]]],
+    [hairShadow, [[-0.041, 0.492, 0.09, 0.003], [-0.218, 0.372, 0.318, 0.125], [-0.321, 0.233, 0.329, 0.09], [-0.39, 0.116, 0.236, 0.004]]]
+  ]) {
+    dealerStrand(headGroup, material, sections.map(([x, y, z, width]) => [x * part, y, z, width]), 0.4);
   }
 
-  // Secondary hair accessories & swaying hair parts
   const swayParts = [];
+  for (const side of [-1, 1]) {
+    dealerStrand(headGroup, hair, [
+      [side * 0.266, 0.383, 0.17, 0.012], [side * 0.405, 0.213, 0.245, 0.107],
+      [side * 0.441, -0.064, 0.21, 0.084], [side * 0.397, -0.33, 0.238, 0.052],
+      [side * 0.342, type === 'miku' ? -0.43 : -0.56, 0.282, 0.003]
+    ]);
+  }
 
   if (type === 'miku') {
-    const tieMat = makeMat(0x1f222e, 0.35, 0.2);
-    const magentaMat = makeMat(0xf24b88, 0.4);
-    for (const s of [-1, 1]) {
-      const twinPivot = new THREE.Group();
-      twinPivot.position.set(s * 0.48, 0.22, -0.06);
-
-      // Hair tie cube
-      const hairTie = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 0.14), tieMat);
-      twinPivot.add(hairTie);
-      const tieStripe = new THREE.Mesh(new THREE.BoxGeometry(0.155, 0.04, 0.155), magentaMat);
-      twinPivot.add(tieStripe);
-
-      // Long iconic twin-tail
-      const upperTail = new THREE.Mesh(new THREE.CapsuleGeometry(0.12, 0.56, 10, 14), hairMat);
-      upperTail.position.set(s * 0.22, -0.34, -0.08);
-      upperTail.rotation.z = s * 0.34;
-      upperTail.castShadow = true;
-      twinPivot.add(upperTail);
-
-      const lowerTail = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.68, 12), hairMat);
-      lowerTail.rotation.x = Math.PI;
-      lowerTail.position.set(s * 0.36, -0.88, -0.14);
-      lowerTail.rotation.z = s * 0.18;
-      twinPivot.add(lowerTail);
-
-      headGroup.add(twinPivot);
-      swayParts.push({ node: twinPivot, side: s, baseZ: 0 });
+    const headset = makeMat(0x242239, 0.38, 0.24);
+    const ribbon = makeMat(0xe478a0, 0.4, 0.22);
+    for (const side of [-1, 1]) {
+      const tail = new THREE.Group();
+      tail.position.set(side * 0.452, 0.275, -0.13);
+      headGroup.add(tail);
+      swayParts.push({ node: tail, side });
+      for (const [offset, material] of [[0, hair], [-0.093, hairShadow], [0.105, hairLight]]) {
+        dealerStrand(tail, material, [
+          [0, 0, 0, 0.075], [side * (0.23 + offset), -0.105, -0.04 + offset, 0.143],
+          [side * (0.31 + offset), -0.44, -0.06 + offset, 0.136],
+          [side * (0.33 + offset), -0.84, -0.16 + offset, 0.107],
+          [side * (0.52 + offset), -1.19 + offset, -0.125, 0.004]
+        ], 0.67);
+      }
+      for (const [offset, width, material] of [[0, 0.092, headset], [0.037, 0.02, ribbon]]) {
+        const tie = placeMesh(tail, new THREE.CylinderGeometry(0.125, 0.125, width, 8),
+          material, side * 0.046, -0.013 + offset, -0.005);
+        tie.rotation.z = side * 1.03;
+      }
+      oval(headGroup, headset, side * 0.459, -0.061, 0.058, 0.058, 0.105, 0.105);
+      oval(headGroup, hairLight, side * 0.509, -0.061, 0.058, 0.014, 0.07, 0.07);
     }
-  } else if (type === 'sakura') {
-    // Long back flowing hair
-    const backHair = new THREE.Mesh(new THREE.CapsuleGeometry(0.38, 0.72, 12, 18), hairMat);
-    backHair.position.set(0, -0.38, -0.26);
-    backHair.scale.set(1.15, 1, 0.55);
-    headGroup.add(backHair);
-    swayParts.push({ node: backHair, side: 1, baseZ: 0 });
-
-    // Crimson & gold sakura hairpin
-    const pinGroup = new THREE.Group();
-    pinGroup.position.set(-0.38, 0.28, 0.18);
-    const petalMat = makeMat(0xff4d79, 0.4);
-    for (let i = 0; i < 5; i++) {
-      const a = (i / 5) * Math.PI * 2;
-      const p = new THREE.Mesh(new THREE.SphereGeometry(0.065, 10, 10), petalMat);
-      p.position.set(Math.cos(a) * 0.08, Math.sin(a) * 0.08, 0);
-      pinGroup.add(p);
-    }
-    const center = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 10), accentMat);
-    center.position.z = 0.03;
-    pinGroup.add(center);
-    headGroup.add(pinGroup);
+    curveLine(headGroup, headset, [[0.49, -0.1, 0.12], [0.428, -0.188, 0.27], [0.312, -0.247, 0.32]], 0.013);
+    oval(headGroup, headset, 0.3, -0.248, 0.325, 0.033, 0.018, 0.018);
   } else {
-    // Yuki: long silver back hair + adorable cat ears + lace maid headband
-    const backHair = new THREE.Mesh(new THREE.CapsuleGeometry(0.36, 0.68, 12, 18), hairMat);
-    backHair.position.set(0, -0.36, -0.25);
-    backHair.scale.set(1.12, 1, 0.55);
-    headGroup.add(backHair);
-    swayParts.push({ node: backHair, side: 1, baseZ: 0 });
-
-    const earInnerMat = makeMat(0xf7a4b8, 0.55);
-    for (const s of [-1, 1]) {
-      const ear = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.3, 10), hairMat);
-      ear.position.set(s * 0.28, 0.48, 0.02);
-      ear.rotation.z = -s * 0.26;
-      headGroup.add(ear);
-
-      const earIn = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.18, 8), earInnerMat);
-      earIn.position.set(s * 0.28, 0.46, 0.08);
-      earIn.rotation.z = -s * 0.26;
-      headGroup.add(earIn);
+    const locks = new THREE.Group();
+    headGroup.add(locks);
+    swayParts.push({ node: locks, side: 1 });
+    for (let i = -3; i <= 3; i++) {
+      const x = i * 0.122;
+      dealerStrand(locks, i % 3 === 0 ? hairLight : i % 3 === 1 ? hairShadow : hair, [
+        [x * 0.74, 0.288, -0.285, 0.035], [x, 0.055, -0.283, 0.168],
+        [x * 1.36, -0.34, -0.253, 0.16], [x * 1.64 + 0.035, -0.73, -0.223, 0.109],
+        [x * 1.68 - 0.10, -1.08 + Math.abs(x) * 0.22, -0.173, 0.004]
+      ]);
     }
 
-    // White lace headband
-    const band = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.045, 10, 28, Math.PI), outfitSubMat);
-    band.position.set(0, 0.1, 0.08);
-    band.rotation.z = 0;
-    headGroup.add(band);
+    if (type === 'sakura') {
+      const pin = new THREE.Group();
+      pin.position.set(-0.369, 0.264, 0.411);
+      pin.rotation.set(0.18, -0.38, 0.2);
+      headGroup.add(pin);
+      for (const [x, y, scale] of [[0, 0, 1], [-0.135, -0.081, 0.62]]) {
+        for (let i = 0; i < 5; i++) {
+          const angle = TAU * i / 5;
+          const petal = oval(pin, hairLight, x + Math.sin(angle) * 0.058 * scale,
+            y + Math.cos(angle) * 0.058 * scale, 0, 0.037 * scale, 0.054 * scale, 0.025 * scale);
+          petal.rotation.z = -angle;
+        }
+        oval(pin, gold, x, y, 0.021, 0.024 * scale, 0.024 * scale, 0.019 * scale);
+      }
+      curveLine(pin, gold, [[0, -0.044, 0], [-0.02, -0.135, 0.018], [0.001, -0.20, 0.029]], 0.007);
+      oval(pin, hairLight, 0.001, -0.207, 0.029, 0.019, 0.032, 0.014);
+    } else {
+      for (const side of [-1, 1]) {
+        for (let i = 0; i < 9; i++) {
+          const braid = oval(headGroup, i % 2 ? hairLight : hair, side * (0.44 + i * 0.012 + (i % 2) * 0.04),
+            -0.13 - i * 0.069, 0.225 - i * 0.02, 0.071 - i * 0.003, 0.072, 0.039);
+          braid.rotation.z = side * (i % 2 ? -0.56 : 0.51);
+        }
+        oval(headGroup, silk, side * 0.547, -0.743, 0.056, 0.038, 0.026, 0.035);
+      }
+
+      const jewel = new THREE.OctahedronGeometry(1);
+      const crystal = makeMat(0x629ed5, 0.28, 0.31, { emissive: 0x364a68, emissiveIntensity: 0.28 });
+      curveLine(headGroup, gold, [
+        [-0.32, 0.342, 0.296], [-0.18, 0.414, 0.319], [0, 0.447, 0.323],
+        [0.18, 0.414, 0.319], [0.32, 0.342, 0.296]
+      ], 0.014);
+      for (let i = -2; i <= 2; i++) {
+        const gem = placeMesh(headGroup, jewel, crystal, i * 0.104, 0.501 - Math.abs(i) * 0.041, 0.348);
+        gem.scale.set(0.044 - Math.abs(i) * 0.008, 0.087 - Math.abs(i) * 0.022, 0.035);
+        gem.rotation.z = -i * 0.17;
+      }
+    }
   }
 
-  return {
-    type,
-    root,
-    bodyGroup,
-    headGroup,
-    leftArm,
-    rightArm,
-    swayParts
-  };
+  return { root, bodyGroup, headGroup, leftArm, rightArm, swayParts, faceMaterial, faceTextures };
 }
 
 function disposeObjects(root, textures = false, resources = new Set()) {
@@ -2223,7 +2064,7 @@ function createSceneController() {
   let dealerPopTimer = 0;
   let dealerWaveTimer = 0;
   let activeToss = null;
-  let updateWater = null;
+  let updateSkyline = null;
   let turnArc = null;
   let turnLight = null;
   let actingRecord = null;
@@ -2950,61 +2791,66 @@ function createSceneController() {
 
     const dt = Math.min(clock.getDelta(), 0.05);
     const t = clock.elapsedTime;
-    updateWater(t);
+    updateSkyline(t);
     animateDeal(t);
 
-    // 1. Anime Dealer animations (idle sway + deal wave + cheer clap + pop-in)
     if (dealerObj) {
-      if (dealerPopTimer > 0) {
-        dealerPopTimer = Math.max(0, dealerPopTimer - dt);
-        const s = easeOutBack(1 - dealerPopTimer / 0.45);
-        dealerObj.root.scale.setScalar(0.93 + Math.min(1.025, s) * 0.07);
-      } else {
-        dealerObj.root.scale.setScalar(1);
+      dealerPopTimer = Math.max(0, dealerPopTimer - dt);
+      const pop = easeOutBack(1 - dealerPopTimer / 0.45);
+      dealerObj.bodyGroup.scale.setScalar(0.93 + Math.min(1.025, pop) * 0.07);
+
+      dealerObj.bodyGroup.position.y = Math.sin(t * 2.2) * 0.013;
+      dealerObj.headGroup.rotation.set(-0.2, Math.sin(t * 0.85) * 0.064, Math.sin(t * 1.4) * 0.025);
+      for (const { node, side } of dealerObj.swayParts) {
+        node.rotation.z = Math.sin(t * 1.8 + side) * 0.033;
+        node.rotation.x = Math.cos(t * 1.25 + side) * 0.022;
       }
 
-      dealerObj.bodyGroup.position.y = Math.sin(t * 2.2) * 0.035;
-      dealerObj.headGroup.rotation.x = -0.24;
-      dealerObj.headGroup.rotation.z = Math.sin(t * 1.4) * 0.045;
-      dealerObj.headGroup.rotation.y = Math.sin(t * 0.9) * 0.08;
+      const blink = clamp01((t % 4.7 - 3.2) / 0.19);
+      dealerObj.faceMaterial.map = dealerObj.faceTextures[Math.round(Math.sin(Math.PI * blink) * 3)];
 
-      for (const sp of dealerObj.swayParts) {
-        sp.node.rotation.z = sp.baseZ + Math.sin(t * 2.1 + sp.side) * 0.07;
-      }
-
+      let rightPitch = -0.16 + Math.cos(t * 1.8) * 0.025;
+      let leftPitch = -0.16 + Math.sin(t * 1.8) * 0.025;
+      let rightYaw = 0;
+      let leftYaw = 0;
+      let rightRoll = -0.07;
+      let leftRoll = 0.07;
       const tossAge = activeToss ? t - activeToss.time : Infinity;
-      dealerObj.rightArm.rotation.y = 0;
-      if (tossAge < 0.20) {
-        const extension = Math.pow(1 - tossAge / 0.20, 0.8);
-        dealerObj.rightArm.rotation.set(-0.25 - 1.15 * extension,
-          activeToss.yaw * extension, -0.07 + activeToss.yaw * 0.40 * extension, 'YXZ');
-        dealerObj.leftArm.rotation.set(-0.28, 0, 0.12);
-        dealerObj.headGroup.rotation.y += activeToss.yaw * 0.18 * extension;
+      if (tossAge < DEAL_STAGGER) {
+        const reach = Math.sin(Math.PI * clamp01(tossAge / DEAL_STAGGER));
+        rightPitch -= 0.55 * reach;
+        rightYaw = activeToss.yaw * 0.45 * reach - 0.14 * reach;
+        rightRoll += activeToss.yaw * 0.15 * reach;
+        dealerObj.headGroup.rotation.y += activeToss.yaw * 0.13 * reach;
       } else if (dealerCheerTimer > 0) {
         dealerCheerTimer = Math.max(0, dealerCheerTimer - dt);
         const elapsed = DEALER_CHEER_DURATION - dealerCheerTimer;
-        const clap = (1 - Math.cos(elapsed * 15)) / 2;
-        dealerObj.leftArm.rotation.set(-0.83, 0, -0.24 + clap * 1.32, 'XYZ');
-        dealerObj.rightArm.rotation.set(-0.83, 0, 0.24 - clap * 1.32, 'XYZ');
-        if (elapsed > 2.15) {
-          dealerObj.leftArm.rotation.set(-0.31, 0, 0.12);
-          dealerObj.rightArm.rotation.set(-1.92, 0, 0.46 + Math.sin(elapsed * 15) * 0.42);
-        }
-        dealerObj.bodyGroup.position.y = Math.abs(Math.sin(elapsed * 7.5)) * 0.14;
-        dealerObj.headGroup.rotation.z += Math.sin(elapsed * 6) * 0.09;
+        const intensity = Math.sin(Math.PI * elapsed / DEALER_CHEER_DURATION) ** 0.6;
+        const clap = (1 - Math.cos(elapsed * 13)) / 2;
+        leftPitch -= 0.63 * intensity;
+        rightPitch -= 0.63 * intensity;
+        leftYaw = (0.14 + clap * 0.38) * intensity;
+        rightYaw = -leftYaw;
+        dealerObj.bodyGroup.position.y += clap * 0.047 * intensity;
       } else if (dealerWaveTimer > 0) {
         dealerWaveTimer = Math.max(0, dealerWaveTimer - dt);
-        const p = 1 - dealerWaveTimer / 0.85;
-        const swing = Math.sin(p * Math.PI * 2);
-        dealerObj.rightArm.rotation.x = -0.75 - Math.abs(swing) * 0.35;
-        dealerObj.rightArm.rotation.z = 0.2 + swing * 0.45;
-        dealerObj.leftArm.rotation.x = -0.25;
-        dealerObj.leftArm.rotation.z = 0;
-      } else {
-        dealerObj.leftArm.rotation.x = -0.18 + Math.sin(t * 1.8) * 0.06;
-        dealerObj.rightArm.rotation.x = -0.18 + Math.cos(t * 1.8) * 0.06;
-        dealerObj.leftArm.rotation.z = 0.06;
-        dealerObj.rightArm.rotation.z = -0.06;
+        const progress = 1 - dealerWaveTimer / 0.85;
+        const intensity = Math.sin(Math.PI * progress);
+        rightPitch -= 1.44 * intensity;
+        rightRoll += (0.5 + Math.sin(progress * TAU * 2) * 0.25) * intensity;
+      }
+
+      const follow = 1 - Math.exp(-dt * 29);
+      for (const [arm, pitch, yaw, roll] of [
+        [dealerObj.leftArm, leftPitch, leftYaw, leftRoll],
+        [dealerObj.rightArm, rightPitch, rightYaw, rightRoll]
+      ]) {
+        arm.rotation.set(
+          THREE.MathUtils.lerp(arm.rotation.x, pitch, follow),
+          THREE.MathUtils.lerp(arm.rotation.y, yaw, follow),
+          THREE.MathUtils.lerp(arm.rotation.z, roll, follow),
+          'YXZ'
+        );
       }
     }
 
@@ -3245,11 +3091,9 @@ function createSceneController() {
     cardBackTex = createCardBackTexture();
     starTex = createStarParticleTexture();
     dealerBtnTex = createDealerButtonTexture();
-    dealerFaceTextures = {
-      miku: createDealerFaceTexture('#39c5bb', 'rgba(255, 148, 178, 0.55)'),
-      sakura: createDealerFaceTexture('#f26b98', 'rgba(255, 132, 168, 0.62)'),
-      yuki: createDealerFaceTexture('#5588e8', 'rgba(255, 155, 182, 0.52)')
-    };
+    dealerFaceTextures = Object.fromEntries(Object.entries(DEALER_PALETTES).map(([type, palette]) => [
+      type, [1, 0.65, 0.30, 0.035].map(openness => createDealerFaceTexture(palette, openness))
+    ]));
 
     cardGeo = new THREE.BoxGeometry(0.68, 0.018, 0.96);
     boardCardGeo = new THREE.BoxGeometry(BOARD_CARD_WIDTH, 0.022, BOARD_CARD_DEPTH);
@@ -3276,8 +3120,8 @@ function createSceneController() {
     initChipMaterials();
 
     // Build table & scene layers
-    const penthouse = createPenthouse();
-    updateWater = penthouse.updateWater;
+    const penthouse = createPenthouse(renderer.capabilities.getMaxAnisotropy());
+    updateSkyline = penthouse.updateSkyline;
     turnArc = createTurnArc();
     turnLight = new THREE.PointLight(0xffb845, 0, 2.4, 2);
     scene.add(penthouse.room, createOvalTable(feltTex), turnArc, turnLight);
@@ -3335,7 +3179,7 @@ function createSceneController() {
       scene.remove(dealerObj.root);
       disposeObjects(dealerObj.root);
     }
-    dealerObj = createAnimeDealer(nextId, dealerFaceTextures);
+    dealerObj = createAnimeDealer(nextId, dealerFaceTextures[nextId]);
     dealerObj.root.position.copy(DEALER_POS);
     scene.add(dealerObj.root);
     dealerPopTimer = 0.45;
@@ -3655,7 +3499,7 @@ function createSceneController() {
         feltTex, cardBackTex, starTex, dealerBtnTex, cardGeo, boardCardGeo, boardShadowGeo,
         boardShadowMat, boardShadowMat.map, cardEdgeMat, cardBackMat, chipGeo,
         showdownFrameGeo, showdownShadeGeo, showdownFrameMat, showdownShadeMat,
-        scene.environment, ...Object.values(dealerFaceTextures)
+        scene.environment, ...Object.values(dealerFaceTextures).flat()
       ]);
       for (const material of cardFaceCache.values()) resources.add(material).add(material.map);
       for (const { mats } of chipMatBank) {
@@ -3692,7 +3536,7 @@ function createSceneController() {
     pendingPayout = null;
     dealerCheerTimer = dealerWaveTimer = dealerPopTimer = 0;
     dealerObj = activeToss = actingRecord = null;
-    turnArc = turnLight = ambientMotes = updateWater = null;
+    turnArc = turnLight = ambientMotes = updateSkyline = null;
     betsGroup?.clear();
     stacksGroup?.clear();
     stacksGroup = null;
@@ -3705,6 +3549,8 @@ function createSceneController() {
   }
 
   return {
+    mount: init,
+    updateState: syncView,
     init,
     syncView,
     setDealer,

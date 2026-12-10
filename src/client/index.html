@@ -209,15 +209,11 @@
               </div>
               <button type="button" class="icon-close" id="btn-close-raise" aria-label="收起下注面板">×</button>
             </div>
-            <div id="raise-legal-range" class="raise-legal-range"></div>
             <div class="raise-body">
               <div id="quick-bets" class="quick-bets" aria-label="快捷下注"></div>
               <div id="raise-jar" class="raise-jar" role="slider" tabindex="0" aria-label="筹码罐，调节下注目标" aria-orientation="vertical" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"></div>
             </div>
-            <div class="raise-amount">
-              <label for="bet-input">本轮投入总额</label>
-              <input type="number" id="bet-input" min="0" step="1" value="0" inputmode="numeric">
-            </div>
+            <input type="number" id="bet-input" min="0" step="1" value="0" inputmode="numeric" aria-label="下注金额" aria-describedby="preview-detail">
           </section>
         </footer>
       </div>
