@@ -1504,20 +1504,25 @@
     }
   }
 
+  function createPotOddsBar() {
+    const bar = createEl('div', 'coach-pot-odds-bar');
+    const title = createEl('strong', 'coach-pot-odds-title', '底池赔率');
+    const value = createEl('span', 'coach-pot-odds-value');
+    bar.append(title, value);
+    el.coachContent.append(bar);
+    return { bar, value };
+  }
+
   function renderCoachPotOddsCard(view) {
-    const card = state.coachCards.potOdds;
-    if (!card) return;
+    const bar = state.coachCards.potOdds;
+    if (!bar) return;
     const odds = view?.coach?.potOdds;
-    const conclusion = odds
-      ? `${odds.ratioText} 需 ${odds.requiredEquityDisplay} 胜率`
-      : view?.legalActions?.canCheck ? '可免费过牌' : '无需补注';
-    const body = updateCoachCard(card, '', conclusion);
-    if (odds?.explanation) {
-      addCoachText(body, '', odds.explanation);
-    } else if (view?.legalActions?.canCheck) {
-      addCoachText(body, '', '当前无需投入额外筹码即可看下一张牌。');
+    if (odds) {
+      bar.value.textContent = `总池 ${odds.potAfterCall} · 补 ${odds.callAmount} · ${odds.ratioText} · 需 ${odds.requiredEquityDisplay}`;
+      bar.value.classList.remove('is-muted');
     } else {
-      addCoachText(body, '', '当前无需补注。');
+      bar.value.textContent = view?.legalActions?.canCheck ? '可免费过牌' : '无需补注';
+      bar.value.classList.add('is-muted');
     }
   }
 
@@ -1694,7 +1699,7 @@
         if (createCards) {
           clearChildren(el.coachContent);
           state.coachCards = {
-            potOdds: createCoachCard('potOdds', '底池赔率'),
+            potOdds: createPotOddsBar(),
             gto: createCoachCard('gto', 'GTO 基准'),
             local: createCoachCard('local', '本土实战'),
             ai: createCoachCard('ai', 'AI 教练'),

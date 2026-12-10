@@ -2001,6 +2001,38 @@ input[type="range"] {
   gap: 6px;
 }
 
+.coach-pot-odds-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--gold-soft);
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.coach-pot-odds-title {
+  flex: 0 0 auto;
+  font-size: 15px;
+  color: var(--hud-text);
+}
+
+.coach-pot-odds-value {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--gold-bright);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.coach-pot-odds-value.is-muted {
+  color: var(--hud-muted);
+  font-weight: 500;
+}
+
 .coach-card {
   min-width: 0;
   border: 1px solid var(--gold-border);
@@ -2055,11 +2087,13 @@ input[type="range"] {
 
 .coach-card-conclusion {
   justify-self: end;
-  max-width: 15ch;
+  max-width: 22ch;
   color: var(--hud-text);
   font-size: 15px;
   text-align: right;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .coach-card-body {
