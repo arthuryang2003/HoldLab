@@ -63,6 +63,7 @@ const DEALER_SPEECH_POS = new THREE.Vector3(0, 3.65, DEALER_POS.z);
 const DEAL_ORIGIN = new THREE.Vector3(0, 1.48, DEALER_POS.z + 1.22);
 const DEAL_DURATION = 0.24;
 const DEAL_STAGGER = 0.14;
+const DEAL_WINDUP = 0.12;
 const TAU = Math.PI * 2;
 const BET_CHIP_SCALE = 0.69;
 const STACK_CHIP_SCALE = 0.68;
@@ -289,16 +290,25 @@ function createDealerFaceTexture(palette, openness) {
       cheek.addColorStop(0, palette.blush);
       cheek.addColorStop(1, '#ee8c9c00');
       oval(cheekX, 301, 34, 17, cheek, side * -0.1);
+      for (const dx of [-9, 0, 9]) oval(cheekX + dx, 301, 1.2, 3.6, '#ca74828f', 0.39);
 
       ctx.save();
       ctx.translate(256 + side * 81, 256);
       ctx.scale(side * 1.19, 1.22);
       ctx.lineCap = 'round';
       ctx.strokeStyle = palette.brow;
-      ctx.lineWidth = 4;
       ctx.beginPath();
-      ctx.moveTo(-29, -46);
-      ctx.quadraticCurveTo(1, -57, 27, -43);
+      ctx.moveTo(-30, -45);
+      ctx.quadraticCurveTo(-4, -60, 26, -46);
+      ctx.quadraticCurveTo(6, -52, -22, -45);
+      ctx.closePath();
+      ctx.fillStyle = palette.brow;
+      ctx.fill();
+      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = '#fff4e667';
+      ctx.beginPath();
+      ctx.moveTo(-29, -48);
+      ctx.quadraticCurveTo(-4, -61, 25, -48);
       ctx.stroke();
 
       // Compress the painted iris and highlights into a closed lash line.
@@ -309,7 +319,8 @@ function createDealerFaceTexture(palette, openness) {
       outline.bezierCurveTo(31, 21, -12, 36, -34, 1);
       const whites = ctx.createLinearGradient(0, -31, 0, 29);
       whites.addColorStop(0, '#c6bad4');
-      whites.addColorStop(0.77, '#fff9f4');
+      whites.addColorStop(0.54, '#fff9f4');
+      whites.addColorStop(1, '#edd9eb');
       ctx.fillStyle = whites;
       ctx.fill(outline);
 
@@ -321,7 +332,12 @@ function createDealerFaceTexture(palette, openness) {
       iris.addColorStop(1, palette.glint);
       oval(-3, -2, 23, 30, '#30263c');
       oval(-3, -2, 20, 27, iris);
+      for (let spoke = 0; spoke < 9; spoke++) {
+        const a = 0.22 + spoke * 0.33;
+        oval(-3 + Math.cos(a) * 16, -2 + Math.sin(a) * 22, 0.85, 3.2, '#ffdbe879', a - 1.57);
+      }
       oval(-4, -7, 10, 17, '#32253d');
+      oval(6, 17, 4, 2, '#fff2dfac', -0.18);
       for (const x of [-16, -10, 5, 12]) oval(x, 15, 1.5, 4, '#fff1cf9c', x * 0.031);
       oval(-11, -13, 7, 8, '#fffaf3', -0.4);
       oval(9, 7, 4, 4, '#ffffff');
@@ -338,6 +354,14 @@ function createDealerFaceTexture(palette, openness) {
       ctx.quadraticCurveTo(44, -4, 34, -1);
       ctx.bezierCurveTo(14, -30, -22, -28, -34, 2);
       ctx.fill();
+      ctx.strokeStyle = '#382339';
+      ctx.lineWidth = 2.5;
+      for (const [x, py, tipX, tipY] of [[26, -18, 34, -34], [31, -14, 41, -29], [35, -9, 46, -18]]) {
+        ctx.beginPath();
+        ctx.moveTo(x, py);
+        ctx.quadraticCurveTo(tipX - 3, tipY + 5, tipX, tipY);
+        ctx.stroke();
+      }
       ctx.restore();
 
       if (openness < 0.1) {
@@ -1487,11 +1511,11 @@ function createOvalTable(feltTex) {
   return group;
 }
 
-function createCasinoChair() {
+function createCasinoChair(assets) {
   const root = new THREE.Group();
-  const leather = makeMat(0x302127, 0.46, 0.06);
-  const backLeather = makeMat(0x3b282d, 0.52, 0.06);
-  const stitching = makeMat(0x865c4b, 0.61, 0.12);
+  const leather = characterMat(0x512b3c, 0.53, { clearcoat: 0.28, clearcoatRoughness: 0.5 });
+  const backLeather = characterMat(0x713847, 0.55, { clearcoat: 0.20, clearcoatRoughness: 0.55 });
+  const stitching = makeMat(0xad7465, 0.64, 0.05);
   const metal = makeMat(0xc4a17a, 0.30, 0.72);
   const cyl = (r1, r2, h, y, material) => placeMesh(root,
     new THREE.CylinderGeometry(r1, r2, h, 30), material, 0, y, 0);
@@ -1527,10 +1551,28 @@ function createCasinoChair() {
     backVertices.setZ(i, backVertices.getZ(i) + x * x * 0.26 - Math.max(0, y - 0.7) * 0.12);
   }
   backGeo.computeVertexNormals();
-  placeMesh(root, backGeo, backLeather, 0, 0, -0.86);
+  placeMesh(root, backGeo, leather, 0, 0, -0.86);
+  sculptOval(root, assets.orb, backLeather, 0, 1.263, -0.715, 0.512, 0.627, 0.106);
+  const piping = new THREE.CatmullRomCurve3([
+    [-0.44, 0.65, -0.675], [-0.548, 1.16, -0.66], [-0.526, 1.68, -0.713],
+    [-0.352, 1.912, -0.776], [0, 1.971, -0.804], [0.352, 1.912, -0.776],
+    [0.526, 1.68, -0.713], [0.548, 1.16, -0.66], [0.44, 0.65, -0.675]
+  ].map(point => new THREE.Vector3(...point)));
+  placeMesh(root, new THREE.TubeGeometry(piping, 54, 0.016, 7), stitching, 0, 0, 0);
+  const shadow = placeMesh(root, assets.contactGeo, assets.contactMat, 0, 0.025, 0);
+  shadow.rotation.x = -Math.PI / 2;
+  shadow.scale.set(1.82, 1.64, 1);
 
   for (const side of [-1, 1]) {
-    const x = side * 0.665;
+    for (let i = 0; i < 7; i++) {
+      const point = piping.getPoint(0.05 + i * 0.055);
+      sculptOval(root, assets.detail, metal, side * Math.abs(point.x), point.y, point.z + 0.014,
+        0.023, 0.023, 0.013);
+    }
+    for (const [x, y, z] of [[0.19, 1.5, -0.628], [0.23, 1.15, -0.627]]) {
+      sculptOval(root, assets.detail, leather, side * x, y, z, 0.029, 0.029, 0.017);
+    }
+    const x = side * 0.69;
     beam(root, metal, new THREE.Vector3(x * 0.84, 0.48, 0.28), new THREE.Vector3(x, 0.94, 0.37), 0.037);
     beam(root, metal, new THREE.Vector3(x * 0.79, 0.52, -0.48), new THREE.Vector3(x, 0.94, -0.35), 0.035);
     const pad = placeMesh(root, new THREE.CapsuleGeometry(0.073, 0.66, 7, 12),
@@ -1547,8 +1589,8 @@ function createCasinoChair() {
   }
   root.traverse(node => {
     if (!node.isMesh) return;
-    node.castShadow = true;
-    node.receiveShadow = true;
+    node.castShadow = node.geometry !== assets.detail && node !== shadow;
+    node.receiveShadow = node !== shadow;
   });
   return root;
 }
@@ -1590,444 +1632,383 @@ function aimTurnArc(mesh, angle) {
 }
 
 // Helper to add kawaii eyes + rosy blush cheeks onto any animal head
-function addKawaiiEyesAndBlush(headGroup, opts = {}) {
-  const z = opts.z ?? 0.38;
-  const eyeX = opts.eyeX ?? 0.16;
-  const eyeY = opts.eyeY ?? 0.05;
-  const eyeScale = opts.eyeScale ?? 1.0;
+const ANIMAL_STYLE = {
+  bear:   { fur: 0xbd8055, cream: 0xf8dfb7, inner: 0xc4847d, dark: 0x4b2a28, silk: 0xb52e52, iris: '#8d4e36' },
+  shark:  { fur: 0x609fcc, cream: 0xe4f4fc, inner: 0x7caddb, dark: 0x294967, silk: 0x178c89, iris: '#337d9e' },
+  lion:   { fur: 0xf1b654, cream: 0xffe4b4, inner: 0xe59871, dark: 0x9a492d, silk: 0x6e4aab, iris: '#ae6230' },
+  shiba:  { fur: 0xe39e56, cream: 0xffecd0, inner: 0xeea095, dark: 0x633d32, silk: 0xc83646, iris: '#704840' },
+  fox:    { fur: 0xe97c41, cream: 0xffebd3, inner: 0xd18581, dark: 0x613449, silk: 0x2c8b75, iris: '#5b8371' },
+  rabbit: { fur: 0xefe4f6, cream: 0xfff4f9, inner: 0xee9ebd, dark: 0xa55e82, silk: 0x7656ae, iris: '#82549e' }
+};
 
-  const eyeMat = makeMat(0x1c1824, 0.12, 0.1);
-  const shineMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-  const blushMat = new THREE.MeshBasicMaterial({
-    color: 0xff8da8,
-    transparent: true,
-    opacity: 0.58
-  });
-
-  for (const side of [-1, 1]) {
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.058 * eyeScale, 14, 14), eyeMat);
-    eye.position.set(side * eyeX, eyeY, z);
-    headGroup.add(eye);
-
-    const shine = new THREE.Mesh(new THREE.SphereGeometry(0.021 * eyeScale, 10, 10), shineMat);
-    shine.position.set(side * eyeX - 0.016, eyeY + 0.02, z + 0.044 * eyeScale);
-    headGroup.add(shine);
-
-    const blush = new THREE.Mesh(new THREE.SphereGeometry(0.058, 12, 10), blushMat);
-    blush.scale.set(1.25, 0.65, 0.35);
-    blush.position.set(side * (eyeX + 0.09), eyeY - 0.09, z - 0.02);
-    headGroup.add(blush);
-  }
+function characterMat(color, roughness, options = {}) {
+  const material = new THREE.MeshPhysicalMaterial({ color, roughness, ...options });
+  // A broad portrait key and a soft view-space rim affect only character materials.
+  material.onBeforeCompile = shader => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', [
+      'float portraitKey = smoothstep(-0.28, 0.84, dot(normal, vec3(-0.42, 0.56, 0.71)));',
+      'float portraitRim = pow(1.0 - saturate(dot(normal, normalize(vViewPosition))), 2.8);',
+      'outgoingLight += diffuseColor.rgb * (vec3(0.16, 0.10, 0.065) * portraitKey',
+      '  + vec3(0.13, 0.21, 0.32) * portraitRim);',
+      '#include <opaque_fragment>'
+    ].join('\n'));
+  };
+  return material;
 }
 
-function createAnimalAvatar(avatarId) {
-  const type = AVATAR_TYPES.includes(avatarId) ? avatarId : 'bear';
-  const root = new THREE.Group();
-  const bodyPivot = new THREE.Group();
-  root.add(bodyPivot);
+function sculptOval(parent, geometry, material, x, y, z, sx, sy, sz) {
+  const mesh = placeMesh(parent, geometry, material, x, y, z);
+  mesh.scale.set(sx, sy, sz);
+  return mesh;
+}
 
-  // Acting turn golden halo ring (hidden unless active)
-  const haloMat = new THREE.MeshBasicMaterial({
-    color: 0xffd86b,
-    transparent: true,
-    opacity: 0,
-    side: THREE.DoubleSide
+// Front-project the artwork across the curved surface. The rear samples its plain top edge.
+function animalFaceGeometry(geometry) {
+  const face = geometry.clone();
+  const { position, uv } = face.attributes;
+  for (let i = 0; i < position.count; i++) {
+    const front = THREE.MathUtils.smoothstep(position.getZ(i), -0.32, 0.25);
+    uv.setXY(i, 0.5 + position.getX(i) * 0.5,
+      THREE.MathUtils.lerp(1, 0.5 + position.getY(i) * 0.5, front));
+  }
+  return face;
+}
+
+function paintAnimalFace(type, style, blinking) {
+  return paintedTexture(256, 256, (ctx, width, height) => {
+    const oval = (x, y, rx, ry, paint, tilt = 0) => {
+      ctx.fillStyle = paint;
+      ctx.beginPath();
+      ctx.ellipse(x, y, rx, ry, tilt, 0, TAU);
+      ctx.fill();
+    };
+    const base = '#' + style.fur.toString(16).padStart(6, '0');
+    ctx.fillStyle = base;
+    ctx.fillRect(0, 0, width, height);
+    const forehead = ctx.createRadialGradient(121, 72, 8, 121, 72, 105);
+    forehead.addColorStop(0, '#fff5dc36');
+    forehead.addColorStop(1, '#fff5dc00');
+    ctx.fillStyle = forehead;
+    ctx.fillRect(12, 8, 232, 215);
+
+    for (const side of [-1, 1]) {
+      const x = 128 + side * (type === 'shark' ? 54 : 49);
+      const y = 112;
+      const cheekX = 128 + side * 69;
+      const blush = ctx.createRadialGradient(cheekX, 150, 0, cheekX, 150, 22);
+      blush.addColorStop(0, '#f4638f9c');
+      blush.addColorStop(1, '#f4638f00');
+      oval(cheekX, 150, 22, 13, blush, -side * 0.16);
+      for (const offset of [-5, 1, 7]) oval(cheekX + offset, 149, 1.5, 2.8, '#fff0dc95', 0.35);
+
+      ctx.lineCap = 'round';
+      ctx.lineWidth = type === 'shiba' ? 7 : 3.5;
+      ctx.strokeStyle = type === 'shiba' ? '#ffeac9' : '#50303baf';
+      ctx.beginPath();
+      ctx.moveTo(x - 11, y - 31);
+      ctx.quadraticCurveTo(x, y - 37 + side * 2, x + 10, y - 31);
+      ctx.stroke();
+
+      if (blinking) {
+        ctx.strokeStyle = '#342538';
+        ctx.lineWidth = 4.8;
+        ctx.beginPath();
+        ctx.moveTo(x - 15, y + 1);
+        ctx.quadraticCurveTo(x, y + 13, x + 15, y);
+        ctx.stroke();
+        continue;
+      }
+      const iris = ctx.createLinearGradient(x, y - 22, x, y + 23);
+      iris.addColorStop(0, '#242234');
+      iris.addColorStop(0.5, '#3d2b42');
+      iris.addColorStop(1, style.iris);
+      const tilt = -side * 0.12;
+      oval(x, y, 19, 24, '#352733', tilt);
+      oval(x, y + 1, 16, 21, '#fff2e9', tilt);
+      oval(x - 1, y + 1, 13.7, 19, iris, tilt);
+      oval(x - 1, y - 1, 8.8, 13, '#252032', tilt);
+      oval(x - 6, y - 9, 5.4, 6.8, '#fffaf5', -0.44);
+      oval(x + 5, y + 8, 3.2, 3.6, '#fff0e1');
+      oval(x - 1, y + 15, 3.2, 1.7, '#ffd9b997');
+    }
   });
-  const halo = new THREE.Mesh(new THREE.RingGeometry(0.58, 0.78, 36), haloMat);
-  halo.rotation.x = -Math.PI / 2;
-  halo.position.set(0, (0.016 - SEAT_CUSHION_TOP_Y) / AVATAR_SCALE, -0.18 / AVATAR_SCALE);
-  root.add(halo);
+}
 
-  const headGroup = new THREE.Group();
-  headGroup.position.set(0, 1.08, 0);
-  bodyPivot.add(headGroup);
-
-  root.scale.setScalar(AVATAR_SCALE);
-  const armL = new THREE.Mesh(new THREE.CapsuleGeometry(0.1, 0.2, 8, 12), null);
-  const armR = new THREE.Mesh(new THREE.CapsuleGeometry(0.1, 0.2, 8, 12), null);
-
-  if (type === 'bear') {
-    const fur = makeMat(0xa86b42, 0.72);
-    const cream = makeMat(0xf7e5c8, 0.75);
-    const noseMat = makeMat(0x3a2218, 0.3);
-    const bowMat = makeMat(0xe8485f, 0.42);
-
-    const torso = new THREE.Mesh(new THREE.SphereGeometry(0.42, 22, 18), fur);
-    torso.scale.set(1, 1.08, 0.92);
-    torso.position.y = 0.54;
-    torso.castShadow = true;
-    bodyPivot.add(torso);
-
-    const belly = new THREE.Mesh(new THREE.SphereGeometry(0.28, 18, 14), cream);
-    belly.position.set(0, 0.52, 0.2);
-    bodyPivot.add(belly);
-
-    armL.material = fur;
-    armR.material = fur;
-    armL.position.set(-0.42, 0.56, 0.1);
-    armL.rotation.z = 0.4;
-    armR.position.set(0.42, 0.56, 0.1);
-    armR.rotation.z = -0.4;
-    bodyPivot.add(armL, armR);
-
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.44, 24, 20), fur);
-    head.castShadow = true;
-    headGroup.add(head);
-
-    for (const s of [-1, 1]) {
-      const ear = new THREE.Mesh(new THREE.SphereGeometry(0.15, 16, 14), fur);
-      ear.position.set(s * 0.34, 0.33, -0.02);
-      headGroup.add(ear);
-      const inner = new THREE.Mesh(new THREE.SphereGeometry(0.085, 12, 12), cream);
-      inner.position.set(s * 0.34, 0.33, 0.06);
-      headGroup.add(inner);
+function paintAnimalMuzzle(type, style) {
+  return paintedTexture(256, 128, (ctx, width, height) => {
+    ctx.fillStyle = '#' + style.cream.toString(16).padStart(6, '0');
+    ctx.fillRect(0, 0, width, height);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = '#593241';
+    ctx.fillStyle = '#593241';
+    ctx.lineWidth = 4;
+    if (type === 'shark') {
+      ctx.beginPath();
+      ctx.moveTo(69, 60);
+      ctx.bezierCurveTo(95, 70, 161, 70, 187, 60);
+      ctx.bezierCurveTo(165, 93, 91, 93, 69, 60);
+      ctx.fill();
+      for (const x of [103, 128, 153]) {
+        ctx.fillStyle = '#fff9ec';
+        ctx.beginPath();
+        ctx.moveTo(x - 6, 65);
+        ctx.quadraticCurveTo(x, 68, x + 6, 65);
+        ctx.quadraticCurveTo(x, 87, x - 6, 65);
+        ctx.fill();
+      }
+    } else {
+      ctx.beginPath();
+      ctx.moveTo(128, 49);
+      ctx.lineTo(128, 69);
+      ctx.moveTo(96, 70);
+      ctx.quadraticCurveTo(108, 87, 128, 69);
+      ctx.quadraticCurveTo(148, 87, 160, 70);
+      ctx.stroke();
+      if (type === 'rabbit') {
+        ctx.fillStyle = '#fffefa';
+        ctx.beginPath();
+        ctx.roundRect(119, 74, 18, 13, 3);
+        ctx.fill();
+        ctx.stroke();
+      }
+      if (type === 'bear' || type === 'fox' || type === 'lion') {
+        ctx.fillStyle = '#9d637680';
+        for (const side of [-1, 1]) {
+          for (const [dx, y] of [[25, 57], [39, 63], [30, 67]]) {
+            ctx.beginPath();
+            ctx.arc(128 + side * dx, y, 2.1, 0, TAU);
+            ctx.fill();
+          }
+        }
+      }
     }
+  });
+}
 
-    const muzzle = new THREE.Mesh(new THREE.SphereGeometry(0.16, 16, 14), cream);
-    muzzle.scale.set(1.15, 0.85, 0.85);
-    muzzle.position.set(0, -0.06, 0.36);
-    headGroup.add(muzzle);
+function createAnimalModel(type, assets) {
+  const style = ANIMAL_STYLE[type];
+  const { orb, detail, faceGeo, gold, visorGeo } = assets;
+  const fur = characterMat(style.fur, 0.59, { sheen: 0.16, sheenColor: 0xffdfc7 });
+  const cream = characterMat(style.cream, 0.66);
+  const inner = characterMat(style.inner, 0.68);
+  const dark = characterMat(style.dark, 0.48);
+  const silk = characterMat(style.silk, 0.38, { clearcoat: 0.24, clearcoatRoughness: 0.52 });
+  const faces = [false, true].map(blink => characterMat(0xffffff, 0.64, {
+    map: paintAnimalFace(type, style, blink), emissive: style.fur, emissiveIntensity: 0.045
+  }));
+  const muzzle = characterMat(0xffffff, 0.69, { map: paintAnimalMuzzle(type, style) });
 
-    const nose = new THREE.Mesh(new THREE.SphereGeometry(0.052, 12, 12), noseMat);
-    nose.scale.set(1.25, 0.85, 0.8);
-    nose.position.set(0, -0.02, 0.49);
-    headGroup.add(nose);
+  const body = new THREE.Group();
+  const chest = new THREE.Group();
+  chest.name = 'chest';
+  body.add(chest);
+  placeMesh(chest, assets.torsoGeo, fur, 0, 0, 0).castShadow = true;
+  const oval = (parent, material, x, y, z, sx, sy, sz) =>
+    sculptOval(parent, detail, material, x, y, z, sx, sy, sz);
+  oval(chest, cream, 0, 0.50, 0.255, 0.282, 0.355, 0.18);
 
-    // Cute bow tie
-    const bowL = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.16, 12), bowMat);
-    bowL.rotation.z = -Math.PI / 2;
-    bowL.position.set(-0.1, 0.74, 0.34);
-    const bowR = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.16, 12), bowMat);
-    bowR.rotation.z = Math.PI / 2;
-    bowR.position.set(0.1, 0.74, 0.34);
-    const bowC = new THREE.Mesh(new THREE.SphereGeometry(0.055, 12, 12), bowMat);
-    bowC.position.set(0, 0.74, 0.36);
-    bodyPivot.add(bowL, bowR, bowC);
-
-    addKawaiiEyesAndBlush(headGroup, { z: 0.37, eyeX: 0.16, eyeY: 0.07 });
-  } else if (type === 'shark') {
-    const blue = makeMat(0x5bb6e8, 0.45, 0.08);
-    const white = makeMat(0xf5fbff, 0.6);
-
-    const torso = new THREE.Mesh(new THREE.SphereGeometry(0.43, 22, 18), blue);
-    torso.scale.set(1.02, 1.12, 0.96);
-    torso.position.y = 0.56;
-    torso.castShadow = true;
-    bodyPivot.add(torso);
-
-    const belly = new THREE.Mesh(new THREE.SphereGeometry(0.32, 18, 14), white);
-    belly.scale.set(0.95, 1.05, 0.75);
-    belly.position.set(0, 0.52, 0.2);
-    bodyPivot.add(belly);
-
-    // Side flippers
-    for (const s of [-1, 1]) {
-      const fin = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.34, 12), blue);
-      fin.position.set(s * 0.45, 0.54, 0.04);
-      fin.rotation.z = s * 1.15;
-      fin.rotation.x = 0.25;
-      bodyPivot.add(fin);
-    }
-
-    // Tail fin at back
-    const tail = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.38, 10), blue);
-    tail.position.set(0, 0.38, -0.46);
-    tail.rotation.x = -0.9;
-    bodyPivot.add(tail);
-
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.45, 24, 20), blue);
-    head.scale.set(1.06, 0.95, 1.04);
-    head.castShadow = true;
-    headGroup.add(head);
-
-    // Iconic dorsal fin on top of head
-    const dorsal = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.36, 12), blue);
-    dorsal.position.set(0, 0.46, -0.05);
-    dorsal.rotation.x = -0.35;
-    headGroup.add(dorsal);
-
-    // Cute white lower jaw + tiny zigzag teeth smile
-    const jaw = new THREE.Mesh(new THREE.SphereGeometry(0.34, 18, 14), white);
-    jaw.scale.set(1.05, 0.52, 0.78);
-    jaw.position.set(0, -0.14, 0.22);
-    headGroup.add(jaw);
-
-    for (let i = -2; i <= 2; i++) {
-      const tooth = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.065, 6), white);
-      tooth.rotation.x = Math.PI;
-      tooth.position.set(i * 0.065, -0.06, 0.44 - Math.abs(i) * 0.02);
-      headGroup.add(tooth);
-    }
-
-    addKawaiiEyesAndBlush(headGroup, { z: 0.39, eyeX: 0.19, eyeY: 0.08 });
-  } else if (type === 'lion') {
-    const amber = makeMat(0xeca13e, 0.68);
-    const maneMat = makeMat(0xd46724, 0.76);
-    const cream = makeMat(0xfbe8c8, 0.74);
-
-    const torso = new THREE.Mesh(new THREE.SphereGeometry(0.41, 22, 18), amber);
-    torso.scale.set(1, 1.08, 0.92);
-    torso.position.y = 0.54;
-    torso.castShadow = true;
-    bodyPivot.add(torso);
-
-    const belly = new THREE.Mesh(new THREE.SphereGeometry(0.26, 16, 14), cream);
-    belly.position.set(0, 0.52, 0.2);
-    bodyPivot.add(belly);
-
-    armL.material = amber;
-    armR.material = amber;
-    armL.position.set(-0.42, 0.56, 0.08);
-    armL.rotation.z = 0.42;
-    armR.position.set(0.42, 0.56, 0.08);
-    armR.rotation.z = -0.42;
-    bodyPivot.add(armL, armR);
-
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.41, 24, 20), amber);
-    head.castShadow = true;
-    headGroup.add(head);
-
-    // Puffy sphere mane ring (12 fluffy puffs)
-    for (let i = 0; i < 12; i++) {
-      const a = (i / 12) * Math.PI * 2;
-      const puff = new THREE.Mesh(new THREE.SphereGeometry(0.16, 14, 12), maneMat);
-      puff.position.set(Math.cos(a) * 0.4, Math.sin(a) * 0.4, -0.03);
-      puff.castShadow = true;
-      headGroup.add(puff);
-    }
-
-    for (const s of [-1, 1]) {
-      const ear = new THREE.Mesh(new THREE.SphereGeometry(0.12, 14, 12), amber);
-      ear.position.set(s * 0.28, 0.36, 0.05);
-      headGroup.add(ear);
-    }
-
-    const snout = new THREE.Mesh(new THREE.SphereGeometry(0.15, 14, 12), cream);
-    snout.scale.set(1.2, 0.8, 0.8);
-    snout.position.set(0, -0.06, 0.34);
-    headGroup.add(snout);
-
-    const nose = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.06, 3), makeMat(0x522a16, 0.3));
-    nose.rotation.x = Math.PI / 2;
-    nose.position.set(0, -0.02, 0.45);
-    headGroup.add(nose);
-
-    addKawaiiEyesAndBlush(headGroup, { z: 0.35, eyeX: 0.15, eyeY: 0.06 });
-  } else if (type === 'shiba') {
-    const tan = makeMat(0xe2974b, 0.68);
-    const cream = makeMat(0xfdf2de, 0.72);
-    const scarfMat = makeMat(0xd9353c, 0.5);
-    const bellMat = makeMat(0xf7c948, 0.22, 0.85);
-
-    const torso = new THREE.Mesh(new THREE.SphereGeometry(0.41, 22, 18), tan);
-    torso.scale.set(1, 1.08, 0.92);
-    torso.position.y = 0.54;
-    torso.castShadow = true;
-    bodyPivot.add(torso);
-
-    const chest = new THREE.Mesh(new THREE.SphereGeometry(0.29, 16, 14), cream);
-    chest.position.set(0, 0.54, 0.19);
-    bodyPivot.add(chest);
-
-    // Red lucky scarf + gold bell
-    const scarf = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.072, 12, 24), scarfMat);
-    scarf.rotation.x = Math.PI / 2;
-    scarf.position.y = 0.77;
-    bodyPivot.add(scarf);
-
-    const bell = new THREE.Mesh(new THREE.SphereGeometry(0.075, 14, 14), bellMat);
-    bell.position.set(0, 0.73, 0.35);
-    bodyPivot.add(bell);
-
-    armL.material = tan;
-    armR.material = tan;
-    armL.position.set(-0.4, 0.54, 0.08);
-    armL.rotation.z = 0.38;
-    armR.position.set(0.4, 0.54, 0.08);
-    armR.rotation.z = -0.38;
-    bodyPivot.add(armL, armR);
-
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.43, 24, 20), tan);
-    head.scale.set(1.06, 0.96, 0.98);
-    head.castShadow = true;
-    headGroup.add(head);
-
-    // Cream cheeks + muzzle
-    const faceLower = new THREE.Mesh(new THREE.SphereGeometry(0.35, 18, 14), cream);
-    faceLower.scale.set(1.12, 0.65, 0.75);
-    faceLower.position.set(0, -0.12, 0.19);
-    headGroup.add(faceLower);
-
-    // Pointed shiba ears
-    for (const s of [-1, 1]) {
-      const ear = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.3, 12), tan);
-      ear.position.set(s * 0.28, 0.39, 0.0);
-      ear.rotation.z = -s * 0.28;
-      headGroup.add(ear);
-
-      // Iconic tiny cream eyebrow dots (maro-mayu)
-      const brow = new THREE.Mesh(new THREE.SphereGeometry(0.042, 10, 10), cream);
-      brow.position.set(s * 0.13, 0.17, 0.37);
-      headGroup.add(brow);
-    }
-
-    const nose = new THREE.Mesh(new THREE.SphereGeometry(0.052, 12, 12), makeMat(0x281e1c, 0.25));
-    nose.position.set(0, -0.02, 0.45);
-    headGroup.add(nose);
-
-    addKawaiiEyesAndBlush(headGroup, { z: 0.37, eyeX: 0.17, eyeY: 0.06 });
-  } else if (type === 'fox') {
-    const orange = makeMat(0xe86b2c, 0.65);
-    const cream = makeMat(0xfff5e8, 0.74);
-    const darkEar = makeMat(0x3a2024, 0.5);
-
-    const torso = new THREE.Mesh(new THREE.SphereGeometry(0.39, 22, 18), orange);
-    torso.scale.set(0.98, 1.08, 0.9);
-    torso.position.y = 0.54;
-    torso.castShadow = true;
-    bodyPivot.add(torso);
-
-    const chest = new THREE.Mesh(new THREE.SphereGeometry(0.26, 16, 14), cream);
-    chest.position.set(0, 0.54, 0.18);
-    bodyPivot.add(chest);
-
-    // Fluffy kitsune tail with white tip
-    const tail = new THREE.Mesh(new THREE.SphereGeometry(0.24, 16, 14), orange);
-    tail.scale.set(0.85, 1.35, 0.95);
-    tail.position.set(0.27, 0.46, -0.29);
-    tail.rotation.x = -0.35;
-    tail.rotation.z = -0.42;
-    bodyPivot.add(tail);
-
-    const tailTip = new THREE.Mesh(new THREE.SphereGeometry(0.16, 14, 12), cream);
-    tailTip.position.set(0.39, 0.69, -0.31);
-    bodyPivot.add(tailTip);
-
-    armL.material = orange;
-    armR.material = orange;
-    armL.position.set(-0.38, 0.54, 0.08);
-    armL.rotation.z = 0.36;
-    armR.position.set(0.38, 0.54, 0.08);
-    armR.rotation.z = -0.36;
-    bodyPivot.add(armL, armR);
-
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.42, 24, 20), orange);
-    head.scale.set(1.08, 0.94, 0.96);
-    head.castShadow = true;
-    headGroup.add(head);
-
-    const cheekFluff = new THREE.Mesh(new THREE.SphereGeometry(0.34, 18, 14), cream);
-    cheekFluff.scale.set(1.16, 0.6, 0.72);
-    cheekFluff.position.set(0, -0.12, 0.19);
-    headGroup.add(cheekFluff);
-
-    // Tall pointed fox ears with white tips
-    for (const s of [-1, 1]) {
-      const ear = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.42, 12), orange);
-      ear.position.set(s * 0.27, 0.44, -0.02);
-      ear.rotation.z = -s * 0.24;
-      headGroup.add(ear);
-
-      const earTip = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.16, 10), cream);
-      earTip.position.set(s * 0.32, 0.59, -0.02);
-      earTip.rotation.z = -s * 0.24;
-      headGroup.add(earTip);
-
-      const earIn = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.22, 10), darkEar);
-      earIn.position.set(s * 0.26, 0.41, 0.04);
-      earIn.rotation.z = -s * 0.24;
-      headGroup.add(earIn);
-    }
-
-    const nose = new THREE.Mesh(new THREE.SphereGeometry(0.045, 12, 12), darkEar);
-    nose.position.set(0, -0.04, 0.44);
-    headGroup.add(nose);
-
-    addKawaiiEyesAndBlush(headGroup, { z: 0.36, eyeX: 0.17, eyeY: 0.06 });
-  } else {
-    // rabbit (团子兔)
-    const white = makeMat(0xfdf9f6, 0.68);
-    const pink = makeMat(0xf7a2b8, 0.62);
-
-    const torso = new THREE.Mesh(new THREE.SphereGeometry(0.42, 22, 18), white);
-    torso.scale.set(1.04, 1.06, 0.96);
-    torso.position.y = 0.54;
-    torso.castShadow = true;
-    bodyPivot.add(torso);
-
-    // Cotton-ball tail
-    const tail = new THREE.Mesh(new THREE.SphereGeometry(0.14, 14, 12), white);
-    tail.position.set(0, 0.36, -0.42);
-    bodyPivot.add(tail);
-
-    armL.material = white;
-    armR.material = white;
-    armL.position.set(-0.4, 0.54, 0.08);
-    armL.rotation.z = 0.4;
-    armR.position.set(0.4, 0.54, 0.08);
-    armR.rotation.z = -0.4;
-    bodyPivot.add(armL, armR);
-
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.43, 24, 20), white);
-    head.scale.set(1.06, 0.96, 0.98);
-    head.castShadow = true;
-    headGroup.add(head);
-
-    // Tall cute rabbit ears (one slightly tilted)
-    for (const s of [-1, 1]) {
-      const earPivot = new THREE.Group();
-      earPivot.position.set(s * 0.18, 0.36, -0.02);
-      earPivot.rotation.z = s === 1 ? -0.26 : 0.14;
-      earPivot.rotation.x = s === 1 ? 0.12 : 0;
-
-      const ear = new THREE.Mesh(new THREE.CapsuleGeometry(0.1, 0.42, 10, 14), white);
-      ear.position.y = 0.24;
-      ear.castShadow = true;
-      earPivot.add(ear);
-
-      const inner = new THREE.Mesh(new THREE.CapsuleGeometry(0.055, 0.3, 8, 12), pink);
-      inner.position.set(0, 0.23, 0.055);
-      earPivot.add(inner);
-
-      headGroup.add(earPivot);
-    }
-
-    const nose = new THREE.Mesh(new THREE.SphereGeometry(0.042, 12, 12), pink);
-    nose.position.set(0, -0.03, 0.43);
-    headGroup.add(nose);
-
-    addKawaiiEyesAndBlush(headGroup, { z: 0.37, eyeX: 0.16, eyeY: 0.05 });
+  const head = new THREE.Group();
+  head.name = 'head';
+  head.position.set(0, 1.07, 0.065);
+  body.add(head);
+  const face = sculptOval(head, faceGeo, faces[0], 0, 0, 0,
+    type === 'shark' ? 0.493 : 0.452, 0.414, 0.422);
+  face.name = 'face';
+  face.castShadow = true;
+  sculptOval(head, faceGeo, muzzle, 0, type === 'shark' ? -0.168 : -0.173,
+    type === 'shark' ? 0.327 : 0.359, type === 'shark' ? 0.375 : 0.245, 0.14, 0.158);
+  if (type !== 'shark') {
+    oval(head, dark, 0, -0.116, 0.511, 0.061, 0.038, 0.031);
+    oval(head, inner, -0.015, -0.104, 0.538, 0.018, 0.007, 0.004);
   }
 
-  const pawGeo = new THREE.SphereGeometry(1, 16, 12);
-  const fur = bodyPivot.children.find(node => node.isMesh).material;
+  const tail = new THREE.Group();
+  tail.name = 'tail';
+  tail.position.set(0.27, 0.27, -0.245);
+  body.add(tail);
+
   for (const side of [-1, 1]) {
-    const paw = placeMesh(root, pawGeo, fur, side * 0.2, 0.1, 0.19);
-    paw.scale.set(0.155, 0.1, 0.22);
-    paw.castShadow = true;
+    const arm = new THREE.Group();
+    arm.name = 'arm';
+    arm.position.set(side * 0.33, 0.664, 0.017);
+    arm.rotation.z = side * 0.25;
+    body.add(arm);
+    oval(arm, fur, 0, -0.17, 0.058, type === 'shark' ? 0.125 : 0.132, 0.235, 0.139);
+    oval(arm, type === 'fox' ? dark : fur, 0, -0.307, 0.112, 0.137, 0.097, 0.128);
+    oval(body, fur, side * 0.213, 0.117, 0.198, 0.176, 0.117, 0.245).castShadow = true;
+    oval(body, type === 'fox' ? dark : cream, side * 0.213, 0.122, 0.344, 0.124, 0.072, 0.104);
+    if (type === 'shark') continue;
+
+    const ear = new THREE.Group();
+    ear.name = 'ear';
+    ear.position.set(side * (type === 'rabbit' ? 0.18 : 0.30), 0.321, -0.022);
+    ear.rotation.z = -side * (type === 'rabbit' ? 0.22 : 0.32);
+    head.add(ear);
+    if (type === 'fox' || type === 'shiba') {
+      const length = type === 'fox' ? 0.286 : 0.211;
+      const outer = sculptOval(ear, assets.taperGeo, fur, 0, -0.055, 0, 0.16, length, 0.112);
+      outer.castShadow = true;
+      sculptOval(ear, assets.taperGeo, inner, 0, -0.018, 0.074, 0.093, length * 0.79, 0.049);
+      for (let i = 0; i < 2; i++) {
+        oval(head, cream, side * (0.27 + i * 0.067), -0.153 - i * 0.041, 0.285 - i * 0.048,
+          0.153, 0.079 - i * 0.014, 0.103).rotation.z = side * 0.4;
+      }
+    } else {
+      const long = type === 'rabbit';
+      oval(ear, fur, 0, long ? 0.204 : 0.045, 0, long ? 0.108 : 0.135,
+        long ? 0.309 : 0.142, 0.094).castShadow = true;
+      oval(ear, inner, 0, long ? 0.225 : 0.056, 0.072, long ? 0.063 : 0.088,
+        long ? 0.232 : 0.088, 0.036);
+    }
   }
 
+  if (type === 'shark') {
+    sculptOval(head, assets.taperGeo, fur, 0, 0.31, -0.108, 0.087, 0.252, 0.165).rotation.x = -0.43;
+    tail.position.set(0.283, 0.29, -0.207);
+    oval(tail, fur, 0.143, 0.071, -0.025, 0.208, 0.089, 0.078).rotation.z = 0.34;
+    for (const side of [-1, 1]) {
+      oval(tail, fur, 0.292, 0.107 + side * 0.086, -0.043, 0.075, 0.14, 0.051).rotation.z = -side * 0.54;
+      for (let i = 0; i < 3; i++) {
+        oval(head, inner, side * (0.399 + i * 0.012), -0.077 - i * 0.027, 0.216 - i * 0.018,
+          0.018, 0.008, 0.017).rotation.z = side * 0.36;
+      }
+    }
+  } else if (type === 'lion') {
+    const mane = characterMat(0xc36636, 0.62);
+    oval(head, dark, 0, -0.013, -0.122, 0.51, 0.512, 0.277);
+    for (let i = 0; i < 13; i++) {
+      const a = i * TAU / 13;
+      oval(head, i % 3 ? mane : dark, Math.sin(a) * 0.41, Math.cos(a) * 0.405, -0.079,
+        0.149, 0.182, 0.231).rotation.z = -a + 0.25;
+    }
+    oval(tail, fur, 0.13, 0.074, -0.02, 0.066, 0.173, 0.065).rotation.z = -0.88;
+    oval(tail, mane, 0.245, 0.18, -0.025, 0.095, 0.116, 0.075).rotation.z = -0.58;
+  } else if (type === 'shiba') {
+    const curl = placeMesh(tail, assets.curlGeo, fur, 0.16, 0.15, 0);
+    curl.rotation.z = -0.8;
+    oval(tail, cream, 0.20, 0.108, 0.022, 0.064, 0.068, 0.062);
+  } else if (type === 'fox') {
+    oval(tail, fur, 0.128, 0.183, -0.016, 0.155, 0.24, 0.136).rotation.z = -0.60;
+    oval(tail, cream, 0.22, 0.331, -0.016, 0.124, 0.157, 0.105).rotation.z = -0.64;
+  } else {
+    tail.position.set(0, 0.26, -0.365);
+    oval(tail, fur, 0, 0, 0, 0.109, 0.10, 0.095);
+    if (type === 'rabbit') {
+      for (const side of [-1, 1]) oval(tail, cream, side * 0.054, 0.05, -0.013, 0.071, 0.072, 0.069);
+    }
+  }
+
+  if (type === 'shiba') {
+    const collar = placeMesh(chest, assets.collarGeo, silk, 0, 0.76, 0.019);
+    collar.rotation.x = Math.PI / 2;
+    oval(chest, gold, 0, 0.729, 0.367, 0.06, 0.064, 0.047);
+    oval(chest, dark, 0, 0.709, 0.404, 0.028, 0.009, 0.01);
+  } else {
+    for (const side of [-1, 1]) {
+      const bow = placeMesh(chest, assets.bowGeo, silk, 0, 0.808, 0.378);
+      bow.scale.x = side;
+      bow.rotation.y = side * 0.15;
+    }
+    oval(chest, gold, 0, 0.808, 0.404, 0.044, 0.044, 0.03);
+  }
+
+  const visor = new THREE.Group();
+  visor.position.set(type === 'rabbit' ? 0.05 : -0.026, 0.325, 0.21);
+  visor.rotation.set(-0.17, 0, type === 'lion' ? -0.16 : 0.08);
+  head.add(visor);
+  sculptOval(visor, orb, silk, 0, 0.005, -0.022, 0.298, 0.068, 0.148);
+  placeMesh(visor, visorGeo, silk, 0, -0.012, 0);
+  oval(visor, gold, 0, 0.035, 0.101, 0.038, 0.028, 0.013);
+
+  collectObjectResources(body, true, assets.resources);
+  for (const material of faces) assets.resources.add(material).add(material.map);
+  return { body, faces };
+}
+
+function createCharacterAssets() {
+  const assets = {
+    resources: new Set(),
+    animals: new Map(),
+    orb: new THREE.SphereGeometry(1, 28, 18),
+    detail: new THREE.SphereGeometry(1, 16, 12),
+    gold: characterMat(0xe9b871, 0.32, { metalness: 0.38 }),
+    torsoGeo: sculptLathe([
+      [0, 0.025], [0.25, 0.041], [0.367, 0.133], [0.414, 0.367],
+      [0.391, 0.583], [0.332, 0.754], [0.246, 0.883], [0, 0.935]
+    ], 0.93, 32, 27),
+    taperGeo: sculptLathe([[0, 0], [0.76, 0.11], [0.98, 0.37], [0.80, 0.62],
+      [0.40, 0.88], [0, 1]], 1, 20, 20),
+    curlGeo: new THREE.TorusGeometry(0.117, 0.058, 9, 24, TAU * 0.83),
+    collarGeo: new THREE.TorusGeometry(0.302, 0.043, 10, 28),
+    haloGeo: new THREE.RingGeometry(0.58, 0.78, 36)
+  };
+  assets.faceGeo = animalFaceGeometry(assets.orb);
+  assets.visorGeo = dealerFabric(new THREE.Group(), assets.gold, 0, 0, 0, shape => {
+    shape.moveTo(-0.28, 0.014).quadraticCurveTo(0, 0.079, 0.28, 0.014);
+    shape.quadraticCurveTo(0.237, -0.162, 0, -0.194).quadraticCurveTo(-0.237, -0.162, -0.28, 0.014);
+    shape.closePath();
+  }, 0.013).geometry.rotateX(-Math.PI / 2);
+  assets.bowGeo = dealerFabric(new THREE.Group(), assets.gold, 0, 0, 0, shape => {
+    shape.moveTo(0, 0).bezierCurveTo(0.065, 0.036, 0.18, 0.101, 0.182, 0.041);
+    shape.quadraticCurveTo(0.195, -0.089, 0.157, -0.065).quadraticCurveTo(0.06, -0.038, 0, 0);
+  }, 0.013).geometry;
+  for (const resource of Object.values(assets)) {
+    if (resource.isBufferGeometry || resource.isMaterial) assets.resources.add(resource);
+  }
+
+  const contactMap = paintedTexture(64, 64, (ctx, w, h) => {
+    const shadow = ctx.createRadialGradient(w / 2, h / 2, 1, w / 2, h / 2, w / 2);
+    shadow.addColorStop(0, '#170e21bb');
+    shadow.addColorStop(0.45, '#170e2177');
+    shadow.addColorStop(1, '#170e2100');
+    ctx.fillStyle = shadow;
+    ctx.fillRect(0, 0, w, h);
+  });
+  assets.contactGeo = new THREE.PlaneGeometry(1, 1);
+  assets.contactMat = unlit(0xffffff, { map: contactMap, transparent: true, depthWrite: false, polygonOffset: true,
+    polygonOffsetFactor: -1 });
+  assets.resources.add(assets.contactGeo).add(assets.contactMat).add(contactMap);
+  assets.chair = createCasinoChair(assets);
+  collectObjectResources(assets.chair, true, assets.resources);
+  return assets;
+}
+
+function createAnimalAvatar(type, assets) {
+  if (!assets.animals.has(type)) assets.animals.set(type, createAnimalModel(type, assets));
+  const model = assets.animals.get(type);
+  const root = new THREE.Group();
+  root.scale.setScalar(AVATAR_SCALE);
+  const bodyPivot = model.body.clone();
+  root.add(bodyPivot);
+  const headGroup = bodyPivot.getObjectByName('head');
+  const ears = headGroup.children.filter(node => node.name === 'ear');
+  const arms = bodyPivot.children.filter(node => node.name === 'arm');
+  const haloMat = unlit(0xffd479, { transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
+  const halo = placeMesh(root, assets.haloGeo, haloMat, 0,
+    (0.019 - SEAT_CUSHION_TOP_Y) / AVATAR_SCALE, -0.18 / AVATAR_SCALE);
+  halo.rotation.x = -Math.PI / 2;
+  halo.visible = false;
   return {
-    type,
-    root,
-    bodyPivot,
-    headGroup,
-    halo,
-    haloMat
+    type, root, bodyPivot, headGroup, ears, arms, faces: model.faces,
+    face: headGroup.getObjectByName('face'), chest: bodyPivot.getObjectByName('chest'),
+    tail: bodyPivot.getObjectByName('tail'), halo, haloMat
   };
 }
 
+
 // Smooth profiles for the porcelain head, fitted vest and neck.
-function dealerLathe(profile, depth) {
+function sculptLathe(profile, depth, rings = 40, sides = 48) {
   const spline = new THREE.CatmullRomCurve3(profile.map(([radius, y]) => new THREE.Vector3(radius, y, 0)));
-  const points = spline.getPoints(40).map(({ x, y }) => new THREE.Vector2(Math.max(0, x), y));
-  return new THREE.LatheGeometry(points, 48).scale(1, 1, depth);
+  const points = spline.getPoints(rings).map(({ x, y }) => new THREE.Vector2(Math.max(0, x), y));
+  return new THREE.LatheGeometry(points, sides).scale(1, 1, depth);
 }
 
 // Sweep elliptical cross-sections along a curve with individually tapered widths.
 function dealerStrand(parent, material, sections, depth = 0.6, front = new THREE.Vector3(0, 0, 1)) {
   const curve = new THREE.CatmullRomCurve3(sections.map(([x, y, z]) => new THREE.Vector3(x, y, z)));
-  const lengthSteps = (sections.length - 1) * 6;
+  const stepsPerSection = 8;
+  const lengthSteps = (sections.length - 1) * stepsPerSection;
   const sides = 12;
   const vertices = [];
   const indices = [];
@@ -2039,8 +2020,8 @@ function dealerStrand(parent, material, sections, depth = 0.6, front = new THREE
     const tangent = curve.getTangent(t);
     wide.crossVectors(tangent, front).normalize();
     deep.crossVectors(wide, tangent).normalize();
-    const section = Math.min(sections.length - 2, Math.floor(i / 6));
-    const fraction = THREE.MathUtils.smoothstep(i / 6 - section, 0, 1);
+    const section = Math.min(sections.length - 2, Math.floor(i / stepsPerSection));
+    const fraction = THREE.MathUtils.smoothstep(i / stepsPerSection - section, 0, 1);
     const width = THREE.MathUtils.lerp(sections[section][3], sections[section + 1][3], fraction);
     for (let j = 0; j < sides; j++) {
       const angle = TAU * j / sides;
@@ -2095,15 +2076,20 @@ function createAnimeDealer(type, faceTextures) {
   const bodyGroup = new THREE.Group();
   root.add(bodyGroup);
 
-  const skin = makeMat(0xffdfd0, 0.65);
-  const hair = makeMat(palette.hair, 0.46, 0.08);
-  const hairShadow = makeMat(palette.shadow, 0.49, 0.06);
-  const hairLight = makeMat(palette.highlight, 0.42, 0.08);
-  const vest = makeMat(palette.vest, 0.58);
-  const white = makeMat(0xfff6ee, 0.72);
-  const cuffMat = makeMat(0xfffbf5, 0.57);
-  const silk = makeMat(palette.silk, 0.36, 0.1);
-  const gold = makeMat(0xd7ad69, 0.36, 0.56);
+  const skin = characterMat(0xffdfd0, 0.65);
+  const hairFinish = { clearcoat: 0.43, clearcoatRoughness: 0.3 };
+  const hair = characterMat(palette.hair, 0.34, hairFinish);
+  const hairShadow = characterMat(palette.shadow, 0.43, hairFinish);
+  const hairLight = characterMat(palette.highlight, 0.36, hairFinish);
+  const hairGlint = characterMat(new THREE.Color(palette.hair).lerp(new THREE.Color(palette.highlight), 0.5),
+    0.31, hairFinish);
+  const vest = characterMat(palette.vest, 0.59, { sheen: 0.29, sheenColor: palette.silk });
+  const folds = characterMat(new THREE.Color(palette.vest).lerp(new THREE.Color(palette.silk), 0.25), 0.65);
+  const white = characterMat(0xfff6ee, 0.72);
+  const cuffMat = characterMat(0xfff4ee, 0.59, { sheen: 0.15, sheenColor: 0xffffff });
+  const gloveSeam = characterMat(0xe1c9c0, 0.68);
+  const silk = characterMat(palette.silk, 0.34, { clearcoat: 0.27 });
+  const gold = characterMat(0xd7ad69, 0.34, { metalness: 0.52 });
   const bead = new THREE.SphereGeometry(1, 16, 12);
   const oval = (parent, material, x, y, z, sx, sy, sz) => {
     const mesh = placeMesh(parent, bead, material, x, y, z);
@@ -2115,17 +2101,17 @@ function createAnimeDealer(type, faceTextures) {
     return placeMesh(parent, new THREE.TubeGeometry(curve, 24, radius, 6), material, 0, 0, 0);
   };
 
-  const jacket = placeMesh(bodyGroup, dealerLathe([
+  const jacket = placeMesh(bodyGroup, sculptLathe([
     [0, 0.03], [0.49, 0.05], [0.57, 0.12], [0.54, 0.48],
     [0.48, 0.84], [0.47, 1.11], [0.46, 1.19], [0, 1.2]
   ], 0.62), vest, 0, 0, 0);
-  const waistcoat = placeMesh(bodyGroup, dealerLathe([
+  const waistcoat = placeMesh(bodyGroup, sculptLathe([
     [0, 0.91], [0.49, 0.94], [0.49, 1.04], [0.40, 1.29], [0.41, 1.5],
     [0.51, 1.79], [0.51, 1.93], [0.43, 2.03], [0.24, 2.1], [0, 2.11]
   ], 0.65), vest, 0, 0, 0.02);
   jacket.castShadow = waistcoat.castShadow = true;
 
-  placeMesh(bodyGroup, dealerLathe([
+  placeMesh(bodyGroup, sculptLathe([
     [0, 1.99], [0.15, 2.01], [0.127, 2.2], [0.146, 2.32], [0, 2.33]
   ], 0.88), skin, 0, 0, 0.027);
   const bib = new THREE.BufferGeometry();
@@ -2156,6 +2142,15 @@ function createAnimeDealer(type, faceTextures) {
     curveLine(bodyGroup, gold, [
       [side * 0.24, 1.34, 0.244], [side * 0.31, 1.36, 0.205], [side * 0.35, 1.38, 0.154]
     ], 0.008);
+    for (const [y, z] of [[1.22, 0.273], [1.13, 0.3]]) {
+      curveLine(bodyGroup, folds, [
+        [side * 0.123, y - 0.013, z + 0.017], [side * 0.239, y, z - 0.019],
+        [side * 0.35, y + 0.048, z - 0.105]
+      ], 0.007);
+    }
+    curveLine(bodyGroup, gold, [
+      [side * 0.015, 0.991, 0.342], [side * 0.22, 1.029, 0.313], [side * 0.418, 1.125, 0.18]
+    ], 0.009);
   }
   oval(bodyGroup, silk, 0, 1.959, 0.395, 0.039, 0.041, 0.027);
   for (const [y, z] of [[1.52, 0.294], [1.39, 0.287], [1.26, 0.291], [1.13, 0.306]]) {
@@ -2174,19 +2169,24 @@ function createAnimeDealer(type, faceTextures) {
       [side * 0.016, -0.45, 0.34, 0.092], [-side * 0.059, -0.46, 0.52, 0.077]
     ], 0.91, new THREE.Vector3(1, 0, 0));
     const glove = new THREE.Group();
+    glove.name = 'wrist';
     glove.position.set(-side * 0.062, -0.46, 0.52);
     glove.rotation.y = -side * 0.25;
     arm.add(glove);
     const cuff = placeMesh(glove, new THREE.CylinderGeometry(0.078, 0.083, 0.076, 24),
       cuffMat, 0, 0, -0.01);
     cuff.rotation.x = Math.PI / 2;
+    const band = placeMesh(glove, new THREE.TorusGeometry(0.079, 0.006, 6, 22), gold, 0, 0, 0.025);
+    band.scale.y = 0.95;
     oval(glove, gold, side * 0.039, 0.069, -0.017, 0.018, 0.01, 0.018);
-    oval(glove, cuffMat, 0, 0, 0.064, 0.073, 0.047, 0.09);
+    oval(glove, cuffMat, 0, 0, 0.061, 0.073, 0.043, 0.087);
     for (let i = 0; i < 4; i++) {
-      oval(glove, cuffMat, side * (i - 1.5) * 0.032, -0.006, 0.125 - Math.abs(i - 1) * 0.013,
-        0.023, 0.027, 0.064 - Math.abs(i - 1) * 0.007).rotation.x = -0.13;
+      const x = side * (i - 1.5) * 0.034;
+      const length = [0.074, 0.081, 0.073, 0.055][i];
+      oval(glove, cuffMat, x, -0.009, 0.113 + length * 0.27, 0.021, 0.023, length).rotation.x = i * -0.063;
+      if (i < 3) oval(glove, gloveSeam, x * 0.65, 0.039, 0.059, 0.0032, 0.005, 0.029);
     }
-    oval(glove, cuffMat, -side * 0.058, -0.013, 0.064, 0.031, 0.031, 0.054).rotation.y = -side * 0.48;
+    oval(glove, cuffMat, -side * 0.058, -0.013, 0.065, 0.028, 0.029, 0.056).rotation.y = -side * 0.48;
     return arm;
   };
   const leftArm = makeArm(-1);
@@ -2196,11 +2196,11 @@ function createAnimeDealer(type, faceTextures) {
   const headGroup = new THREE.Group();
   headGroup.position.set(0, 2.586, 0.034);
   bodyGroup.add(headGroup);
-  const headGeometry = dealerLathe([
+  const headGeometry = sculptLathe([
     [0, -0.435], [0.14, -0.413], [0.265, -0.354], [0.35, -0.267],
     [0.417, -0.148], [0.449, -0.015], [0.448, 0.119], [0.408, 0.267],
     [0.314, 0.385], [0.17, 0.45], [0, 0.471]
-  ], 0.86);
+  ], 0.86, 46, 56);
   const faceUV = headGeometry.attributes.uv;
   const vertices = headGeometry.attributes.position;
   for (let i = 0; i < faceUV.count; i++) {
@@ -2210,7 +2210,7 @@ function createAnimeDealer(type, faceTextures) {
     faceUV.setXY(i, z >= 0 ? u : THREE.MathUtils.lerp(u, x < 0 ? 0 : 1, Math.min(1, -z * 7)),
       0.5 + vertices.getY(i) / 1.02);
   }
-  const faceMaterial = makeMat(0xe4c8ba, 0.78, 0, { map: faceTextures[0], envMapIntensity: 0.22 });
+  const faceMaterial = characterMat(0xf0dcd1, 0.67, { map: faceTextures[0], envMapIntensity: 0.22 });
   const head = placeMesh(headGroup, headGeometry, faceMaterial, 0, 0, 0);
   head.castShadow = true;
   for (const side of [-1, 1]) {
@@ -2249,6 +2249,12 @@ function createAnimeDealer(type, faceTextures) {
       [side * 0.441, -0.064, 0.21, 0.084], [side * 0.397, -0.33, 0.238, 0.052],
       [side * 0.342, type === 'miku' ? -0.43 : -0.56, 0.282, 0.003]
     ]);
+    const glint = dealerStrand(headGroup, hairGlint, [
+      [side * 0.301, 0.352, 0.205, 0.002], [side * 0.399, 0.215, 0.302, 0.024],
+      [side * 0.427, -0.058, 0.259, 0.027], [side * 0.394, -0.296, 0.269, 0.017],
+      [side * 0.36, -0.409, 0.293, 0.002]
+    ], 0.48);
+    glint.castShadow = false;
   }
 
   if (type === 'miku') {
@@ -2330,10 +2336,13 @@ function createAnimeDealer(type, faceTextures) {
     }
   }
 
-  return { root, bodyGroup, headGroup, leftArm, rightArm, swayParts, faceMaterial, faceTextures };
+  return {
+    root, bodyGroup, headGroup, leftArm, rightArm, swayParts, faceMaterial, faceTextures,
+    rightWrist: rightArm.getObjectByName('wrist')
+  };
 }
 
-function disposeObjects(root, textures = false, resources = new Set()) {
+function collectObjectResources(root, textures, resources) {
   root.traverse(node => {
     if (node.geometry) resources.add(node.geometry);
     if (node.shadow) resources.add(node.shadow);
@@ -2349,7 +2358,13 @@ function disposeObjects(root, textures = false, resources = new Set()) {
       }
     }
   });
-  for (const resource of resources) resource.dispose();
+}
+
+function disposeObjects(root, textures = false, resources = new Set(), shared) {
+  collectObjectResources(root, textures, resources);
+  for (const resource of resources) {
+    if (!shared?.has(resource)) resource.dispose();
+  }
 }
 
 function seatAngleToPos(angle) {
@@ -2493,6 +2508,7 @@ function createSceneController() {
   let dealerBtnTex = null;
   const cardFaceCache = new Map();
   let dealerFaceTextures = null;
+  let characterAssets = null;
   let chipMatBank = null;
   let cardGeo = null;
   let boardCardGeo = null;
@@ -2692,7 +2708,7 @@ function createSceneController() {
   }
 
   function queueDeal(eligible) {
-    const start = clock.elapsedTime;
+    const start = clock.elapsedTime + DEAL_WINDUP;
     for (let slot = 0; slot < 2; slot++) {
       eligible.forEach((seat, index) => {
         const rec = seatRecords.get(seat.seatIndex);
@@ -2703,7 +2719,7 @@ function createSceneController() {
         flyingCards.push({
           mesh, rec, seatIndex: seat.seatIndex, slot,
           launchesAt: start + DEAL_STAGGER * (slot * eligible.length + index),
-          end: new THREE.Vector3()
+          end: new THREE.Vector3(), origin: new THREE.Vector3()
         });
       });
     }
@@ -2712,22 +2728,28 @@ function createSceneController() {
   function animateDeal(time) {
     let remaining = 0;
     for (const flight of flyingCards) {
-      const { mesh, seatIndex, rec, slot, launchesAt, end } = flight;
+      const { mesh, seatIndex, rec, slot, launchesAt, end, origin } = flight;
       if (seatRecords.get(seatIndex) !== rec) {
         fxGroup.remove(mesh);
         continue;
       }
       const elapsed = time - launchesAt;
-      if (elapsed >= 0) {
+      if (elapsed >= -DEAL_WINDUP && !flight.toss) {
         rec.holeCardsGroup.localToWorld(cardSlot(slot, end));
+        flight.toss = { time: launchesAt, yaw: Math.atan2(end.x, Math.max(0.55, end.z - DEAL_ORIGIN.z)) };
+        activeToss = flight.toss;
+      }
+      if (elapsed >= 0) {
         if (!mesh.visible) {
+          origin.copy(DEAL_ORIGIN);
+          if (dealerObj) dealerObj.rightWrist.localToWorld(origin.set(0, 0.04, 0.207));
           mesh.visible = true;
-          activeToss = { time: launchesAt, yaw: Math.atan2(end.x, Math.max(0.55, end.z - DEAL_ORIGIN.z)) };
         }
+        rec.holeCardsGroup.localToWorld(cardSlot(slot, end));
         const u = clamp01(elapsed / DEAL_DURATION);
         const yaw = rec.holeCardsGroup.rotation.y + (slot === 0 ? 0.13 : -0.13);
         mesh.rotation.set(0.32 * Math.sin(u * Math.PI), yaw + 0.85 * (1 - u), 0);
-        mesh.position.copy(DEAL_ORIGIN).lerp(end, u);
+        mesh.position.copy(origin).lerp(end, u);
         mesh.position.y += 2.9 * u * (1 - u);
         if (u >= 1) {
           fxGroup.remove(mesh);
@@ -3066,18 +3088,6 @@ function createSceneController() {
     return payouts;
   }
 
-  function setAvatarFolded(avatarObj, folded) {
-    const materials = new Set();
-    avatarObj.bodyPivot.traverse(node => {
-      if (node.isMesh) materials.add(node.material);
-    });
-    for (const material of materials) {
-      material.userData.originalColor ??= material.color.clone();
-      material.color.copy(material.userData.originalColor);
-      if (folded) material.color.lerp(new THREE.Color(0x726977), 0.72);
-    }
-  }
-
   function removeShowdownMark(mesh) {
     const mark = showdownMarks.get(mesh);
     if (!mark) return;
@@ -3243,8 +3253,11 @@ function createSceneController() {
       const pop = easeOutBack(1 - dealerPopTimer / 0.45);
       dealerObj.bodyGroup.scale.setScalar(0.93 + Math.min(1.025, pop) * 0.07);
 
-      dealerObj.bodyGroup.position.y = Math.sin(t * 2.2) * 0.013;
-      dealerObj.headGroup.rotation.set(-0.2, Math.sin(t * 0.85) * 0.064, Math.sin(t * 1.4) * 0.025);
+      const breath = Math.sin(t * 2.2);
+      dealerObj.bodyGroup.position.y = breath * 0.012;
+      dealerObj.bodyGroup.rotation.x = 0;
+      dealerObj.headGroup.rotation.set(-0.2 + breath * 0.018, Math.sin(t * 0.85) * 0.064,
+        Math.sin(t * 1.4) * 0.025);
       for (const { node, side } of dealerObj.swayParts) {
         node.rotation.z = Math.sin(t * 1.8 + side) * 0.033;
         node.rotation.x = Math.cos(t * 1.25 + side) * 0.022;
@@ -3260,11 +3273,18 @@ function createSceneController() {
       let rightRoll = -0.07;
       let leftRoll = 0.07;
       const tossAge = activeToss ? t - activeToss.time : Infinity;
+      let wristPitch = 0;
+      let extension = 1;
       if (tossAge < DEAL_STAGGER) {
-        const reach = Math.sin(Math.PI * clamp01(tossAge / DEAL_STAGGER));
-        rightPitch -= 0.55 * reach;
-        rightYaw = activeToss.yaw * 0.45 * reach - 0.14 * reach;
+        const reach = THREE.MathUtils.smoothstep(tossAge, -DEAL_WINDUP, 0.01) *
+          (1 - THREE.MathUtils.smoothstep(tossAge, 0.015, DEAL_STAGGER));
+        const release = THREE.MathUtils.smoothstep(tossAge, -0.03, 0.025);
+        rightPitch -= 0.49 * reach;
+        rightYaw = (activeToss.yaw * 0.45 - 0.24) * reach;
         rightRoll += activeToss.yaw * 0.15 * reach;
+        leftPitch -= 0.13 * reach;
+        wristPitch = THREE.MathUtils.lerp(-0.26, 0.32, release) * reach;
+        extension += 0.32 * reach;
         dealerObj.headGroup.rotation.y += activeToss.yaw * 0.13 * reach;
       } else if (dealerCheerTimer > 0) {
         dealerCheerTimer = Math.max(0, dealerCheerTimer - dt);
@@ -3275,7 +3295,10 @@ function createSceneController() {
         rightPitch -= 0.63 * intensity;
         leftYaw = (0.14 + clap * 0.38) * intensity;
         rightYaw = -leftYaw;
-        dealerObj.bodyGroup.position.y += clap * 0.047 * intensity;
+        const bow = Math.sin(Math.PI * clamp01(elapsed / 0.9)) ** 2;
+        dealerObj.bodyGroup.rotation.x = bow * 0.075;
+        dealerObj.headGroup.rotation.x += bow * 0.16;
+        dealerObj.bodyGroup.position.y += clap * 0.033 * intensity;
       } else if (dealerWaveTimer > 0) {
         dealerWaveTimer = Math.max(0, dealerWaveTimer - dt);
         const progress = 1 - dealerWaveTimer / 0.85;
@@ -3285,6 +3308,9 @@ function createSceneController() {
       }
 
       const follow = 1 - Math.exp(-dt * 29);
+      const wrist = dealerObj.rightWrist;
+      wrist.rotation.x = THREE.MathUtils.lerp(wrist.rotation.x, wristPitch, follow);
+      dealerObj.rightArm.scale.z = THREE.MathUtils.lerp(dealerObj.rightArm.scale.z, extension, follow);
       for (const [arm, pitch, yaw, roll] of [
         [dealerObj.leftArm, leftPitch, leftYaw, leftRoll],
         [dealerObj.rightArm, rightPitch, rightYaw, rightRoll]
@@ -3298,47 +3324,42 @@ function createSceneController() {
       }
     }
 
-    // 2. Animal Avatars (breathing, acting bounce + golden halo, bet lean, fold bow, winner jump)
-    for (const [seatIdx, rec] of seatRecords.entries()) {
+    for (const [seatIdx, rec] of seatRecords) {
+      const { bodyPivot, chest, headGroup, ears, tail, arms, face, faces, halo, haloMat } = rec.avatarObj;
       const phase = seatIdx * 1.15;
-      const bp = rec.avatarObj.bodyPivot;
-      const hg = rec.avatarObj.headGroup;
+      const breath = Math.sin(t * 2.45 + phase);
+      const follow = 1 - Math.exp(-dt * 10);
+      const fold = rec.folded ? 1 : 0;
+      rec.celebrateTimer = Math.max(0, rec.celebrateTimer - dt);
+      rec.leanTimer = Math.max(0, rec.leanTimer - dt);
+      const cheer = (1 - fold) * Math.sin(Math.PI * rec.celebrateTimer / 3) ** 0.72;
+      const bounce = (1 + Math.cos(t * 13 + phase)) * 0.5;
+      const acting = rec.isActing ? 1 : 0;
 
-      // Base gentle breathing
-      let yOffset = (1 + Math.sin(t * 2.6 + phase)) * 0.012;
-      let leanX = 0;
-      let headPitch = 0;
-      hg.rotation.z = Math.sin(t * 1.6 + phase) * 0.04;
+      bodyPivot.position.y = cheer * bounce * 0.14;
+      const betLean = Math.sin(Math.PI * rec.leanTimer / 0.65) * 0.125;
+      bodyPivot.rotation.x = THREE.MathUtils.lerp(bodyPivot.rotation.x, betLean + fold * 0.14, follow);
+      chest.scale.y = 1 + (1 - fold * 0.65) * breath * 0.017;
+      headGroup.position.y = THREE.MathUtils.lerp(headGroup.position.y, 1.07 + breath * 0.012 - fold * 0.104, follow);
+      headGroup.rotation.x = THREE.MathUtils.lerp(headGroup.rotation.x, fold * 0.31 - acting * 0.08, follow);
+      headGroup.rotation.y = Math.sin(t * 0.94 + phase) * (0.071 + cheer * 0.075);
+      headGroup.rotation.z = Math.sin(t * 1.50 + phase) * 0.049 + cheer * Math.sin(t * 8) * 0.095;
+      const blinking = (t + phase * 0.57) % 4.55 > 4.40 || (fold && headGroup.rotation.x > 0.22);
+      face.material = faces[blinking ? 1 : 0];
 
-      if (rec.folded) {
-        headPitch = 0.36;
-        yOffset = 0;
-      } else if (rec.celebrateTimer > 0) {
-        rec.celebrateTimer = Math.max(0, rec.celebrateTimer - dt);
-        yOffset = Math.abs(Math.sin(t * 9.5 + phase)) * 0.38;
-        hg.rotation.z = Math.sin(t * 11) * 0.14;
-      } else {
-        if (rec.isActing) {
-          yOffset = Math.abs(Math.sin(t * 5.2)) * 0.16;
-        }
-      }
+      tail.rotation.y = Math.sin(t * 2.8 + phase) * (0.095 + cheer * 0.14);
+      ears.forEach((ear, index) => {
+        ear.rotation.x = Math.sin(t * 2.3 + phase + index) * 0.071 + fold * 0.14;
+      });
+      arms.forEach((arm, index) => {
+        const side = index * 2 - 1;
+        arm.rotation.x = THREE.MathUtils.lerp(arm.rotation.x, -cheer * (0.85 + bounce * 0.74) - acting * 0.13, follow);
+        arm.rotation.z = side * (0.25 + cheer * bounce * 0.19);
+      });
 
-      if (rec.leanTimer > 0) {
-        rec.leanTimer = Math.max(0, rec.leanTimer - dt);
-        leanX = Math.sin((rec.leanTimer / 0.65) * Math.PI) * 0.205;
-      }
-
-      bp.position.y = yOffset;
-      bp.rotation.x = leanX;
-      hg.rotation.x = THREE.MathUtils.lerp(hg.rotation.x, headPitch, dt * 8);
-
-      // Golden halo under acting seat
-      const targetHaloOpacity = rec.isActing && !rec.folded ? 0.65 + Math.sin(t * 5.5) * 0.22 : 0;
-      rec.avatarObj.haloMat.opacity = THREE.MathUtils.lerp(rec.avatarObj.haloMat.opacity, targetHaloOpacity, dt * 8);
-      if (rec.isActing) {
-        const s = 1.0 + Math.sin(t * 4.5) * 0.08;
-        rec.avatarObj.halo.scale.setScalar(s);
-      }
+      haloMat.opacity = THREE.MathUtils.lerp(haloMat.opacity, acting * (0.56 + Math.sin(t * 5.5) * 0.20), follow);
+      halo.visible = haloMat.opacity > 0.012;
+      halo.scale.setScalar(1 + Math.sin(t * 4.5) * 0.066);
     }
 
     if (actingRecord) {
@@ -3535,6 +3556,7 @@ function createSceneController() {
     cardBackTex = createCardBackTexture();
     starTex = createStarParticleTexture();
     dealerBtnTex = createDealerButtonTexture();
+    characterAssets = createCharacterAssets();
     dealerFaceTextures = Object.fromEntries(Object.entries(DEALER_PALETTES).map(([type, palette]) => [
       type, [1, 0.65, 0.30, 0.035].map(openness => createDealerFaceTexture(palette, openness))
     ]));
@@ -3696,7 +3718,7 @@ function createSceneController() {
     for (const [seatIndex, rec] of seatRecords) {
       if (activeSeatIds.has(seatIndex)) continue;
       seatsGroup.remove(rec.chair);
-      disposeObjects(rec.chair);
+      disposeObjects(rec.chair, false, new Set(), characterAssets.resources);
       clearSeatHoleCards(rec);
       cardsGroup.remove(rec.holeCardsGroup);
       betsGroup.remove(rec.betPile.betChipsGroup);
@@ -3720,7 +3742,7 @@ function createSceneController() {
         ? seat.avatar : AVATAR_TYPES[seat.seatIndex % AVATAR_TYPES.length];
       let rec = seatRecords.get(seat.seatIndex);
       if (!rec) {
-        const chair = createCasinoChair();
+        const chair = characterAssets.chair.clone();
         const holeCardsGroup = new THREE.Group();
         const stackChipsGroup = new THREE.Group();
         seatsGroup.add(chair);
@@ -3735,14 +3757,13 @@ function createSceneController() {
       if (rec.avatarObj?.type !== avatarType) {
         if (rec.avatarObj) {
           rec.chair.remove(rec.avatarObj.root);
-          disposeObjects(rec.avatarObj.root);
+          rec.avatarObj.haloMat.dispose();
         }
-        rec.avatarObj = createAnimalAvatar(avatarType);
+        rec.avatarObj = createAnimalAvatar(avatarType, characterAssets);
         rec.avatarObj.root.position.set(0, SEAT_CUSHION_TOP_Y, 0.18);
-        rec.avatarObj.root.updateMatrixWorld(true);
-        rec.avatarBounds = new THREE.Box3().setFromObject(rec.avatarObj.bodyPivot).expandByScalar(0.12);
+
         rec.chair.add(rec.avatarObj.root);
-        rec.folded = false;
+
       }
       if (resetHand) {
         rec.landedCards = dealSeats.has(seat.seatIndex) ? 0 : 2;
@@ -3769,10 +3790,7 @@ function createSceneController() {
       rec.isActing = !idle && !seat.folded && view.actingSeat === seat.seatIndex;
       if (rec.isActing) actingRecord = rec;
 
-      if (rec.folded !== !!seat.folded) {
-        rec.folded = !!seat.folded;
-        setAvatarFolded(rec.avatarObj, rec.folded);
-      }
+      rec.folded = !!seat.folded;
       const streetBet = Number(seat.streetBet) || 0;
       const betAmount = idle ? 0 : streetBet;
       const prevSeat = sameHand ? prevSnapshot.seatsByIdx.get(seat.seatIndex) : null;
@@ -3943,7 +3961,7 @@ function createSceneController() {
         feltTex, cardBackTex, starTex, dealerBtnTex, cardGeo, boardCardGeo, boardShadowGeo,
         boardShadowMat, boardShadowMat.map, cardEdgeMat, cardBackMat, chipGeo,
         showdownFrameGeo, showdownShadeGeo, showdownFrameMat, showdownShadeMat,
-        scene.environment, ...Object.values(dealerFaceTextures).flat()
+        scene.environment, ...Object.values(dealerFaceTextures).flat(), ...characterAssets.resources
       ]);
       for (const material of cardFaceCache.values()) resources.add(material).add(material.map);
       for (const { mats } of chipMatBank) {
@@ -3955,6 +3973,7 @@ function createSceneController() {
       disposeObjects(scene, true, resources);
     }
     cardFaceCache.clear();
+    characterAssets = null;
     feltTex = cardBackTex = starTex = dealerBtnTex = dealerFaceTextures = null;
     cardGeo = cardEdgeMat = cardBackMat = chipGeo = chipMatBank = null;
     boardCardGeo = boardShadowGeo = boardShadowMat = null;
