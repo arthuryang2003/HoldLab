@@ -1974,29 +1974,100 @@ input[type="range"] {
   z-index: 8;
   display: flex;
   flex-direction: column;
-  width: 420px;
-  max-width: min(calc(100% - 2 * var(--overlay-edge)), var(--coach-max-width, 100%));
-  max-height: min(290px, var(--coach-clearance, 290px), calc(100% - 2 * var(--overlay-edge)));
+  width: min(460px, calc(100% - 2 * var(--overlay-edge)), var(--coach-max-width, 100%));
+  max-height: min(420px, var(--coach-clearance, 420px), calc(100% - 2 * var(--overlay-edge)));
   padding: 12px;
-  font-size: 12px;
+  font-size: 14px;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
 
-.coach-panel h2 {
-  margin: 0 0 8px;
+.coach-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  margin-bottom: 9px;
+}
+
+.coach-header h2 {
+  margin: 0;
   color: var(--gold-bright);
+  font-size: 16px;
+}
+
+#coach-content {
+  display: grid;
+  gap: 6px;
+}
+
+.coach-card {
+  min-width: 0;
+  border: 1px solid var(--gold-border);
+  border-radius: var(--radius-md);
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.coach-card > summary {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 4px 8px;
+  padding: 8px 29px 8px 10px;
+  border-radius: inherit;
+  list-style: none;
+  cursor: pointer;
+}
+
+.coach-card > summary::-webkit-details-marker {
+  display: none;
+}
+
+.coach-card > summary::after {
+  position: absolute;
+  top: 13px;
+  right: 11px;
+  width: 7px;
+  height: 7px;
+  border: solid var(--gold);
+  border-width: 0 1px 1px 0;
+  content: "";
+  rotate: 45deg;
+}
+
+.coach-card[open] > summary::after {
+  top: 17px;
+  rotate: 225deg;
+}
+
+.coach-card > summary:is(:hover, :focus-visible) {
+  background: var(--gold-soft);
+}
+
+.coach-card-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px 8px;
+  font-size: 16px;
+}
+
+.coach-card-conclusion {
+  justify-self: end;
+  max-width: 15ch;
+  color: var(--hud-text);
   font-size: 15px;
+  text-align: right;
+  overflow-wrap: anywhere;
 }
 
-.coach-section {
-  padding-block: 8px;
+.coach-card-body {
+  padding: 6px 10px 9px;
   border-top: 1px solid var(--gold-soft);
-}
-
-.coach-section h3 {
-  margin: 0 0 5px;
-  font-size: 13px;
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 
 .coach-reason,
@@ -2005,7 +2076,8 @@ input[type="range"] {
   color: var(--hud-muted);
 }
 
-.coach-source {
+.coach-badge,
+.coach-action-pill {
   display: inline-block;
   padding: 2px 7px;
   border: 1px solid var(--gold-border);
@@ -2014,15 +2086,21 @@ input[type="range"] {
   background: var(--gold-soft);
 }
 
-.coach-panel p {
-  margin: 4px 0;
+.coach-badge {
+  max-width: 100%;
+  font-size: 13px;
+  font-weight: 400;
   overflow-wrap: anywhere;
 }
 
-.coach-summary,
-.coach-action {
-  color: var(--gold-bright);
+.coach-action-pill {
+  max-width: 100%;
   font-weight: 700;
+}
+
+.coach-panel p {
+  margin: 4px 0;
+  overflow-wrap: anywhere;
 }
 
 .coach-frequency {
@@ -2035,6 +2113,8 @@ input[type="range"] {
   display: grid;
   grid-template-columns: 1fr auto;
   gap: 2px 8px;
+  color: var(--gold-bright);
+  font-weight: 700;
 }
 
 .coach-action .coach-frequency {
@@ -2044,7 +2124,7 @@ input[type="range"] {
 .coach-targets {
   width: 100%;
   border-collapse: collapse;
-  font-size: 11px;
+  font-size: 13.5px;
   text-align: left;
   font-variant-numeric: tabular-nums;
 }
@@ -2072,7 +2152,7 @@ input[type="range"] {
   gap: 4px;
 }
 
-.coach-card {
+.coach-out-card {
   display: inline-block;
   min-width: 22px;
   margin: 1px;
@@ -2085,12 +2165,29 @@ input[type="range"] {
   font-weight: 700;
 }
 
-.coach-card.red {
+.coach-out-card.red {
   color: var(--card-red);
 }
 
 .coach-draw {
   color: var(--jade-deep);
+}
+
+.coach-ai-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 8px;
+}
+
+.coach-ai-reasoning {
+  margin-top: 7px;
+  color: var(--hud-muted);
+  white-space: pre-wrap;
+}
+
+.coach-ai-reasoning summary {
+  cursor: pointer;
 }
 
 /* ==================== 右侧面板 ==================== */
@@ -2338,6 +2435,118 @@ input[type="range"] {
 .leave-confirm-card .modal-actions {
   justify-content: flex-end;
   flex-wrap: wrap;
+}
+
+#ai-settings-modal {
+  color-scheme: dark;
+  width: min(460px, calc(100% - 36px));
+  max-height: calc(100% - 36px);
+  padding: 18px clamp(12px, 4vw, 22px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 2px solid var(--gold-bright);
+  border-radius: var(--radius-lg);
+  background: linear-gradient(180deg, #202a39, #101621);
+  color: var(--hud-text);
+  box-shadow: 0 18px 46px rgba(15, 8, 28, 0.58);
+  font-size: 14px;
+}
+
+#ai-settings-modal::backdrop {
+  background: rgba(18, 11, 32, 0.62);
+  backdrop-filter: blur(4px);
+}
+
+#ai-settings-form h3 {
+  margin: 0 0 12px;
+  color: var(--gold-bright);
+  font-size: 18px;
+}
+
+#ai-settings-fields,
+.ai-settings-field {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+#ai-settings-fields {
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.ai-settings-field input {
+  width: 100%;
+  min-width: 0;
+  padding: 7px 9px;
+  border: 1px solid var(--gold-border);
+  border-radius: var(--radius-md);
+  background: rgba(0, 0, 0, 0.24);
+  color: inherit;
+  font: inherit;
+}
+
+.ai-settings-check,
+.ai-settings-key {
+  display: flex;
+  align-items: center;
+  gap: 6px 9px;
+}
+
+.ai-settings-check input {
+  flex: none;
+  margin: 0;
+  accent-color: var(--gold);
+}
+
+.ai-settings-key {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.ai-settings-mode {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px 18px;
+  min-width: 0;
+  margin: 0;
+  padding: 7px 10px 9px;
+  border: 1px solid var(--gold-border);
+  border-radius: var(--radius-md);
+}
+
+.ai-settings-mode small,
+#ai-key-hint {
+  color: var(--hud-muted);
+  font-size: 13px;
+}
+
+.ai-settings-advanced summary {
+  width: fit-content;
+  color: var(--gold-bright);
+  cursor: pointer;
+}
+
+.ai-settings-advanced .ai-settings-field {
+  margin-top: 8px;
+}
+
+#ai-settings-status {
+  margin: 8px 0;
+  color: var(--gold-bright);
+  overflow-wrap: anywhere;
+}
+
+#ai-settings-status:empty {
+  display: none;
+}
+
+#ai-settings-form .modal-actions {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  margin-top: 12px;
 }
 
 /* ==================== Toast ==================== */

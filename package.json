@@ -29,6 +29,10 @@
       "src/**/*",
       "package.json"
     ],
+    "asarUnpack": [
+      "src/engine/**/*",
+      "src/shared/**/*"
+    ],
     "win": {
       "target": [
         "portable"

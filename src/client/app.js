@@ -219,6 +219,20 @@
     btnCoachToggle: $('btn-coach-toggle'),
     coachPanel: $('coach-panel'),
     coachContent: $('coach-content'),
+    btnAiSettings: $('btn-ai-settings'),
+    aiSettingsModal: $('ai-settings-modal'),
+    aiSettingsForm: $('ai-settings-form'),
+    aiSettingsFields: $('ai-settings-fields'),
+    aiSettingsStatus: $('ai-settings-status'),
+    aiEnabled: $('ai-enabled'),
+    aiApiKey: $('ai-api-key'),
+    aiKeyHint: $('ai-key-hint'),
+    aiClearKey: $('btn-ai-clear-key'),
+    aiAutoAnalyze: $('ai-auto-analyze'),
+    aiBaseUrl: $('ai-base-url'),
+    aiCustomModel: $('ai-custom-model'),
+    aiSettingsCancel: $('btn-ai-settings-cancel'),
+    aiSettingsSave: $('btn-ai-settings-save'),
     btnToggleSidebar: $('btn-toggle-sidebar'),
     btnLeave: $('btn-leave'),
     leaveConfirmModal: $('leave-confirm-modal'),
@@ -304,7 +318,21 @@
     jarPointer: null,
     coachOpen: false,
     coachView: undefined,
+    coachCards: {},
+    coachCardOpen: { gto: true, local: true, ai: true, odds: true },
     coachTargetDetails: new Set(),
+    coachSpot: { view: undefined, key: null, handKey: null },
+    postflopSolveSeq: 0,
+    postflopGtoPending: false,
+    postflopGtoCache: null,
+    aiConfig: null,
+    aiConfigLoad: null,
+    aiSettingsSaving: false,
+    aiClearKeyOnSave: false,
+    aiSettingsTrigger: null,
+    aiAnalyzeSeq: 0,
+    aiRequestedSpots: new Set(),
+    aiAnalysis: null,
     toastTimer: null,
     closingIntentionally: false,
 
@@ -713,7 +741,7 @@
       const available = seatBoxes.reduce((limit, box) => {
         if (!box || box.left >= coachRight + edge || box.right <= actionEdge) return limit;
         return Math.min(limit, height - coachBottom - box.bottom - edge);
-      }, Math.min(290, height - coachBottom - edge));
+      }, Math.min(420, height - coachBottom - edge));
       el.coachPanel.style.setProperty('--coach-clearance', `${Math.max(48, available)}px`);
     }
   }
@@ -1312,37 +1340,90 @@
     const list = createEl('div', 'coach-outs');
     for (const card of cards || []) {
       const info = protocol.formatCard(card);
-      list.appendChild(createEl('span', `coach-card ${info.color}`, info.display));
+      list.appendChild(createEl('span', `coach-out-card ${info.color}`, info.display));
     }
     return list;
   }
 
-  function renderCoachStrategy(section, strategy) {
-    const source = strategy.sourceLabel || strategy.source || '';
-    const sourceText = /gto/i.test(source) ? 'GTO 翻前参考' : '实战提示';
-    section.appendChild(createEl('span', 'coach-source', sourceText));
-    if (strategy.summary) section.appendChild(createEl('p', 'coach-summary', strategy.summary));
+  function coachActionFrequency(action) {
+    const value = Number.parseFloat(action.freqPct ?? action.frequencyPct ?? action.pct);
+    return Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : null;
+  }
 
-    const actionNames = { fold: '弃牌', check: '过牌', call: '跟注', bet: '下注', raise: '加注', allin: '全下' };
-    for (const action of strategy.actions || []) {
-      const type = action.actionType || action.type || action.action;
-      const amount = action.targetStreetBet ?? action.amount;
-      const name = actionNames[type] || type || '推荐动作';
-      const label = action.label || (amount == null ? name : `${name}${type === 'raise' ? '到' : ''} ${amount}`);
-      const raw = Number.parseFloat(action.frequency ?? 0);
-      const percent = Number.parseFloat(action.frequencyPct ?? action.pct ??
-        (Math.abs(raw) <= 1 && !String(action.frequency).includes('%') ? raw * 100 : raw));
-      const frequency = Math.max(0, Math.min(100, percent || 0));
+  function addCoachText(body, label, value) {
+    const text = Array.isArray(value) ? value.join(' · ') : value;
+    if (!text) return;
+    const paragraph = createEl('p', 'coach-reason');
+    if (label) paragraph.append(createEl('strong', '', `${label} `));
+    paragraph.append(text);
+    body.append(paragraph);
+  }
+
+  function createCoachCard(key, title) {
+    const details = createEl('details', 'coach-card');
+    const summary = createEl('summary');
+    const heading = createEl('span', 'coach-card-heading');
+    const badge = createEl('span', 'coach-badge');
+    const conclusion = createEl('span', 'coach-card-conclusion');
+    const body = createEl('div', 'coach-card-body');
+    heading.append(createEl('strong', '', title), badge);
+    summary.append(heading, conclusion);
+    details.append(summary, body);
+    details.open = state.coachCardOpen[key];
+    details.addEventListener('toggle', () => {
+      if (details.isConnected) state.coachCardOpen[key] = details.open;
+    });
+    el.coachContent.append(details);
+    return { badge, conclusion, body };
+  }
+
+  function updateCoachCard(card, badge, conclusion) {
+    card.badge.textContent = badge || '';
+    card.badge.hidden = !badge;
+    card.conclusion.textContent = conclusion || '';
+    clearChildren(card.body);
+    return card.body;
+  }
+
+  function renderGtoCard(gto) {
+    const card = state.coachCards.gto;
+    if (!card) return;
+    const actions = gto?.matched && gto.actions?.length ? gto.actions : [];
+    const primary = actions.reduce((best, action) => (
+      !best || (coachActionFrequency(action) ?? -1) > (coachActionFrequency(best) ?? -1) ? action : best
+    ), null);
+    const frequency = primary && coachActionFrequency(primary);
+    const conclusion = primary
+      ? `${primary.label}${frequency == null ? '' : ` ${coachPercent(frequency)}`}`
+      : { pending: '求解中…', multiway: '多人池', error: '求解失败', idle: '等待行动' }[gto?.status] || '暂无匹配';
+    const body = updateCoachCard(card, gto?.spotLabel, conclusion);
+    for (const action of actions) {
+      const pct = coachActionFrequency(action);
       const row = createEl('div', 'coach-action');
-      row.append(createEl('span', '', label), createEl('span', '', coachPercent(frequency)));
+      row.append(createEl('span', '', action.label), createEl('span', '', coachPercent(pct)));
       const bar = createEl('progress', 'coach-frequency');
       bar.max = 100;
-      bar.value = frequency;
-      bar.setAttribute('aria-label', label);
-      row.appendChild(bar);
-      section.appendChild(row);
+      if (pct != null) bar.value = pct;
+      bar.setAttribute('aria-label', action.label);
+      row.append(bar);
+      body.append(row);
     }
-    if (strategy.reason) section.appendChild(createEl('p', 'coach-reason', strategy.reason));
+    addCoachText(body, '', gto?.summary || gto?.source || '当前局面暂无 GTO 建议。');
+    addCoachText(body, '', gto?.reason);
+    addCoachText(body, '局限', gto?.limitations);
+  }
+
+  function renderLocalStrategyCard(strategy) {
+    const action = strategy?.primaryAction?.label;
+    const card = state.coachCards.local;
+    const body = updateCoachCard(card, strategy?.ruleIds?.join(' · '), action || '暂无建议');
+    card.conclusion.classList.toggle('coach-action-pill', Boolean(action));
+    const rules = strategy?.ruleLabels?.map((label, index) => [label, strategy.sourcePages?.[index]].filter(Boolean).join(' '));
+    addCoachText(body, '命中规则', rules);
+    addCoachText(body, '理由', strategy?.reason);
+    addCoachText(body, '对手证据', strategy?.evidence);
+    addCoachText(body, '适用条件', strategy?.conditions);
+    addCoachText(body, '局限', strategy?.limitations);
   }
 
   function coachProbabilityColumns(view) {
@@ -1354,17 +1435,16 @@
   }
 
   function coachCombinationText(target, key) {
-    const data = target[key] || target.details?.[key] || target.combinations?.[key] || {};
-    const hits = target[`${key}Hits`] ?? target[`${key}HitCount`] ?? data.hits ?? data.hitCount;
-    const total = target[`${key}Total`] ?? target[`${key}TotalCount`] ?? data.total ?? data.totalCount;
-    if (hits == null || total == null || !Number.isFinite(Number(hits)) || !Number.isFinite(Number(total))) return '';
+    const hits = target[`${key}Hits`];
+    const total = target[`${key}Total`];
+    if (!Number.isFinite(hits) || !Number.isFinite(total)) return '';
     return `${coachCountFormat.format(hits)} / ${coachCountFormat.format(total)}`;
   }
 
   function renderCoachTargets(section, targets, columns) {
     const table = createEl('table', 'coach-targets');
     const head = table.createTHead().insertRow();
-    for (const label of ['目标牌型', ...(columns.length ? columns.map((column) => column.label) : ['状态'])]) {
+    for (const label of ['牌型', ...(columns.length ? columns.map((column) => column.label) : ['状态'])]) {
       const cell = createEl('th', '', label);
       cell.scope = 'col';
       head.appendChild(cell);
@@ -1395,7 +1475,7 @@
       content.colSpan = 1 + (columns.length || 1);
       for (const column of columns.length ? columns : [{ key: 'river', label: '到河牌' }]) {
         const count = coachCombinationText(target, column.key);
-        if (count) content.appendChild(createEl('div', '', `${column.label}命中 ${count}`));
+        if (count) content.appendChild(createEl('div', '', `${column.label}命中组合 ${count}`));
       }
       if (target.outs?.length) content.appendChild(renderCoachCards(target.outs));
       if (!content.hasChildNodes()) content.textContent = target.statusText || '暂无组合数';
@@ -1418,53 +1498,334 @@
       const item = createEl('div', 'coach-draw');
       item.appendChild(createEl('strong', '', `${draw.label} · ${draw.outsCount ?? draw.outs?.length ?? 0} 张补牌`));
       const probabilities = columns
-        .filter(({ key }) => draw[`${key}Pct`] != null)
-        .map(({ key, label }) => `${label} ${coachPercent(draw[`${key}Pct`])}`);
+        .map(({ key, label }) => ({ label, pct: key === 'nextStreet' ? draw.turnPct : draw.riverPct }))
+        .filter(({ pct }) => pct != null)
+        .map(({ label, pct }) => `${label} ${coachPercent(pct)}`);
       if (probabilities.length) item.appendChild(createEl('p', '', probabilities.join(' · ')));
       if (draw.outs?.length) item.appendChild(renderCoachCards(draw.outs));
       section.appendChild(item);
     }
   }
 
-  function renderCoachPanel(view) {
-    if (!state.coachOpen || state.coachView === view) return;
-    if (state.coachView?.handId !== view?.handId) state.coachTargetDetails.clear();
-    state.coachView = view;
-    clearChildren(el.coachContent);
+  function renderCoachOddsCard(view) {
+    const { potOdds, handOdds, draws, combinedDraws } = view.coach;
+    const outs = combinedDraws?.outsCount ?? draws?.[0]?.outsCount;
+    const conclusion = potOdds ? `${potOdds.ratioText} · 需 ${potOdds.requiredEquityDisplay}`
+      : outs ? `${outs} 张补牌` : '';
+    const body = updateCoachCard(state.coachCards.odds, '', conclusion);
+    const columns = coachProbabilityColumns(view);
+    addCoachText(body, '', potOdds?.explanation);
+    if (combinedDraws) renderCoachDraws(body, [{ ...combinedDraws, label: '去重总补牌' }], columns);
+    if (draws?.length) renderCoachDraws(body, draws, columns);
+    if (handOdds?.length) renderCoachTargets(body, handOdds, columns);
+    else addCoachText(body, '', '当前牌面暂无成牌概率。');
+  }
 
+  function syncCoachSpot(view) {
+    if (state.coachSpot.view === view) return false;
+    const spot = view?.coach?.spotSummary;
+    const handKey = view?.coach?.available
+      ? JSON.stringify([state.conn?.roomCode, state.conn?.playerToken, view.handId, view.viewerSeat]) : null;
+    const key = handKey && JSON.stringify([
+      handKey, view.phase, view.actingSeat, view.board, spot?.holeCards, view.pot, view.currentBet,
+      view.legalActions, view.handActions
+    ]);
+    const changed = state.coachSpot.key !== key;
+    if (state.coachSpot.handKey !== handKey) {
+      state.coachTargetDetails.clear();
+      state.aiRequestedSpots.clear();
+    }
+    if (changed) {
+      state.postflopSolveSeq++;
+      state.postflopGtoPending = false;
+      state.postflopGtoCache = null;
+      state.aiAnalyzeSeq++;
+      state.aiAnalysis = null;
+    }
+    state.coachSpot = { view, key, handKey };
+    return changed;
+  }
+
+  function coachGtoForView(view) {
     const coach = view?.coach;
-    if (!coach?.available) {
-      el.coachContent.appendChild(createEl('p', 'coach-empty', '发牌后将实时计算策略推荐与成牌概率'));
+    if (coach?.gto?.status !== 'pending' || !state.postflopGtoCache) return coach?.gto;
+    const gto = state.postflopGtoCache;
+    if (coach.spotSummary) coach.spotSummary.gto = gto;
+    return gto;
+  }
+
+  async function requestPostflopGto(gto) {
+    if (!state.coachOpen || gto?.status !== 'pending' || !gto.canSolvePostflop || !gto.solverInput || state.postflopGtoPending) return;
+    const key = state.coachSpot.key;
+    const seq = ++state.postflopSolveSeq;
+    state.postflopGtoPending = true;
+    let reply;
+    try {
+      reply = await window.holdlab.solvePostflopGto(gto.solverInput);
+    } catch (err) {
+      reply = { ok: false, error: err?.message };
+    }
+    if (!state.coachOpen || seq !== state.postflopSolveSeq || key !== state.coachSpot.key) return;
+    state.postflopGtoPending = false;
+    const result = reply?.ok && reply.result;
+    state.postflopGtoCache = result ? { ...result, status: result.matched ? 'ready' : 'unavailable' } : {
+      source: gto.source,
+      matched: false,
+      status: 'error',
+      spotLabel: gto.spotLabel,
+      limitations: [gto.limitations, reply?.error || (reply?.cancelled ? '求解已取消。' : '翻后求解失败。')].filter(Boolean)
+    };
+    renderGtoCard(coachGtoForView(state.view));
+    maybeAutoAnalyze(state.view);
+  }
+
+  function renderAiCoachCard() {
+    const card = state.coachCards.ai;
+    if (!state.coachOpen || !card) return;
+    const config = state.aiConfig;
+    const mode = config?.enabled ? (config.mode === 'reasoning' ? '深度推理' : '极速') : '未开启';
+    const analysis = state.aiAnalysis;
+    const result = analysis?.result;
+    const configured = config?.enabled && config.hasApiKey;
+    const prompt = config?.enabled ? '请配置 API Key' : '请开启 AI 教练';
+    const conclusion = configured ? result?.recommendedAction || (analysis?.pending ? '分析中…' : analysis?.error ? '分析失败' : '待分析') : prompt;
+    const body = updateCoachCard(card, mode, conclusion);
+    if (!configured) {
+      const button = createEl('button', 'btn small ghost', '配置 DeepSeek API');
+      button.type = 'button';
+      button.setAttribute('aria-haspopup', 'dialog');
+      button.setAttribute('aria-controls', 'ai-settings-modal');
+      button.addEventListener('click', () => openAiSettings(button));
+      addCoachText(body, '', '开启 DeepSeek AI 教练并填写 API Key 后即可分析当前局面。');
+      body.append(button);
       return;
     }
-
-    const addSection = (title) => {
-      const section = createEl('section', 'coach-section');
-      section.appendChild(createEl('h3', '', title));
-      el.coachContent.appendChild(section);
-      return section;
-    };
-    const columns = coachProbabilityColumns(view);
-    if (coach.strategy) renderCoachStrategy(addSection('策略建议'), coach.strategy);
-    if (coach.potOdds) {
-      const odds = coach.potOdds;
-      const section = addSection('底池赔率');
-      section.appendChild(createEl('strong', '', `${odds.ratioText} · 所需权益 ${odds.requiredEquityDisplay}`));
-      const explanation = odds.explanation || `按当前价格跟注，盈亏平衡所需权益为 ${odds.requiredEquityDisplay}。`;
-      section.appendChild(createEl('p', 'coach-reason', explanation));
+    const toolbar = createEl('div', 'coach-ai-toolbar');
+    const button = createEl('button', 'btn small ghost', '立即分析');
+    button.type = 'button';
+    button.disabled = Boolean(analysis?.pending) || !state.coachSpot.view?.coach?.spotSummary;
+    button.addEventListener('click', requestAiAnalysis);
+    const status = createEl('span', 'coach-reason', analysis?.error || (analysis?.pending ? '正在分析…' : result ? '分析完成' : '等待分析'));
+    status.setAttribute('role', 'status');
+    toolbar.append(button, status);
+    body.append(toolbar);
+    if (!result) return;
+    if (result.recommendedAction) body.append(createEl('strong', 'coach-action-pill', result.recommendedAction));
+    if (result.consensus) body.append(createEl('span', 'coach-badge', result.consensus));
+    addCoachText(body, 'GTO 与本土实战', result.gtoVsLocal);
+    addCoachText(body, '综合理由', result.rationale);
+    if (result.reasoningContent) {
+      const reasoning = createEl('details', 'coach-ai-reasoning');
+      reasoning.append(createEl('summary', '', '查看推理过程'));
+      addCoachText(reasoning, '', result.reasoningContent);
+      body.append(reasoning);
     }
-    if (coach.targets?.length) renderCoachTargets(addSection('精确成牌概率'), coach.targets, columns);
-    if (coach.draws?.length) renderCoachDraws(addSection('当前听牌与补牌'), coach.draws, columns);
+  }
+
+  async function requestAiAnalysis() {
+    const { view, key } = state.coachSpot;
+    const spot = view?.coach?.spotSummary;
+    if (!key || !spot || !state.aiConfig?.enabled || !state.aiConfig.hasApiKey || state.aiAnalysis?.pending) return;
+    coachGtoForView(view);
+    const seq = ++state.aiAnalyzeSeq;
+    state.aiRequestedSpots.add(key);
+    state.aiAnalysis = { pending: true };
+    renderAiCoachCard();
+    let reply;
+    try {
+      reply = await window.holdlab.analyzeWithAi(spot);
+    } catch (err) {
+      reply = { ok: false, error: err?.message };
+    }
+    if (seq !== state.aiAnalyzeSeq || key !== state.coachSpot.key) return;
+    state.aiAnalysis = reply?.ok && reply.result ? { result: reply.result } : { error: reply?.error || 'AI 分析失败，请重试。' };
+    renderAiCoachCard();
+  }
+
+  function maybeAutoAnalyze(view) {
+    if (state.aiConfig?.autoAnalyze && view?.legalActions && !state.postflopGtoPending &&
+        !state.aiRequestedSpots.has(state.coachSpot.key)) requestAiAnalysis();
+  }
+
+  function renderCoachPanel(view) {
+    const spotChanged = syncCoachSpot(view);
+    if (!state.coachOpen) {
+      maybeAutoAnalyze(view);
+      return;
+    }
+    const coach = view?.coach;
+    if (state.coachView !== view) {
+      state.coachView = view;
+      if (!coach?.available) {
+        state.coachCards = {};
+        el.coachContent.replaceChildren(createEl('p', 'coach-empty', '发牌后将实时计算策略推荐与成牌概率'));
+      } else {
+        const createCards = !state.coachCards.gto;
+        if (createCards) {
+          clearChildren(el.coachContent);
+          state.coachCards = {
+            gto: createCoachCard('gto', 'GTO 基准'),
+            local: createCoachCard('local', '本土实战'),
+            ai: createCoachCard('ai', 'DeepSeek AI'),
+            odds: createCoachCard('odds', '成牌概率')
+          };
+        }
+        renderGtoCard(coachGtoForView(view));
+        renderLocalStrategyCard(coach.localStrategy);
+        if (createCards || spotChanged) renderAiCoachCard();
+        renderCoachOddsCard(view);
+      }
+    }
+    if (coach?.available) requestPostflopGto(coachGtoForView(view));
+    maybeAutoAnalyze(view);
   }
 
   function setCoachOpen(open) {
     state.coachOpen = open;
+    if (!open) {
+      state.postflopSolveSeq++;
+      state.postflopGtoPending = false;
+      state.coachView = undefined;
+    }
     el.btnCoachToggle.textContent = open ? '策略推荐：开' : '策略推荐：关';
     el.btnCoachToggle.classList.toggle('is-active', open);
     el.btnCoachToggle.setAttribute('aria-pressed', String(open));
     setOverlayOpen(el.coachPanel, open);
     renderCoachPanel(state.view);
+    if (open) renderAiCoachCard();
     syncStageAnchors();
+  }
+
+  function loadAiConfig() {
+    if (state.aiConfig) return Promise.resolve(state.aiConfig);
+    if (!state.aiConfigLoad) {
+      state.aiConfigLoad = Promise.resolve()
+        .then(() => window.holdlab.getAiConfig())
+        .then((config) => {
+          state.aiConfig = config;
+          renderAiCoachCard();
+          maybeAutoAnalyze(state.view);
+          return config;
+        })
+        .finally(() => { state.aiConfigLoad = null; });
+    }
+    return state.aiConfigLoad;
+  }
+
+  function refreshAiKeyHint() {
+    el.aiClearKey.disabled = !state.aiConfig?.hasApiKey || state.aiClearKeyOnSave;
+    el.aiKeyHint.textContent = state.aiClearKeyOnSave ? '保存后将清除 API Key。' : state.aiConfig?.hasApiKey
+      ? `已保存 ${state.aiConfig.apiKeyMasked}。留空保留原 Key。` : '尚未保存 API Key。';
+  }
+
+  function populateAiSettings(config) {
+    el.aiEnabled.checked = config.enabled;
+    el.aiApiKey.value = '';
+    state.aiClearKeyOnSave = false;
+    refreshAiKeyHint();
+    el.aiSettingsForm.elements.namedItem('ai-mode').value = config.mode;
+    el.aiAutoAnalyze.checked = config.autoAnalyze;
+    el.aiBaseUrl.value = config.baseUrl || 'https://api.deepseek.com';
+    el.aiCustomModel.value = config.customModel || '';
+  }
+
+  function setAiSettingsBusy(busy, status = '') {
+    el.aiSettingsFields.disabled = busy;
+    el.aiSettingsSave.disabled = busy;
+    el.aiSettingsStatus.textContent = status;
+  }
+
+  async function openAiSettings(trigger) {
+    if (el.aiSettingsModal.open) return;
+    state.aiSettingsTrigger = trigger;
+    if (state.aiConfig) populateAiSettings(state.aiConfig);
+    const busy = state.aiSettingsSaving || !state.aiConfig;
+    setAiSettingsBusy(busy, state.aiSettingsSaving ? '正在保存…' : busy ? '正在读取设置…' : '');
+    el.aiSettingsModal.showModal();
+    if (!busy) return;
+    if (state.aiSettingsSaving) return;
+
+    try {
+      const config = await loadAiConfig();
+      if (!el.aiSettingsModal.open) return;
+      populateAiSettings(config);
+      setAiSettingsBusy(false);
+      el.aiEnabled.focus();
+    } catch (err) {
+      if (el.aiSettingsModal.open) setAiSettingsBusy(true, `读取设置失败${err?.message ? `：${err.message}` : ''}`);
+    }
+  }
+
+  async function saveAiSettings(event) {
+    event.preventDefault();
+    if (state.aiSettingsSaving || !state.aiConfig) return;
+    const patch = {
+      enabled: el.aiEnabled.checked,
+      mode: el.aiSettingsForm.elements.namedItem('ai-mode').value,
+      autoAnalyze: el.aiAutoAnalyze.checked,
+      baseUrl: el.aiBaseUrl.value.trim(),
+      customModel: el.aiCustomModel.value.trim()
+    };
+    const key = el.aiApiKey.value.trim();
+    if (key) patch.apiKey = key;
+    else if (state.aiClearKeyOnSave) patch.clearApiKey = true;
+    const previous = state.aiConfig;
+    state.aiSettingsSaving = true;
+    setAiSettingsBusy(true, '正在保存…');
+    try {
+      const config = await window.holdlab.saveAiConfig(patch);
+      state.aiConfig = config;
+      if (key || patch.clearApiKey || ['enabled', 'mode', 'baseUrl', 'resolvedModel'].some((field) => previous[field] !== config[field])) {
+        state.aiAnalyzeSeq++;
+        state.aiAnalysis = null;
+      }
+      renderAiCoachCard();
+      maybeAutoAnalyze(state.view);
+      if (el.aiSettingsModal.open) el.aiSettingsModal.close();
+      showToast('AI 设置已保存');
+    } catch (err) {
+      const message = `保存 AI 设置失败${err?.message ? `：${err.message}` : ''}`;
+      if (el.aiSettingsModal.open) setAiSettingsBusy(false, message);
+      else showToast(message);
+    } finally {
+      state.aiSettingsSaving = false;
+    }
+  }
+
+  function bindAiSettings() {
+    const modal = el.aiSettingsModal;
+    el.btnAiSettings.addEventListener('click', () => openAiSettings(el.btnAiSettings));
+    el.aiSettingsCancel.addEventListener('click', () => modal.close());
+    el.aiSettingsForm.addEventListener('submit', saveAiSettings);
+    el.aiBaseUrl.addEventListener('invalid', () => {
+      el.aiBaseUrl.closest('details').open = true;
+      el.aiSettingsStatus.textContent = '请输入有效的 Base URL。';
+    });
+    el.aiClearKey.addEventListener('click', () => {
+      el.aiApiKey.value = '';
+      state.aiClearKeyOnSave = true;
+      refreshAiKeyHint();
+      el.aiApiKey.focus();
+    });
+    el.aiApiKey.addEventListener('input', () => {
+      if (el.aiApiKey.value.trim()) state.aiClearKeyOnSave = false;
+      refreshAiKeyHint();
+    });
+    modal.addEventListener('click', (event) => {
+      if (event.target !== modal) return;
+      const bounds = modal.getBoundingClientRect();
+      if (event.clientX < bounds.left || event.clientX > bounds.right ||
+          event.clientY < bounds.top || event.clientY > bounds.bottom) modal.close();
+    });
+    modal.addEventListener('close', () => {
+      el.aiApiKey.value = '';
+      state.aiClearKeyOnSave = false;
+      const trigger = state.aiSettingsTrigger;
+      if (trigger?.isConnected) trigger.focus();
+      else el.btnAiSettings.focus();
+      state.aiSettingsTrigger = null;
+    });
+    loadAiConfig().catch(() => { /* Opening settings retries the read. */ });
   }
 
   function renderSettlementContent(container, settlement) {
@@ -2092,6 +2453,7 @@
   // ------------------------------------------------------------------ bind DOM
   initLobbyControls();
   bindRaiseControls();
+  bindAiSettings();
   el.btnCoachToggle.addEventListener('click', () => setCoachOpen(!state.coachOpen));
 
   if (el.formAi) el.formAi.addEventListener('submit', handleAiQuickStart);
@@ -2186,6 +2548,7 @@
 
   window.addEventListener('keydown', (ev) => {
     if (ev.key !== 'Escape') return;
+    if (el.aiSettingsModal.open) return;
     if (!el.leaveConfirmModal.hidden) {
       setLeaveConfirmOpen(false, true);
     } else if (!el.tagModal.hidden) {

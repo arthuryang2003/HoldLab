@@ -4,6 +4,16 @@
 
 ## 当前进度
 
+已完成 **v0.17（策略推荐全面升级：全牌型成牌概率 + 169牌翻前/CFR+翻后实时 GTO + 《读懂本土牌桌》实战引擎 + DeepSeek AI 教练 + 折叠卡片 UI）**，并重新构建便携版 Windows EXE（`dist/HoldLab.exe`，`112,451,193` 字节；`npm test` 82/82、`--smoke-test` `SMOKE_OK`、打包 EXE 冒烟退出码 0；真实 DeepSeek API 联测待人工填入 Key 后验收）：
+
+- **v0.17**：
+  - **全牌型成牌概率 (`src/engine/handOdds.js`, `scripts/generate-preflop-odds.js`, `src/engine/preflopOddsTable.json`)**：去掉“精确”与“底牌参与”限制，按「至少使用 1 张底牌参与最佳 5 张成牌」口径计算皇家同花顺到一对共 9 项概率，按牌力从高到低排列并自动隐藏 0% 牌型；支持翻前 169 牌查表、翻牌/转牌实时枚举与顺花双听去重补牌。
+  - **GTO 双层引擎 (`src/engine/gtoPreflopData.js`, `src/engine/gtoPostflopSolver.js`, `src/engine/gtoWorker.js`)**：翻前支持 2–8 人桌 169 起手牌精细混合频率（0ms 查表）；翻后单挑通过 Electron 主进程 `worker_threads`（`asarUnpack` 解压）后台运行纯 JS Discounted CFR+ 求解器，多人池自动提示降级。
+  - **《读懂本土牌桌》实战策略引擎 (`src/engine/localBookStrategy.js`, `src/engine/game.js`)**：`PokerEngine` 新增每手结构化 `handActions` 与分节点统计（面对 3-Bet/C-Bet/转牌二枪）；覆盖翻前 `PF-01~09`、翻后 `FL-01~06`、`TU-01~04`、`RI-01~03` 与 7 类对手画像及样本门槛检验。
+  - **DeepSeek AI 综合教练 (`src/main/deepseekService.js`, `src/main/main.js`, `src/main/preload.js`)**：可选开启，支持 `safeStorage` 本地加密存储 API Key、**极速** (`deepseek-chat`) 与 **深度推理** (`deepseek-reasoner`) 双模式及自定义 Base URL/模型名，所有请求经主进程发出（保持前端严格 CSP）。
+  - **策略推荐折叠卡片 UI (`src/client/index.html`, `src/client/styles.css`, `src/client/app.js`，由本机 Codex `gpt-6.2-sol / medium` 完成)**：修复 `freqPct` 恒为 `0%` 与重复动作行 Bug，放大字号，改造成同屏 4 张折叠卡片（GTO 基准 / 本土实战 / DeepSeek AI / 成牌概率与底池赔率），新增 AI 设置弹窗与自动/手动分析防串台机制。
+
+上一版（v0.16）：
 已完成 **v0.16（写实级 3D 模拟俯视外滩陆家嘴夜景 + 实时 GLSL 倒影江面与 3D 游船）** 升级，并重新构建便携版 Windows EXE（`dist/HoldLab.exe`，`112,425,753` 字节；`npm test` 57/57、`--smoke-test` `SMOKE_OK`、打包 EXE 冒烟退出码 0；人工验收待做）：
 
 - **v0.16**：保留 v0.15 精细动物形象、座椅与荷官建模，将窗外背景升级为高写实俯视夜景照片贴合弧形 3D 穹顶（`src/client/assets/bund-elevated-3d.jpg` + 动态窗灯微闪、塔顶航空信标、飘动夜雾、玻璃微反光与多层视差），并配合真实 3D 水平黄浦江 GLSL 实时倒影水面（对天际线做物理反射采样、多频水波与岸线融合）及多航道 3D 夜游船与尾迹（由本机 Codex `gpt-6.2-sol / medium` 完成 `src/client/scene3d.js`）。

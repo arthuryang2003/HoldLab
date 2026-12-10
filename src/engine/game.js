@@ -115,6 +115,9 @@ class PokerEngine {
     this.streetRaiseCount = 0;
     this.settlement = null;
     this.actionLog = [];
+    this.handActions = [];
+    this.preflopAggressorSeat = null;
+    this.flopCbetSeat = null;
     this.logSeq = 0;
     this.processedActionIds = new Set();
     this.handStartStacks = {};
@@ -154,7 +157,15 @@ class PokerEngine {
         vpipHands: 0,
         pfrHands: 0,
         facedBetCount: 0,
-        foldedToBetCount: 0
+        foldedToBetCount: 0,
+        faced3Bet: 0,
+        foldedTo3Bet: 0,
+        cbetOpps: 0,
+        cbetCount: 0,
+        facedCbet: 0,
+        foldedToCbet: 0,
+        turnBarrelOpps: 0,
+        turnBarrelCount: 0
       }
     };
     return this.seats[seatIndex];
@@ -228,6 +239,9 @@ class PokerEngine {
     this.handId += 1;
     this.board = [];
     this.settlement = null;
+    this.handActions = [];
+    this.preflopAggressorSeat = null;
+    this.flopCbetSeat = null;
     this.currentBet = 0;
     this.minRaiseIncrement = this.config.bigBlind;
     this.fullRaiseCount = 0;
@@ -304,8 +318,21 @@ class PokerEngine {
 
   postBlind(seat, amount, label) {
     const p = this.seats[seat];
+    const potBefore = this.potTotal();
     const put = Math.min(amount, p.stack);
     this.commit(p, put);
+    this.handActions.push({
+      handId: this.handId,
+      street: PHASES.PREFLOP,
+      seatIndex: seat,
+      actionType: 'blind',
+      targetStreetBet: p.streetBet,
+      added: put,
+      potBefore,
+      isForced: true,
+      isAllIn: p.allIn,
+      isFullRaise: false
+    });
     const allInText = p.allIn ? '（全下）' : '';
     p.lastAction = `${label} ${put}`;
     p.lastActionType = 'blind';
@@ -599,6 +626,12 @@ class PokerEngine {
     const legal = this.computeLegalActions(seatIndex);
     const facedBet = legal.callAmount > 0;
     const isPreflop = this.phase === PHASES.PREFLOP;
+    const potBefore = this.potTotal();
+    const streetBefore = this.phase;
+    const streetRaisesBefore = this.streetRaiseCount;
+    let actionAdded = 0;
+    let actionTarget = p.streetBet;
+    let isFullRaise = false;
     let logText;
 
     switch (actionType) {
@@ -616,7 +649,9 @@ class PokerEngine {
       }
       case ACTION_TYPES.CALL: {
         if (!legal.canCall) return fail(ERROR_CODES.ILLEGAL_ACTION, '无需跟注，请选择过牌');
+        actionAdded = legal.callAmount;
         this.commit(p, legal.callAmount);
+        actionTarget = p.streetBet;
         const allIn = p.allIn ? '（全下）' : '';
         p.lastAction = `跟注 ${legal.callAmount}${allIn}`;
         logText = `${p.nickname} 跟注 ${legal.callAmount}${allIn}`;
@@ -644,11 +679,14 @@ class PokerEngine {
           );
         }
         const add = target - p.streetBet;
+        actionAdded = add;
+        actionTarget = target;
         const raiseSize = target - this.effectiveBaseBet();
         this.commit(p, add);
         if (raiseSize >= this.minRaiseIncrement) {
           this.minRaiseIncrement = raiseSize;
           this.fullRaiseCount += 1;
+          isFullRaise = true;
         }
         this.currentBet = Math.max(this.currentBet, target);
         const allIn = p.allIn ? '（全下）' : '';
@@ -666,6 +704,19 @@ class PokerEngine {
         return fail(ERROR_CODES.ILLEGAL_ACTION, `未知动作: ${actionType}`);
     }
 
+    this.handActions.push({
+      handId: this.handId,
+      street: streetBefore,
+      seatIndex,
+      actionType,
+      targetStreetBet: actionTarget,
+      added: actionAdded,
+      potBefore,
+      isForced: false,
+      isAllIn: p.allIn,
+      isFullRaise
+    });
+
     p.lastActionType = actionType;
     p.raiseLevel = actionType === ACTION_TYPES.RAISE ? this.streetRaiseCount + 1 : 0;
     p.hasActed = true;
@@ -677,6 +728,10 @@ class PokerEngine {
       }
     }
     if (isPreflop) {
+      if (facedBet && streetRaisesBefore >= 2) {
+        p.stats.faced3Bet += 1;
+        if (actionType === ACTION_TYPES.FOLD) p.stats.foldedTo3Bet += 1;
+      }
       if (
         actionType === ACTION_TYPES.CALL ||
         actionType === ACTION_TYPES.BET ||
@@ -688,10 +743,27 @@ class PokerEngine {
         }
       }
       if (actionType === ACTION_TYPES.BET || actionType === ACTION_TYPES.RAISE) {
+        this.preflopAggressorSeat = seatIndex;
         if (!p._handPfr) {
           p._handPfr = true;
           p.stats.pfrHands += 1;
         }
+      }
+    } else if (streetBefore === PHASES.FLOP) {
+      if (!facedBet && this.preflopAggressorSeat === seatIndex && this.flopCbetSeat === null) {
+        p.stats.cbetOpps += 1;
+        if (actionType === ACTION_TYPES.BET) {
+          p.stats.cbetCount += 1;
+          this.flopCbetSeat = seatIndex;
+        }
+      } else if (facedBet && this.flopCbetSeat !== null && this.flopCbetSeat !== seatIndex && streetRaisesBefore === 0) {
+        p.stats.facedCbet += 1;
+        if (actionType === ACTION_TYPES.FOLD) p.stats.foldedToCbet += 1;
+      }
+    } else if (streetBefore === PHASES.TURN) {
+      if (!facedBet && this.flopCbetSeat === seatIndex) {
+        p.stats.turnBarrelOpps += 1;
+        if (actionType === ACTION_TYPES.BET) p.stats.turnBarrelCount += 1;
       }
     }
     if (actionId) {
@@ -767,7 +839,8 @@ class PokerEngine {
       seats,
       legalActions: this.computeLegalActions(viewerSeat),
       settlement: this.settlement ? clone(this.settlement) : null,
-      actionLog: this.actionLog.slice(-VIEW_LOG).map((e) => ({ ...e }))
+      actionLog: this.actionLog.slice(-VIEW_LOG).map((e) => ({ ...e })),
+      handActions: this.handActions.map((e) => ({ ...e }))
     };
     view.coach = coach.analyzeSeatView(view);
     return view;

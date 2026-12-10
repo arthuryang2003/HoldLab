@@ -191,7 +191,10 @@
         <div id="my-seat" class="my-seat-layer"></div>
 
         <aside id="coach-panel" class="coach-panel" aria-labelledby="coach-title" hidden>
-          <h2 id="coach-title">策略推荐</h2>
+          <div class="coach-header">
+            <h2 id="coach-title">策略推荐</h2>
+            <button type="button" class="btn small ghost" id="btn-ai-settings" aria-haspopup="dialog">AI 设置</button>
+          </div>
           <div id="coach-content"></div>
         </aside>
 
@@ -294,6 +297,57 @@
       </div>
     </div>
   </div>
+
+  <dialog id="ai-settings-modal" aria-labelledby="ai-settings-title">
+    <form id="ai-settings-form">
+      <h3 id="ai-settings-title">DeepSeek AI 教练设置</h3>
+      <fieldset id="ai-settings-fields" aria-label="AI 教练配置">
+        <label class="ai-settings-check">
+          <input id="ai-enabled" type="checkbox">
+          启用 DeepSeek AI 教练
+        </label>
+        <div class="ai-settings-field">
+          <label for="ai-api-key">API Key</label>
+          <input id="ai-api-key" type="password" autocomplete="off" spellcheck="false" aria-describedby="ai-key-hint">
+          <div class="ai-settings-key">
+            <small id="ai-key-hint">已保存密钥时，留空可保留原密钥。</small>
+            <button type="button" class="btn small ghost" id="btn-ai-clear-key">清除 Key</button>
+          </div>
+        </div>
+        <fieldset class="ai-settings-mode">
+          <legend>分析模式</legend>
+          <label class="ai-settings-check">
+            <input type="radio" name="ai-mode" value="fast" checked>
+            <span>极速 <small>deepseek-chat · 响应快</small></span>
+          </label>
+          <label class="ai-settings-check">
+            <input type="radio" name="ai-mode" value="reasoning">
+            <span>深度推理 <small>deepseek-reasoner · 深度思考</small></span>
+          </label>
+        </fieldset>
+        <label class="ai-settings-check">
+          <input id="ai-auto-analyze" type="checkbox">
+          轮到我时自动分析
+        </label>
+        <details class="ai-settings-advanced">
+          <summary>高级设置</summary>
+          <div class="ai-settings-field">
+            <label for="ai-base-url">Base URL</label>
+            <input id="ai-base-url" type="url" value="https://api.deepseek.com" spellcheck="false">
+          </div>
+          <div class="ai-settings-field">
+            <label for="ai-custom-model">自定义模型名</label>
+            <input id="ai-custom-model" type="text" autocomplete="off" spellcheck="false" placeholder="留空使用所选模式的模型">
+          </div>
+        </details>
+      </fieldset>
+      <p id="ai-settings-status" role="status"></p>
+      <div class="modal-actions">
+        <button type="button" class="btn ghost" id="btn-ai-settings-cancel">取消</button>
+        <button type="submit" class="btn gold-btn" id="btn-ai-settings-save">保存</button>
+      </div>
+    </form>
+  </dialog>
 
   <div id="toast" class="toast" hidden></div>
 

@@ -1,6 +1,8 @@
 'use strict';
 const path = require('path');
-const { app, BrowserWindow, ipcMain, clipboard, Menu } = require('electron');
+const { Worker } = require('worker_threads');
+const { app, BrowserWindow, ipcMain, clipboard, Menu, safeStorage } = require('electron');
+const { DeepSeekService } = require('./deepseekService');
 
 const argv = process.argv.slice(1);
 const SMOKE = argv.includes('--smoke-test');
@@ -12,6 +14,77 @@ if (userDataArg) {
 
 let mainWindow = null;
 let room = null;
+let activeGtoWorker = null;
+let gtoSeq = 0;
+let deepSeekService = null;
+
+function getDeepSeekService() {
+  if (!deepSeekService) {
+    deepSeekService = new DeepSeekService({
+      userDataDir: app.getPath('userData'),
+      safeStorage
+    });
+  }
+  return deepSeekService;
+}
+
+function resolveWorkerPath() {
+  const raw = path.join(__dirname, '..', 'engine', 'gtoWorker.js');
+  return raw.includes('app.asar') ? raw.replace('app.asar', 'app.asar.unpacked') : raw;
+}
+
+function stopActiveGtoWorker() {
+  if (!activeGtoWorker) return;
+  const w = activeGtoWorker;
+  activeGtoWorker = null;
+  try {
+    w.terminate();
+  } catch (_) {
+    /* ignore */
+  }
+}
+
+function solvePostflopInWorker(input) {
+  stopActiveGtoWorker();
+  const id = ++gtoSeq;
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (payload) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (activeGtoWorker === worker) activeGtoWorker = null;
+      try {
+        worker.terminate();
+      } catch (_) {
+        /* ignore */
+      }
+      resolve(payload);
+    };
+    let worker;
+    try {
+      worker = new Worker(resolveWorkerPath());
+      activeGtoWorker = worker;
+    } catch (err) {
+      return resolve({ ok: false, cancelled: false, error: `启动求解器失败：${err?.message || err}` });
+    }
+    const timer = setTimeout(() => {
+      finish({ ok: false, cancelled: false, error: '翻后求解超时（超过 4 秒）' });
+    }, 4000);
+    worker.on('message', (msg) => {
+      if (!msg || msg.id !== id) return;
+      if (msg.ok) finish({ ok: true, result: msg.result });
+      else finish({ ok: false, error: msg.error || '求解失败' });
+    });
+    worker.on('error', (err) => {
+      finish({ ok: false, error: err?.message || '求解线程异常' });
+    });
+    worker.on('exit', () => {
+      finish({ ok: false, cancelled: true });
+    });
+    worker.postMessage({ id, input });
+  });
+}
 
 async function stopRoom() {
   if (!room) return;
@@ -56,6 +129,18 @@ function registerIpc() {
   ipcMain.handle('holdlab:copy-text', (_e, text) => {
     clipboard.writeText(String(text == null ? '' : text));
     return true;
+  });
+  ipcMain.handle('holdlab:solve-postflop-gto', async (_e, input) => {
+    return solvePostflopInWorker(input);
+  });
+  ipcMain.handle('holdlab:ai-get-config', async () => {
+    return getDeepSeekService().getPublicConfig();
+  });
+  ipcMain.handle('holdlab:ai-save-config', async (_e, patch) => {
+    return getDeepSeekService().saveConfig(patch);
+  });
+  ipcMain.handle('holdlab:ai-analyze', async (_e, spotPayload, overrides) => {
+    return getDeepSeekService().analyzeSpot(spotPayload, overrides);
   });
 }
 
@@ -106,16 +191,20 @@ function runSmoke(win) {
             dealerSel.value = 'sakura';
             dealerSel.dispatchEvent(new Event('change', { bubbles: true }));
           }
+          const coachBtn = document.getElementById('btn-coach-toggle');
+          if (coachBtn) coachBtn.click();
           await new Promise((r) => setTimeout(r, 250));
+          const coachPanel = document.getElementById('coach-panel');
+          const coachOpenOk = !coachPanel || !coachPanel.hidden;
           const oppCount = (document.getElementById('opponents') || {}).children?.length || 0;
           const has3d = !!window.HoldLab3D;
           const hasMount = !!document.getElementById('scene3d-mount');
           const text = document.body.innerText;
           return {
-            ok: ready && has3d && hasMount && oppCount >= 2 && text.includes('底池'),
-            hasBridge: !!window.holdlab,
+            ok: ready && has3d && hasMount && oppCount >= 2 && coachOpenOk && text.includes('底池'),
+            hasBridge: !!(window.holdlab && window.holdlab.solvePostflopGto && window.holdlab.getAiConfig),
             pageErrors: (window.__holdlabErrors || []).slice(),
-            detail: { ready, has3d, hasMount, oppCount, sample: text.slice(0, 180) }
+            detail: { ready, has3d, hasMount, oppCount, coachOpenOk, sample: text.slice(0, 180) }
           };
         })()`);
         clearTimeout(timer);
@@ -168,6 +257,7 @@ app.on('window-all-closed', () => {
 });
 
 app.on('before-quit', () => {
+  stopActiveGtoWorker();
   if (room) {
     try {
       room.stop();
