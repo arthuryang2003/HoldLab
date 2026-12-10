@@ -317,7 +317,7 @@ class DeepSeekService {
       return {
         ok: false,
         code: 'NOT_CONFIGURED',
-        error: '请先在 AI 设置中开启开关并填入 DeepSeek API Key。'
+        error: '请先在 AI 设置中开启开关并填入 API Key。'
       };
     }
 
@@ -366,13 +366,13 @@ class DeepSeekService {
         return {
           ok: false,
           code: 'TIMEOUT',
-          error: 'DeepSeek 分析请求超时，请稍后重试或切换到极速模式。'
+          error: 'AI 教练分析请求超时，请稍后重试或切换到极速模式。'
         };
       }
       return {
         ok: false,
         code: 'NETWORK_ERROR',
-        error: '无法连接 DeepSeek 服务，请检查网络或 Base URL 设置。'
+        error: '无法连接 AI 教练服务，请检查网络或 Base URL 设置。'
       };
     }
 
@@ -459,11 +459,7 @@ class DeepSeekService {
     const apiKey = typeof effective.apiKey === 'string' ? effective.apiKey.trim() : '';
 
     if (!apiKey) {
-      return {
-        ok: false,
-        code: 'NO_API_KEY',
-        error: '请先填入 DeepSeek API Key 再测试连接。'
-      };
+        return { ok: false, code: 'NO_API_KEY', error: '请先填入 API Key 再测试连接。' };
     }
 
     if (typeof this.fetchImpl !== 'function') {

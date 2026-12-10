@@ -126,7 +126,7 @@ test('翻前 GTO 数据库与本土实战引擎协同输出', () => {
   assert.ok(res.spotSummary);
 });
 
-test('翻后单挑返回 pending 求解器描述符，多人池返回多人提示', () => {
+test('翻后单挑与多人底池均返回 pending 求解器描述符', () => {
   const huFlop = seatView(['Ah', 'Jh'], ['Kc', '7h', '2h']);
   const huRes = analyzeSeatView(huFlop);
   assert.equal(huRes.gto.status, 'pending');
@@ -142,8 +142,9 @@ test('翻后单挑返回 pending 求解器描述符，多人池返回多人提�
     ]
   });
   const mwRes = analyzeSeatView(mwFlop);
-  assert.equal(mwRes.gto.status, 'multiway');
-  assert.equal(mwRes.gto.canSolvePostflop, false);
+  assert.equal(mwRes.gto.status, 'pending');
+  assert.equal(mwRes.gto.canSolvePostflop, true);
+  assert.match(mwRes.gto.spotLabel, /3人池/);
 });
 
 test('真实开局按小盲位发牌，座位视图包含教练且保留底牌隐私', () => {

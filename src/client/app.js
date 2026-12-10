@@ -320,7 +320,7 @@
     coachOpen: false,
     coachView: undefined,
     coachCards: {},
-    coachCardOpen: { gto: true, local: true, ai: true, odds: true },
+    coachCardOpen: { potOdds: true, gto: true, local: true, ai: true, odds: true },
     coachTargetDetails: new Set(),
     coachSpot: { view: undefined, key: null, handKey: null },
     postflopSolveSeq: 0,
@@ -1506,15 +1506,38 @@
     }
   }
 
+  function renderCoachPotOddsCard(view) {
+    const card = state.coachCards.potOdds;
+    if (!card) return;
+    const odds = view?.coach?.potOdds;
+    const conclusion = odds
+      ? `${odds.ratioText} · 需 ${odds.requiredEquityDisplay}`
+      : view?.legalActions?.canCheck ? '可免费过牌' : '无需补注';
+    const body = updateCoachCard(card, '', conclusion);
+    if (odds?.explanation) {
+      addCoachText(body, '', odds.explanation);
+    } else if (view?.legalActions?.canCheck) {
+      addCoachText(body, '', '当前无需投入额外筹码即可看下一张牌。');
+    } else {
+      addCoachText(body, '', '当前无需补注。');
+    }
+  }
+
   function renderCoachOddsCard(view) {
-    const { potOdds, handOdds, draws, combinedDraws } = view.coach;
+    const { handOdds, draws, combinedDraws } = view.coach;
     const outs = combinedDraws?.outsCount ?? draws?.[0]?.outsCount;
-    const conclusion = potOdds ? `${potOdds.ratioText} · 需 ${potOdds.requiredEquityDisplay}`
-      : outs ? `${outs} 张补牌` : '';
-    const body = updateCoachCard(state.coachCards.odds, '', conclusion);
+    const achieved = (handOdds || []).find((h) => h.achieved);
+    const conclusion = outs
+      ? `${outs} 张补牌`
+      : achieved ? `已成${achieved.label}` : '';
+    const body = updateCoachCard(cardOrOdds(), '', conclusion);
+    function cardOrOdds() {
+      return state.coachCards.odds;
+    }
     const columns = coachProbabilityColumns(view);
-    addCoachText(body, '', potOdds?.explanation);
-    if (combinedDraws) renderCoachDraws(body, [{ ...combinedDraws, label: '去重总补牌' }], columns);
+    if (draws?.length >= 2 && combinedDraws?.outsCount > 0) {
+      renderCoachDraws(body, [{ ...combinedDraws, label: '合计听牌（去重）' }], columns);
+    }
     if (draws?.length) renderCoachDraws(body, draws, columns);
     if (handOdds?.length) renderCoachTargets(body, handOdds, columns);
     else addCoachText(body, '', '当前牌面暂无成牌概率。');
@@ -1590,12 +1613,12 @@
     const conclusion = configured ? result?.recommendedAction || (analysis?.pending ? '分析中…' : analysis?.error ? '分析失败' : '待分析') : prompt;
     const body = updateCoachCard(card, mode, conclusion);
     if (!configured) {
-      const button = createEl('button', 'btn small ghost', '配置 DeepSeek API');
+      const button = createEl('button', 'btn small ghost', '配置 AI 教练');
       button.type = 'button';
       button.setAttribute('aria-haspopup', 'dialog');
       button.setAttribute('aria-controls', 'ai-settings-modal');
       button.addEventListener('click', () => openAiSettings(button));
-      addCoachText(body, '', '开启 DeepSeek AI 教练并填写 API Key 后即可分析当前局面。');
+      addCoachText(body, '', '开启 AI 教练并填写 API Key 后即可分析当前局面。');
       body.append(button);
       return;
     }
@@ -1672,12 +1695,14 @@
         if (createCards) {
           clearChildren(el.coachContent);
           state.coachCards = {
+            potOdds: createCoachCard('potOdds', '底池赔率与胜率'),
             gto: createCoachCard('gto', 'GTO 基准'),
             local: createCoachCard('local', '本土实战'),
-            ai: createCoachCard('ai', 'DeepSeek AI'),
+            ai: createCoachCard('ai', 'AI 教练'),
             odds: createCoachCard('odds', '成牌概率')
           };
         }
+        renderCoachPotOddsCard(view);
         renderGtoCard(coachGtoForView(view));
         renderLocalStrategyCard(coach.localStrategy);
         if (createCards || spotChanged) renderAiCoachCard();

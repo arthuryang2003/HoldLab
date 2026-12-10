@@ -574,7 +574,208 @@ function normalizePercentages(probs) {
 }
 
 /**
- * Solves a heads-up postflop spot using Discounted CFR+.
+ * Runs Discounted CFR+ on a multiway (N >= 3 active players) postflop spot.
+ * Explicitly accounts for joint fold probability (must fold all N-1 opponents)
+ * and multiway equity decay against multiple callers.
+ */
+function runMultiwayDcfrPlus({
+  rootActions,
+  pot,
+  callAmount,
+  heroRange,
+  villRange,
+  eq,
+  valid,
+  numOpponents,
+  iterations = 180
+}) {
+  const H = heroRange.length;
+  const V = villRange.length;
+  const A = rootActions.length;
+
+  const prior = new Float64Array(H * V);
+  let priorSum = 0;
+  for (let i = 0; i < H; i++) {
+    for (let j = 0; j < V; j++) {
+      const idx = i * V + j;
+      if (!valid[idx]) continue;
+      const w = heroRange[i].weight * villRange[j].weight;
+      prior[idx] = w;
+      priorSum += w;
+    }
+  }
+  if (priorSum > 0) {
+    for (let k = 0; k < prior.length; k++) prior[k] /= priorSum;
+  }
+
+  // Hero's average pairwise equity for each hand i, and scaled multiway equity vs k callers.
+  const heroAvgEq = new Float64Array(H);
+  for (let i = 0; i < H; i++) {
+    let wSum = 0;
+    let eqSum = 0;
+    for (let j = 0; j < V; j++) {
+      const idx = i * V + j;
+      if (!valid[idx]) continue;
+      const w = villRange[j].weight;
+      eqSum += eq[idx] * w;
+      wSum += w;
+    }
+    heroAvgEq[i] = wSum > 0 ? eqSum / wSum : 0.5;
+  }
+
+  const heroRootReg = new Float64Array(H * A);
+  const heroRootSum = new Float64Array(H * A);
+  const heroStrat = new Float64Array(H * A);
+
+  // Representative opponent defense frequency against each aggressive Hero action.
+  const villRespReg = new Float64Array(A * V * 2);
+  const villRespSum = new Float64Array(A * V * 2);
+  const villStrat = new Float64Array(V * 2);
+
+  const tmpA = new Float64Array(Math.max(4, A));
+  const actionEvPerHero = Array.from({ length: A }, () => new Float64Array(H));
+  const rootEvPerHero = new Float64Array(H);
+
+  const alpha = 1.5;
+  const beta = 0;
+  const gamma = 2;
+
+  for (let iter = 1; iter <= iterations; iter++) {
+    const tPos = Math.pow(iter, alpha);
+    const posDisc = tPos / (tPos + 1);
+    const tNeg = Math.pow(iter, beta);
+    const negDisc = tNeg / (tNeg + 1);
+    const stratWeight = Math.pow(iter / (iter + 1), gamma);
+
+    for (let i = 0; i < H; i++) {
+      regretMatchPlus(heroRootReg, i * A, A, tmpA);
+      for (let a = 0; a < A; a++) heroStrat[i * A + a] = tmpA[a];
+    }
+
+    for (let a = 0; a < A; a++) {
+      const act = rootActions[a];
+      const evArr = actionEvPerHero[a];
+
+      if (act.actionType === protocol.ACTION_TYPES.FOLD) {
+        evArr.fill(0);
+        continue;
+      }
+
+      if (act.actionType === protocol.ACTION_TYPES.CHECK) {
+        for (let i = 0; i < H; i++) {
+          const checkMultiEq = Math.pow(Math.max(0.01, heroAvgEq[i]), Math.max(1, numOpponents * 0.72));
+          evArr[i] = checkMultiEq * pot;
+        }
+        continue;
+      }
+
+      if (act.actionType === protocol.ACTION_TYPES.CALL) {
+        const totalPot = pot + act.addHero;
+        // At least 1 opponent already bet; others may call or check behind.
+        const effectiveCallers = 1 + Math.max(0, numOpponents - 1) * 0.25;
+        for (let i = 0; i < H; i++) {
+          const multiEq = Math.pow(Math.max(0.01, heroAvgEq[i]), effectiveCallers);
+          evArr[i] = multiEq * totalPot - act.addHero;
+        }
+        continue;
+      }
+
+      // Aggressive action (bet or raise): model N-1 opponents deciding fold vs call
+      const vBase = a * V * 2;
+      let totalVWeight = 0;
+      let avgCallProb = 0;
+      for (let j = 0; j < V; j++) {
+        regretMatchPlus(villRespReg, vBase + j * 2, 2, tmpA);
+        villStrat[j * 2] = tmpA[0]; // fold
+        villStrat[j * 2 + 1] = tmpA[1]; // call
+        avgCallProb += villRange[j].weight * tmpA[1];
+        totalVWeight += villRange[j].weight;
+      }
+      avgCallProb = totalVWeight > 0 ? avgCallProb / totalVWeight : 0.4;
+
+      const allFoldProb = Math.pow(Math.max(0, 1 - avgCallProb), numOpponents);
+      const expectedCallersWhenCalled = 1 + Math.max(0, numOpponents - 1) * avgCallProb * 0.65;
+      const toCallForVillain = Math.max(0, act.addHero - callAmount);
+      const potIfCalled = pot + act.addHero + toCallForVillain * expectedCallersWhenCalled;
+
+      for (let i = 0; i < H; i++) {
+        let calledEqSum = 0;
+        let calledWeightSum = 0;
+        for (let j = 0; j < V; j++) {
+          const idx = i * V + j;
+          if (!valid[idx]) continue;
+          const w = villRange[j].weight * villStrat[j * 2 + 1];
+          calledEqSum += eq[idx] * w;
+          calledWeightSum += w;
+        }
+        const eqVsCaller = calledWeightSum > 1e-9 ? calledEqSum / calledWeightSum : heroAvgEq[i];
+        const multiCalledEq = Math.pow(Math.max(0.01, eqVsCaller), expectedCallersWhenCalled);
+        const evFoldAll = pot;
+        const evCalled = multiCalledEq * potIfCalled - act.addHero;
+        evArr[i] = allFoldProb * evFoldAll + (1 - allFoldProb) * evCalled;
+      }
+
+      // Update opponent defense regrets vs Hero's betting range
+      const villPotOddsPot = pot + act.addHero + toCallForVillain;
+      for (let j = 0; j < V; j++) {
+        let regFold = 0;
+        let regCall = 0;
+        const pFold = villStrat[j * 2];
+        const pCall = villStrat[j * 2 + 1];
+        for (let i = 0; i < H; i++) {
+          const idx = i * V + j;
+          if (!valid[idx]) continue;
+          const w = prior[idx] * heroStrat[i * A + a];
+          const vEq = 1 - eq[idx];
+          const evF = 0;
+          const evC = vEq * villPotOddsPot - toCallForVillain;
+          const evMix = pFold * evF + pCall * evC;
+          regFold += w * (evF - evMix);
+          regCall += w * (evC - evMix);
+        }
+        const rIdx = vBase + j * 2;
+        const r0 = villRespReg[rIdx];
+        const r1 = villRespReg[rIdx + 1];
+        villRespReg[rIdx] = Math.max(0, (r0 > 0 ? r0 * posDisc : r0 * negDisc) + regFold);
+        villRespReg[rIdx + 1] = Math.max(0, (r1 > 0 ? r1 * posDisc : r1 * negDisc) + regCall);
+        villRespSum[rIdx] += stratWeight * pFold;
+        villRespSum[rIdx + 1] += stratWeight * pCall;
+      }
+    }
+
+    for (let i = 0; i < H; i++) {
+      let mix = 0;
+      for (let a = 0; a < A; a++) {
+        mix += heroStrat[i * A + a] * actionEvPerHero[a][i];
+      }
+      rootEvPerHero[i] = mix;
+      for (let a = 0; a < A; a++) {
+        const instReg = actionEvPerHero[a][i] - rootEvPerHero[i];
+        const rIdx = i * A + a;
+        const prev = heroRootReg[rIdx];
+        heroRootReg[rIdx] = Math.max(0, (prev > 0 ? prev * posDisc : prev * negDisc) + instReg);
+        heroRootSum[rIdx] += stratWeight * heroStrat[rIdx];
+      }
+    }
+  }
+
+  const avg = new Float64Array(A);
+  let sum = 0;
+  for (let a = 0; a < A; a++) {
+    avg[a] = heroRootSum[a];
+    sum += avg[a];
+  }
+  if (sum > 0) {
+    for (let a = 0; a < A; a++) avg[a] /= sum;
+  } else {
+    for (let a = 0; a < A; a++) avg[a] = 1 / A;
+  }
+
+  return { probs: Array.from(avg), heroAvgEq: heroAvgEq[0] };
+}
+
+/**
+ * Solves a heads-up or multiway postflop spot using Discounted CFR+.
  */
 function solvePostflopGto(input = {}) {
   const t0 = Date.now();
@@ -598,15 +799,8 @@ function solvePostflopGto(input = {}) {
     return true;
   });
 
-  if (activeSeats.length >= 3) {
-    return {
-      source: 'GTO 翻后求解器',
-      matched: false,
-      actions: [],
-      spotLabel: '多人底池',
-      limitations: MULTIWAY_LIMITATIONS
-    };
-  }
+  const activeCount = Math.max(2, activeSeats.length);
+  const isMultiway = activeCount >= 3;
 
   const phase = view.phase;
   if (!['flop', 'turn', 'river'].includes(phase)) {
@@ -747,19 +941,37 @@ function solvePostflopGto(input = {}) {
     }
   }
 
-  const iterations = Math.max(150, Math.min(300, Number(input.iterations) || 220));
+  const iterations = Math.max(150, Math.min(300, Number(input.iterations) || (isMultiway ? 180 : 220)));
 
-  const probs = runDcfrPlus({
-    rootActions,
-    pot,
-    callAmount,
-    effectiveStack,
-    heroRange,
-    villRange,
-    eq,
-    valid,
-    iterations
-  });
+  let probs;
+  let multiwayAvgEq = null;
+  if (isMultiway) {
+    const mw = runMultiwayDcfrPlus({
+      rootActions,
+      pot,
+      callAmount,
+      heroRange,
+      villRange,
+      eq,
+      valid,
+      numOpponents: activeCount - 1,
+      iterations
+    });
+    probs = mw.probs;
+    multiwayAvgEq = mw.heroAvgEq;
+  } else {
+    probs = runDcfrPlus({
+      rootActions,
+      pot,
+      callAmount,
+      effectiveStack,
+      heroRange,
+      villRange,
+      eq,
+      valid,
+      iterations
+    });
+  }
 
   const pcts = normalizePercentages(probs);
   const combined = rootActions
@@ -778,32 +990,45 @@ function solvePostflopGto(input = {}) {
   }
 
   const phaseTitle = phase === 'flop' ? 'Flop' : phase === 'turn' ? 'Turn' : 'River';
-  const spotLabel = `${phaseTitle} 单挑 · ${legal.canCheck ? '主动行动' : '面对下注'}`;
+  const poolLabel = isMultiway ? `${activeCount}人池` : '单挑';
+  const spotLabel = `${phaseTitle} ${poolLabel} · ${legal.canCheck ? '主动行动' : '面对下注'}`;
   const primary = combined[0] || { label: '过牌', freqPct: 100 };
 
   // Compute Hero's average equity against Villain's range for explanation
-  let eqSum = 0;
-  let eqCnt = 0;
-  const V = villRange.length;
-  for (let j = 0; j < V; j++) {
-    if (valid[j]) {
-      eqSum += eq[j];
-      eqCnt++;
+  let avgEqPct;
+  if (isMultiway && multiwayAvgEq != null) {
+    const estMultiEq = Math.pow(Math.max(0.01, multiwayAvgEq), Math.max(1, (activeCount - 1) * 0.72));
+    avgEqPct = Math.round(estMultiEq * 100);
+  } else {
+    let eqSum = 0;
+    let eqCnt = 0;
+    const V = villRange.length;
+    for (let j = 0; j < V; j++) {
+      if (valid[j]) {
+        eqSum += eq[j];
+        eqCnt++;
+      }
     }
+    avgEqPct = eqCnt > 0 ? Math.round((eqSum / eqCnt) * 100) : 50;
   }
-  const avgEqPct = eqCnt > 0 ? Math.round((eqSum / eqCnt) * 100) : 50;
   const solveMs = Math.max(1, Date.now() - t0);
 
   return {
     source: 'GTO 翻后求解器',
     matched: true,
+    multiway: isMultiway,
+    activeCount,
     spotLabel,
     iterations,
     solveMs,
     actions: combined,
-    summary: `当前手牌对抗对手范围平均胜率约 ${avgEqPct}%，DCFR+（${iterations} 轮）推荐以「${primary.label} (${primary.freqPct}%)」为主频决策。`,
-    reason: `${is3BetPot ? '3-Bet 底池' : '单次加注底池'} · ${heroIsIP ? '有利位置 (IP)' : '不利位置 (OOP)'}，基于阻断牌与抽象下注树在 ${solveMs}ms 内收敛。`,
-    limitations: '基于先验范围与抽象下注树的实时 DCFR+ 近似均衡解'
+    summary: isMultiway
+      ? `${activeCount}人底池多方胜率约 ${avgEqPct}%，DCFR+（${iterations} 轮）推荐以「${primary.label} (${primary.freqPct}%)」为主频决策。`
+      : `当前手牌对抗对手范围平均胜率约 ${avgEqPct}%，DCFR+（${iterations} 轮）推荐以「${primary.label} (${primary.freqPct}%)」为主频决策。`,
+    reason: `${is3BetPot ? '3-Bet 底池' : '单次加注底池'} · ${isMultiway ? `${activeCount}人底池 · ` : ''}${heroIsIP ? '有利位置 (IP)' : '不利位置 (OOP)'}，基于阻断牌与抽象下注树在 ${solveMs}ms 内收敛。`,
+    limitations: isMultiway
+      ? `${activeCount}人底池多方 DCFR+ 近似均衡解`
+      : '基于先验范围与抽象下注树的实时 DCFR+ 近似均衡解'
   };
 }
 

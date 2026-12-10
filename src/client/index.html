@@ -300,15 +300,15 @@
 
   <dialog id="ai-settings-modal" aria-labelledby="ai-settings-title">
     <form id="ai-settings-form">
-      <h3 id="ai-settings-title">DeepSeek AI 教练设置</h3>
+      <h3 id="ai-settings-title">AI 教练设置</h3>
       <fieldset id="ai-settings-fields" aria-label="AI 教练配置">
         <label class="ai-settings-check">
           <input id="ai-enabled" type="checkbox">
-          启用 DeepSeek AI 教练
+          启用 AI 教练
         </label>
         <div class="ai-settings-field">
           <label for="ai-api-key">API Key</label>
-          <input id="ai-api-key" type="password" autocomplete="off" spellcheck="false" aria-describedby="ai-key-hint">
+          <input id="ai-api-key" type="password" autocomplete="off" spellcheck="false" placeholder="默认 DeepSeek API Key" aria-describedby="ai-key-hint">
           <div class="ai-settings-key">
             <small id="ai-key-hint">已保存密钥时，留空可保留原密钥。</small>
             <button type="button" class="btn small ghost" id="btn-ai-clear-key">清除 Key</button>

@@ -73,20 +73,6 @@ function buildGtoEntry(view, position, activeCount) {
     };
   }
 
-  if (activeCount > 2) {
-    return {
-      source: 'GTO 翻后求解器',
-      matched: false,
-      status: 'multiway',
-      canSolvePostflop: false,
-      spotLabel: `多人底池（${activeCount}人）`,
-      actions: [],
-      summary: '多人池无标准单挑 GTO 解',
-      reason: '',
-      limitations: '当前为多人底池（3人及以上），开源求解器仅支持单挑 GTO 均衡，建议参考下方「本土实战策略」与「DeepSeek AI 教练」。'
-    };
-  }
-
   const compactSeats = (view.seats || []).map((seat) => {
     if (!seat) return null;
     return {
@@ -102,12 +88,13 @@ function buildGtoEntry(view, position, activeCount) {
     };
   });
 
+  const poolTag = activeCount > 2 ? `${activeCount}人池` : '单挑';
   return {
     source: 'GTO 翻后求解器',
     matched: false,
     status: 'pending',
     canSolvePostflop: true,
-    spotLabel: `${position || ''} 单挑翻后`.trim(),
+    spotLabel: `${position || ''} ${poolTag}翻后`.trim(),
     actions: [],
     summary: '正在后台求解翻后 GTO…',
     reason: '',

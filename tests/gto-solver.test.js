@@ -306,18 +306,36 @@ test('Postflop DCFR+ Turn and Flop complete within 1.5s and top set value bets h
   assert.ok(turnFoldFreq <= 15, `Top two pair should rarely fold on turn, got ${turnFoldFreq}%`);
 });
 
-test('Postflop multi-way pot (3+ players) returns matched: false with limitations text', () => {
-  const mwView = makePostflopView({
+test('Postflop multi-way pot (3+ players) solves with multiway DCFR+ within 1.5s', () => {
+  const mwFlop = makePostflopView({
     phase: 'flop',
     board: ['As', '7c', '2d'],
     heroCards: ['Ah', 'Kd'],
     numActive: 3
   });
-  const res = solvePostflopGto(mwView);
-  assert.equal(res.matched, false);
-  assert.equal(res.spotLabel, '多人底池');
-  assert.deepEqual(res.actions, []);
-  assert.equal(res.limitations, MULTIWAY_LIMITATIONS);
+  const res3 = solvePostflopGto(mwFlop);
+  assert.equal(res3.matched, true);
+  assert.equal(res3.multiway, true);
+  assert.equal(res3.activeCount, 3);
+  assert.match(res3.spotLabel, /3人池/);
+  assert.ok(res3.solveMs < 1500, `3-way flop solveMs ${res3.solveMs}ms should be < 1500ms`);
+  assertActionsValid(res3, mwFlop.legalActions);
+
+  const mwRiverAir = makePostflopView({
+    phase: 'river',
+    board: ['Ks', 'Qc', '7d', '2h', '9s'],
+    heroCards: ['4c', '3d'],
+    pot: 300,
+    currentBet: 150,
+    myStreetBet: 0,
+    numActive: 4
+  });
+  const res4 = solvePostflopGto(mwRiverAir);
+  assert.equal(res4.matched, true);
+  assert.equal(res4.activeCount, 4);
+  assertActionsValid(res4, mwRiverAir.legalActions);
+  const foldFreq = res4.actions.find((a) => a.actionType === 'fold')?.freqPct || 0;
+  assert.ok(foldFreq >= 50, `Air facing river bet in 4-way pot should fold >= 50%, got ${foldFreq}%`);
 });
 
 test('gtoWorker.js runs in worker_threads and returns DCFR+ solution', async () => {
