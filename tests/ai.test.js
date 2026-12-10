@@ -456,6 +456,11 @@ test('RoomServer: 1 human + 5 AI plays 2+ hands with autoStart, stats, chip cons
   const afterDealer = await host.waitState((v) => v.dealerAvatar === 'yuki', 'dealer switched to yuki');
   assert.equal(afterDealer.dealerAvatar, 'yuki');
 
+  if (hand1End.seats[0].needsRebuy) {
+    host.send({ type: CLIENT_MSG.REBUY });
+    await host.waitState((v) => v.seats[0].stack > 0, 'host rebought before hand 2');
+  }
+
   // Start and finish Hand 2
   host.send({ type: CLIENT_MSG.START_HAND });
   const hand2Start = await host.waitState(

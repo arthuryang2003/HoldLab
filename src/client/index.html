@@ -16,6 +16,10 @@
       <div class="brand-badge">HoldLab · 3D 私人扑克室</div>
       <h1>HoldLab · 德州扑克</h1>
       <p>私人扑克室 · AI 实战与策略教学</p>
+      <div class="lobby-identity">
+        <span id="lobby-client-uid" title="系统自动分配，用于断线恢复进度；昵称可随时自由修改" aria-describedby="lobby-client-uid-hint">玩家 ID：—</span>
+        <span id="lobby-client-uid-hint" hidden>系统自动分配，用于断线恢复进度；昵称可随时自由修改</span>
+      </div>
     </header>
 
     <div class="lobby-grid">
@@ -59,10 +63,18 @@
         </div>
 
         <div class="row row-3">
-          <label>小盲<input id="ai-sb" type="number" min="1" value="10" required></label>
-          <label>大盲<input id="ai-bb" type="number" min="1" value="20" required></label>
+          <label>大盲注 (BB)<input id="ai-bb" type="number" min="2" step="2" value="20" required aria-describedby="ai-blinds-hint"></label>
           <label>初始筹码<input id="ai-stack" type="number" min="20" value="2000" required></label>
+          <label>行动时限
+            <select id="ai-turn-limit">
+              <option value="0" selected>不限时</option>
+              <option value="30">30 秒</option>
+              <option value="45">45 秒</option>
+              <option value="60">60 秒</option>
+            </select>
+          </label>
         </div>
+        <p id="ai-blinds-hint" class="hint blinds-hint" aria-live="polite">小盲 10 / 大盲 20</p>
 
         <label class="allow-coach"><input id="ai-allow-coach" type="checkbox" checked>允许开启策略辅助</label>
         <button type="submit" class="btn champagne big" id="btn-ai-start">立即与 AI 开打</button>
@@ -78,27 +90,28 @@
           </div>
 
           <div class="row">
-            <label>房主身份 ID（昵称）<input id="create-nick" maxlength="20" value="房主" required></label>
+            <label>房主昵称（可自定义）<input id="create-nick" maxlength="20" value="房主" required></label>
             <label>我的动物形象<select id="create-avatar"></select></label>
           </div>
 
           <div class="row">
-            <label>补充 AI 数量
-              <select id="create-ai-count">
-                <option value="0" selected>0 名（纯好友）</option>
-                <option value="1">1 名 AI</option>
-                <option value="2">2 名 AI</option>
-                <option value="3">3 名 AI</option>
-                <option value="4">4 名 AI</option>
-                <option value="5">5 名 AI</option>
-                <option value="6">6 名 AI</option>
+            <label>牌桌人数
+              <select id="create-max-seats">
+                <option value="2">2 人桌</option>
+                <option value="3">3 人桌</option>
+                <option value="4">4 人桌</option>
+                <option value="5">5 人桌</option>
+                <option value="6" selected>6 人桌</option>
+                <option value="7">7 人桌</option>
+                <option value="8">8 人桌</option>
               </select>
             </label>
-            <label>AI 难度
-              <select id="create-ai-difficulty">
-                <option value="beginner">入门</option>
-                <option value="standard" selected>标准</option>
-                <option value="advanced">进阶</option>
+            <label>行动时限
+              <select id="create-turn-limit">
+                <option value="0">不限时</option>
+                <option value="30" selected>30 秒</option>
+                <option value="45">45 秒</option>
+                <option value="60">60 秒</option>
               </select>
             </label>
           </div>
@@ -108,11 +121,11 @@
             <label>端口<input id="create-port" type="number" min="1" max="65535" value="37890" required></label>
           </div>
 
-          <div class="row row-3">
-            <label>小盲<input id="create-sb" type="number" min="1" value="10" required></label>
-            <label>大盲<input id="create-bb" type="number" min="1" value="20" required></label>
+          <div class="row">
+            <label>大盲注 (BB)<input id="create-bb" type="number" min="2" step="2" value="20" required aria-describedby="create-blinds-hint"></label>
             <label>初始筹码<input id="create-stack" type="number" min="20" value="2000" required></label>
           </div>
+          <p id="create-blinds-hint" class="hint blinds-hint" aria-live="polite">小盲 10 / 大盲 20</p>
 
           <label class="allow-coach"><input id="create-allow-coach" type="checkbox" checked>允许开启策略辅助</label>
 
@@ -131,10 +144,10 @@
             <p class="hint">也可粘贴局域网邀请地址或重连口令。</p>
           </div>
 
-          <label>房间号
+          <label>房间号 / 邀请地址
             <input id="join-invite" placeholder="输入房间号如 AB12CD（也兼容局域网地址）" required>
           </label>
-          <label>身份 ID<input id="join-nick" maxlength="20" placeholder="输入你的身份 ID，断线重连凭此恢复座位"></label>
+          <label>我的昵称（可自定义）<input id="join-nick" maxlength="20" placeholder="输入你的牌桌昵称"></label>
           <label>我的动物形象<select id="join-avatar"></select></label>
 
           <details class="relay-config">
@@ -186,6 +199,11 @@
         <div class="phase-line">
           <span id="phase-label" class="phase-pill"></span>
           <span id="turn-text" class="turn-text"></span>
+          <div id="turn-countdown" class="turn-countdown" hidden>
+            <span class="turn-countdown-label"></span>
+            <span class="turn-countdown-progress" aria-hidden="true"></span>
+          </div>
+          <div id="seat-pick-banner" class="seat-pick-banner" role="status" hidden>请选择一个空位入座</div>
         </div>
         <div id="board" class="board"></div>
         <div id="pot" class="pot">底池 0</div>
@@ -319,6 +337,37 @@
         <button type="button" class="btn gold-btn" id="btn-leave-confirm">确认返回大厅</button>
       </div>
     </div>
+  </div>
+
+  <div id="add-ai-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="add-ai-title">
+    <form id="add-ai-form" class="modal-card">
+      <div class="modal-head">
+        <h3 id="add-ai-title">添加 AI 牌友</h3>
+        <button type="button" class="icon-close" id="add-ai-close" aria-label="取消添加 AI">×</button>
+      </div>
+
+      <label class="modal-section">AI 难度
+        <select id="add-ai-difficulty">
+          <option value="beginner">入门</option>
+          <option value="standard" selected>标准</option>
+          <option value="advanced">进阶</option>
+        </select>
+      </label>
+      <label class="modal-section">动物形象
+        <select id="add-ai-avatar">
+          <option value="bear">布偶熊</option>
+          <option value="shark">波波鲨</option>
+          <option value="lion">毛球狮</option>
+          <option value="shiba">招财柴</option>
+          <option value="fox">九尾狐</option>
+          <option value="rabbit">团子兔</option>
+        </select>
+      </label>
+
+      <div class="modal-actions">
+        <button type="submit" class="btn champagne" id="add-ai-confirm">确认添加 AI</button>
+      </div>
+    </form>
   </div>
 
   <dialog id="ai-settings-modal" aria-labelledby="ai-settings-title">

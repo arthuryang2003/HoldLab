@@ -3,6 +3,7 @@ const path = require('path');
 const { Worker } = require('worker_threads');
 const { app, BrowserWindow, ipcMain, clipboard, Menu, safeStorage } = require('electron');
 const { DeepSeekService } = require('./deepseekService');
+const { normalizeBlinds, normalizeTurnTimeLimit } = require('../shared/protocol');
 
 const argv = process.argv.slice(1);
 const SMOKE = argv.includes('--smoke-test');
@@ -105,9 +106,8 @@ function registerIpc() {
     const o = opts || {};
     const config = {
       port: Number.isFinite(Number(o.port)) ? Number(o.port) : 37890,
-      host: '0.0.0.0',
-      smallBlind: Number(o.smallBlind) || 10,
-      bigBlind: Number(o.bigBlind) || 20,
+      ...normalizeBlinds({ bigBlind: o.bigBlind, smallBlind: o.smallBlind }),
+      turnTimeLimitSec: normalizeTurnTimeLimit(o.turnTimeLimitSec),
       startingStack: Number(o.startingStack) || 2000,
       allowCoach: o.allowCoach !== false
     };

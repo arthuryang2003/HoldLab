@@ -2401,6 +2401,7 @@ function createSceneController() {
 
   // Dynamic entities
   const seatRecords = new Map();
+  const seatAngles = new Map();
   const boardCardMeshes = [];
   const flyingCards = [];
   const flyingChips = [];
@@ -3513,7 +3514,7 @@ function createSceneController() {
     }
 
     const rawSeats = Array.isArray(view.seats) ? view.seats.filter(Boolean) : [];
-    const viewerSeat = Number.isFinite(view.viewerSeat) ? view.viewerSeat : (rawSeats[0] ? rawSeats[0].seatIndex : 0);
+    const viewerSeat = Number.isFinite(view.viewerSeat) ? view.viewerSeat : 0;
 
     // Order occupied seats starting from viewerSeat clockwise so viewer is always at bottom center
     const sorted = [...rawSeats].sort((a, b) => a.seatIndex - b.seatIndex);
@@ -3522,8 +3523,12 @@ function createSceneController() {
       ? [...sorted.slice(viewerPos), ...sorted.slice(0, viewerPos)]
       : sorted;
 
-    const count = Math.max(2, Math.min(8, ordered.length));
-    const angles = SEAT_ANGLE_TEMPLATES[count] || SEAT_ANGLE_TEMPLATES[8];
+    const count = Math.min(8, view.config?.maxSeats ?? view.seats?.length ?? 0);
+    const angles = SEAT_ANGLE_TEMPLATES[Math.max(2, count)];
+    seatAngles.clear();
+    for (let offset = 0; offset < count; offset++) {
+      seatAngles.set((viewerSeat + offset) % count, angles[offset]);
+    }
 
     const handChanged = prevSnapshot?.handId !== view.handId;
     const settled = !!view.settlement || view.phase === 'hand_over';
@@ -3589,8 +3594,8 @@ function createSceneController() {
       deferredShowdown = { showdownBySeat, winnerSeatSet };
     }
 
-    ordered.slice(0, 8).forEach((seat, idx) => {
-      const angle = angles[idx];
+    ordered.slice(0, 8).forEach((seat) => {
+      const angle = seatAngles.get(seat.seatIndex);
       const avatarType = AVATAR_TYPES.includes(seat.avatar)
         ? seat.avatar : AVATAR_TYPES[seat.seatIndex % AVATAR_TYPES.length];
       let rec = seatRecords.get(seat.seatIndex);
@@ -3753,18 +3758,18 @@ function createSceneController() {
     }
 
     const seats = {};
-    for (const [seatIndex, rec] of seatRecords) {
-      const pos = seatAngleToPos(rec.angle);
-      pos.x += Math.cos(rec.angle) * 0.48;
+    for (const [seatIndex, angle] of seatAngles) {
+      const pos = seatAngleToPos(angle);
+      pos.x += Math.cos(angle) * 0.48;
       pos.y = -0.18;
-      pos.z += Math.sin(rec.angle) * 0.48;
+      pos.z += Math.sin(angle) * 0.48;
       const basePt = projectToContainer(pos);
 
-      const headPos = seatAngleToPos(rec.angle);
+      const headPos = seatAngleToPos(angle);
       headPos.y = 2.82;
       const headPt = projectToContainer(headPos);
 
-      const betPos = seatAngleToBetPos(rec.angle);
+      const betPos = seatAngleToBetPos(angle);
       betPos.y = TABLE_TOP_Y + 0.16;
       const betPt = projectToContainer(betPos);
 
@@ -3842,6 +3847,7 @@ function createSceneController() {
     }
 
     seatRecords.clear();
+    seatAngles.clear();
     boardCardMeshes.length = 0;
     flyingCards.length = 0;
     flyingChips.length = 0;

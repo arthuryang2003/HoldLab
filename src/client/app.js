@@ -172,6 +172,7 @@
   const el = {
     lobby: $('lobby'),
     lobbyError: $('lobby-error'),
+    lobbyClientUid: $('lobby-client-uid'),
 
     // AI quick start form
     formAi: $('form-ai'),
@@ -183,8 +184,9 @@
     aiDifficulty: $('ai-difficulty'),
     aiDealerPicker: $('ai-dealer-picker'),
     aiDealer: $('ai-dealer'),
-    aiSb: $('ai-sb'),
     aiBb: $('ai-bb'),
+    aiBlindsHint: $('ai-blinds-hint'),
+    aiTurnLimit: $('ai-turn-limit'),
     aiStack: $('ai-stack'),
     aiAllowCoach: $('ai-allow-coach'),
     btnAiStart: $('btn-ai-start'),
@@ -193,11 +195,11 @@
     formCreate: $('form-create'),
     createNick: $('create-nick'),
     createAvatar: $('create-avatar'),
-    createAiCount: $('create-ai-count'),
-    createAiDifficulty: $('create-ai-difficulty'),
+    createMaxSeats: $('create-max-seats'),
+    createTurnLimit: $('create-turn-limit'),
     createDealer: $('create-dealer'),
-    createSb: $('create-sb'),
     createBb: $('create-bb'),
+    createBlindsHint: $('create-blinds-hint'),
     createStack: $('create-stack'),
     createPort: $('create-port'),
     createAllowCoach: $('create-allow-coach'),
@@ -248,6 +250,8 @@
     opponents: $('opponents'),
     phaseLabel: $('phase-label'),
     turnText: $('turn-text'),
+    turnCountdown: $('turn-countdown'),
+    seatPickBanner: $('seat-pick-banner'),
     board: $('board'),
     pot: $('pot'),
     mySeat: $('my-seat'),
@@ -306,18 +310,32 @@
     btnTagCancel: $('btn-tag-cancel'),
     btnTagSave: $('btn-tag-save'),
 
+    addAiModal: $('add-ai-modal'),
+    addAiForm: $('add-ai-form'),
+    addAiDifficulty: $('add-ai-difficulty'),
+    addAiAvatar: $('add-ai-avatar'),
+    addAiClose: $('add-ai-close'),
+    addAiConfirm: $('add-ai-confirm'),
+
     toast: $('toast')
   };
 
   const jarSlots = [];
   const DEFAULT_COACH_CARD_OPEN = { potOdds: false, gto: false, local: false, ai: false, odds: false };
   const RELAY_URL_KEY = 'holdlab_relay_url';
+  const CLIENT_UID_KEY = 'holdlab_client_uid';
+  const clientUid = loadClientUid();
+  const BETTING_PHASES = new Set([
+    protocol.PHASES.PREFLOP, protocol.PHASES.FLOP, protocol.PHASES.TURN, protocol.PHASES.RIVER
+  ]);
 
   // ------------------------------------------------------------------ state
   const state = {
     mode: 'lobby', // 'lobby' | 'online'
     ws: null,
     pingTimer: null,
+    countdownInterval: null,
+    seatCountdown: null,
     isHost: false,
     roomInfo: null,
     conn: null,
@@ -358,7 +376,8 @@
     dealerSpeechFrame: null,
     playerTags: loadPlayerTags(),
     tagModalSeatIndex: null,
-    tagModalSelectedTag: null
+    tagModalSelectedTag: null,
+    addAiSeatIndex: null
   };
 
   // ------------------------------------------------------------------ helpers
@@ -705,12 +724,16 @@
     layoutWaitingCta(el.waitingCta, width, height, actionEdge, rightSeatBounds);
     layoutWaitingCta(el.rebuyCta, width, height, actionEdge, rightSeatBounds);
     const slots = Array.from(el.opponents.children);
-    const positions = logic.getOpponentArcPositions(slots.length);
+    const count = state.view?.config?.maxSeats ?? state.view?.seats?.length ?? 0;
+    const positions = [{ left: 50, top: 85 }, ...logic.getOpponentArcPositions(count - 1)];
+    const origin = state.view?.viewerSeat ?? 0;
     const area = { width, top, bottom: height - edge };
-    const seatBoxes = slots.map((slot, index) => {
-      const anchor = anchors?.seats?.[slot.dataset.seatIndex];
-      const position = positions[index];
-      const useHeadAnchor = visibleAnchor(anchor) && Number.isFinite(anchor.headX) && Number.isFinite(anchor.headY);
+    const seatBoxes = slots.map((slot) => {
+      const seatIndex = Number(slot.dataset.seatIndex);
+      const anchor = anchors?.seats?.[seatIndex];
+      const position = positions[(seatIndex - origin + count) % count];
+      const useHeadAnchor = !slot.classList.contains('seat-empty') && visibleAnchor(anchor) &&
+        Number.isFinite(anchor.headX) && Number.isFinite(anchor.headY);
       const targetX = useHeadAnchor
         ? anchor.headX
         : visibleAnchor(anchor) ? anchor.x : width * position.left / 100;
@@ -772,6 +795,10 @@
   }
 
   function initLobbyControls() {
+    el.lobbyClientUid.textContent = `玩家 ID：${clientUid}`;
+    bindBlindInput(el.formCreate, el.createBb, el.createBlindsHint);
+    bindBlindInput(el.formAi, el.aiBb, el.aiBlindsHint);
+
     // AI hero avatar picker
     if (el.aiAvatarPicker) {
       clearChildren(el.aiAvatarPicker);
@@ -847,6 +874,14 @@
     try { window.localStorage.setItem(key, value); } catch (_) { /* storage is optional */ }
   }
 
+  function loadClientUid() {
+    const existing = readStoredValue(CLIENT_UID_KEY);
+    if (/^HL-[A-Z0-9]{6}$/.test(existing)) return existing;
+    const uid = protocol.generateClientUid();
+    storeValue(CLIENT_UID_KEY, uid);
+    return uid;
+  }
+
   function syncRelayUrl(source) {
     const url = source.value.trim();
     storeValue(RELAY_URL_KEY, url);
@@ -865,8 +900,8 @@
     }
   }
 
-  function tokenStorageKey(roomCode, playerId) {
-    return `holdlab_token_${roomCode}_${playerId}`;
+  function tokenStorageKey(roomCode, uid = clientUid) {
+    return `holdlab_token_${roomCode}_${uid}`;
   }
 
   function isWsOpen() {
@@ -882,6 +917,7 @@
 
   function closeWs() {
     stopPing();
+    stopTurnCountdown();
     const ws = state.ws;
     state.ws = null;
     if (ws) {
@@ -931,6 +967,7 @@
   }
 
   function currentReconnectCode() {
+    if (state.conn?.choosingSeat) return '—';
     const token = (state.conn && state.conn.playerToken) || (state.welcome && state.welcome.playerToken);
     const invite = (state.conn && state.conn.inviteText) || currentInviteText();
     if (!token || !invite || invite === '—') return '—';
@@ -949,6 +986,54 @@
       la ? la.maxTargetStreetBet : -1,
       la ? la.myStreetBet : -1
     ].join(':');
+  }
+
+  function hasTurnCountdown(view) {
+    return isWsOpen() && view?.turnTimeLimitSec > 0 && Number.isFinite(view.turnDeadlineMs) &&
+      view.turnDeadlineMs > 0 && view.actingSeat != null && BETTING_PHASES.has(view.phase);
+  }
+
+  function stopTurnCountdown() {
+    clearInterval(state.countdownInterval);
+    state.countdownInterval = null;
+    el.turnCountdown.hidden = true;
+    if (state.seatCountdown) state.seatCountdown.hidden = true;
+  }
+
+  function updateTurnCountdown() {
+    const view = state.view;
+    if (!hasTurnCountdown(view)) {
+      stopTurnCountdown();
+      return;
+    }
+    const remaining = Math.max(0, view.turnDeadlineMs - Date.now());
+    const progress = Math.min(100, remaining / (view.turnTimeLimitSec * 10));
+    const label = `⏱ ${Math.ceil(remaining / 1000)}s`;
+    el.turnCountdown.hidden = view.viewerSeat !== view.actingSeat;
+    for (const badge of [state.seatCountdown, el.turnCountdown]) {
+      if (!badge || badge.hidden) continue;
+      if (badge.firstElementChild.textContent !== label) badge.firstElementChild.textContent = label;
+      badge.style.setProperty('--turn-progress', `${progress}%`);
+      badge.classList.toggle('is-urgent', remaining <= 10000);
+    }
+  }
+
+  function renderSeatCountdown(container, seat, view) {
+    if (view.actingSeat !== seat.seatIndex || !hasTurnCountdown(view)) return;
+    const badge = createEl('div', 'turn-countdown');
+    const progress = createEl('span', 'turn-countdown-progress');
+    progress.setAttribute('aria-hidden', 'true');
+    badge.append(createEl('span', 'turn-countdown-label'), progress);
+    container.appendChild(badge);
+    state.seatCountdown = badge;
+  }
+
+  function betweenHands(view) {
+    return view?.phase === protocol.PHASES.WAITING || view?.phase === protocol.PHASES.HAND_OVER;
+  }
+
+  function canManageSeats(view) {
+    return state.isHost && betweenHands(view) && isWsOpen();
   }
 
   // ------------------------------------------------------------------ rendering
@@ -1073,6 +1158,7 @@
       }
       plaque.appendChild(topRow);
       if (metaRow.childNodes.length) plaque.appendChild(metaRow);
+      renderSeatCountdown(plaque, seat, view);
       card.appendChild(plaque);
     } else {
       const key = playerTagKey(seat);
@@ -1091,7 +1177,19 @@
       topRow.append(nameLine, stack);
       if (statusBadge) topRow.appendChild(statusBadge);
       topRow.appendChild(tagBtn);
+      if (seat.isAI && canManageSeats(view)) {
+        const remove = createEl('button', 'seat-remove-ai', '×');
+        remove.type = 'button';
+        remove.title = `移除 ${seat.nickname}`;
+        remove.setAttribute('aria-label', remove.title);
+        remove.addEventListener('click', (event) => {
+          event.stopPropagation();
+          sendWs({ type: protocol.CLIENT_MSG.REMOVE_AI, seatIndex: seat.seatIndex });
+        });
+        topRow.appendChild(remove);
+      }
       card.appendChild(topRow);
+      renderSeatCountdown(card, seat, view);
     }
 
     // Cards wrap
@@ -2147,17 +2245,22 @@
 
     renderBoard(view);
 
+    const choosingSeat = view?.viewerSeat === null && state.conn?.choosingSeat === true;
+    el.seatPickBanner.hidden = !choosingSeat;
+    if (choosingSeat) {
+      el.seatPickBanner.textContent = betweenHands(view)
+        ? '请选择一个空位入座' : '请选择一个空位入座 · 本手结束后可入座';
+    }
+    if (state.addAiSeatIndex !== null &&
+        (!canManageSeats(view) || view.seats[state.addAiSeatIndex] !== null)) closeAddAiModal();
+
+    state.seatCountdown = null;
     clearChildren(el.opponents);
-    if (derived.opponents.length > 0) {
-      derived.opponents.forEach(opp => {
-        const slot = createEl('div', 'opponent-slot');
-        slot.dataset.seatIndex = opp.seatIndex;
-        slot.appendChild(renderSeatCard(opp, view, false));
-        el.opponents.appendChild(slot);
-      });
-    } else if (view) {
-      const slot = createEl('div', 'opponent-slot');
-      slot.appendChild(createEl('div', 'seat-card empty-wait', '等待好友入座…'));
+    for (const [seatIndex, seat] of (view?.seats ?? []).entries()) {
+      if (seatIndex === view.viewerSeat) continue;
+      const slot = createEl('div', seat ? 'opponent-slot' : 'opponent-slot seat-empty');
+      slot.dataset.seatIndex = seatIndex;
+      slot.appendChild(seat ? renderSeatCard(seat, view, false) : renderEmptySeat(view, seatIndex, choosingSeat));
       el.opponents.appendChild(slot);
     }
 
@@ -2166,12 +2269,62 @@
       el.mySeat.appendChild(renderSeatCard(derived.me, view, true));
     }
 
+    updateTurnCountdown();
+    if (hasTurnCountdown(view) && state.countdownInterval === null) {
+      state.countdownInterval = setInterval(updateTurnCountdown, 250);
+    }
+
     renderActionBar(view, derived);
     renderCoachPanel(view);
     renderSettlementAndSidebar(view, derived);
     renderTableBadges(view);
     sync3DView(view);
     syncStageAnchors();
+  }
+
+  function renderEmptySeat(view, seatIndex, choosingSeat) {
+    const canAddAi = canManageSeats(view);
+    const label = choosingSeat ? '+ 入座' : canAddAi ? '+ 添加 AI' : '+ 空位';
+    const button = createEl('button', choosingSeat ? 'seat-empty-btn is-seat-pick' : 'seat-empty-btn', label);
+    button.type = 'button';
+    button.disabled = !canAddAi && !(choosingSeat && betweenHands(view) && isWsOpen());
+    button.setAttribute('aria-label', `座位 ${seatIndex + 1} ${label}`);
+    if (choosingSeat) {
+      button.addEventListener('click', () => sendWs({ type: protocol.CLIENT_MSG.TAKE_SEAT, seatIndex }));
+    } else if (canAddAi) {
+      button.addEventListener('click', () => openAddAiModal(seatIndex));
+    }
+    return button;
+  }
+
+  function openAddAiModal(seatIndex) {
+    if (!canManageSeats(state.view) || state.view.seats[seatIndex] !== null) return;
+    state.addAiSeatIndex = seatIndex;
+    el.addAiForm.reset();
+    setOverlayOpen(el.addAiModal, true);
+    el.tableScreen.inert = true;
+    el.addAiDifficulty.focus();
+  }
+
+  function closeAddAiModal(restoreFocus = false) {
+    if (state.addAiSeatIndex === null) return;
+    const seatIndex = state.addAiSeatIndex;
+    state.addAiSeatIndex = null;
+    setOverlayOpen(el.addAiModal, false);
+    el.tableScreen.inert = false;
+    if (restoreFocus) el.opponents.querySelector(`[data-seat-index="${seatIndex}"] .seat-empty-btn`)?.focus();
+  }
+
+  function submitAddAi(event) {
+    event.preventDefault();
+    const seatIndex = state.addAiSeatIndex;
+    if (seatIndex === null || !canManageSeats(state.view) || state.view.seats[seatIndex] !== null) return;
+    if (sendWs({
+      type: protocol.CLIENT_MSG.ADD_AI,
+      seatIndex,
+      difficulty: el.addAiDifficulty.value,
+      avatar: el.addAiAvatar.value
+    })) closeAddAiModal(true);
   }
 
   // ------------------------------------------------------------------ Player Tag Modal
@@ -2360,11 +2513,12 @@
     function sendJoin() {
       const joinMsg = {
         type: protocol.CLIENT_MSG.JOIN,
+        clientUid,
         nickname: state.conn.nickname,
         roomCode: state.conn.roomCode
       };
       if (state.conn.avatar) joinMsg.avatar = state.conn.avatar;
-      if (state.conn.playerId && (conn.viaRelay || conn.hostKey)) joinMsg.playerId = state.conn.playerId;
+      if (state.conn.chooseSeat) joinMsg.chooseSeat = true;
       if (state.conn.playerToken) joinMsg.playerToken = state.conn.playerToken;
       if (state.conn.hostKey) joinMsg.hostKey = state.conn.hostKey;
       sendWs(joinMsg);
@@ -2420,11 +2574,9 @@
           state.isHost = !!msg.isHost;
           state.conn.playerToken = msg.playerToken;
           state.conn.roomCode = msg.roomCode;
-          const playerId = conn.viaRelay || conn.hostKey
-            ? msg.playerId || conn.playerId
-            : conn.playerId || msg.playerId;
-          if (msg.roomCode && playerId && msg.playerToken) {
-            storeValue(tokenStorageKey(msg.roomCode, playerId), msg.playerToken);
+          state.conn.choosingSeat = msg.seatIndex === null && msg.choosingSeat === true;
+          if (msg.roomCode && msg.seatIndex != null && msg.playerToken) {
+            storeValue(tokenStorageKey(msg.roomCode), msg.playerToken);
           }
           if (!state.conn.inviteText && msg.inviteText) {
             state.conn.inviteText = msg.inviteText;
@@ -2470,6 +2622,7 @@
       clearTimeout(relayTimeout);
       if (state.ws !== ws) return;
       stopPing();
+      stopTurnCountdown();
       state.ws = null;
       state.pending = false;
 
@@ -2494,14 +2647,19 @@
   }
 
   // ------------------------------------------------------------------ lobby submit handlers
-  function validateBlindsAndStack(sb, bb, stack) {
-    if (!(sb >= 1) || !(bb >= sb)) {
-      return '盲注设置无效：大盲不能小于小盲，且均需大于 0';
-    }
-    if (!(stack >= bb)) {
-      return '初始筹码不能小于大盲';
-    }
-    return '';
+  function updateBlinds(input, hint, commit = false) {
+    const blinds = protocol.normalizeBlinds({ bigBlind: input.valueAsNumber });
+    if (commit && input.value !== '') input.value = blinds.bigBlind;
+    hint.textContent = `小盲 ${blinds.smallBlind} / 大盲 ${blinds.bigBlind}`;
+    return blinds;
+  }
+
+  function bindBlindInput(form, input, hint) {
+    // Validate the remaining fields after normalizing BB, including submits made with Enter.
+    form.noValidate = true;
+    input.addEventListener('input', () => updateBlinds(input, hint));
+    input.addEventListener('change', () => updateBlinds(input, hint, true));
+    updateBlinds(input, hint);
   }
 
   async function handleAiQuickStart(event) {
@@ -2513,13 +2671,13 @@
     const aiCount = Math.max(1, Math.min(7, Math.floor(Number(el.aiCount ? el.aiCount.value : 3))));
     const aiDifficulty = (el.aiDifficulty && el.aiDifficulty.value) || 'standard';
     const dealerAvatar = (el.aiDealer && el.aiDealer.value) || DEALER_LIST[0].id;
-    const smallBlind = Math.floor(Number(el.aiSb ? el.aiSb.value : 10));
-    const bigBlind = Math.floor(Number(el.aiBb ? el.aiBb.value : 20));
+    const blinds = updateBlinds(el.aiBb, el.aiBlindsHint, true);
+    if (!el.formAi.reportValidity()) return;
+    const turnTimeLimitSec = protocol.normalizeTurnTimeLimit(el.aiTurnLimit.value);
     const startingStack = Math.floor(Number(el.aiStack ? el.aiStack.value : 2000));
 
-    const errMsg = validateBlindsAndStack(smallBlind, bigBlind, startingStack);
-    if (errMsg) {
-      setLobbyError(errMsg);
+    if (startingStack < blinds.bigBlind) {
+      setLobbyError('初始筹码不能小于大盲');
       return;
     }
     if (!window.holdlab || typeof window.holdlab.createRoom !== 'function') {
@@ -2530,8 +2688,8 @@
     if (el.btnAiStart) el.btnAiStart.disabled = true;
     try {
       const info = await window.holdlab.createRoom({
-        smallBlind,
-        bigBlind,
+        ...blinds,
+        turnTimeLimitSec,
         startingStack,
         port: 0,
         maxSeats: aiCount + 1,
@@ -2554,7 +2712,6 @@
         wsUrl: info.localUrl || `ws://127.0.0.1:${info.port}`,
         roomCode: info.roomCode,
         nickname,
-        playerId: nickname,
         avatar,
         hostKey: info.hostKey,
         playerToken: null,
@@ -2573,18 +2730,17 @@
 
     const nickname = el.createNick.value.trim().slice(0, 20) || '房主';
     const avatar = (el.createAvatar && el.createAvatar.value) || 'bear';
-    const aiCount = Math.max(0, Math.min(6, Math.floor(Number(el.createAiCount ? el.createAiCount.value : 0))));
-    const aiDifficulty = (el.createAiDifficulty && el.createAiDifficulty.value) || 'standard';
+    const maxSeats = Number(el.createMaxSeats.value);
+    const turnTimeLimitSec = protocol.normalizeTurnTimeLimit(el.createTurnLimit.value);
     const dealerAvatar = (el.createDealer && el.createDealer.value) || DEALER_LIST[0].id;
-    const smallBlind = Math.floor(Number(el.createSb ? el.createSb.value : 10));
-    const bigBlind = Math.floor(Number(el.createBb ? el.createBb.value : 20));
+    const blinds = updateBlinds(el.createBb, el.createBlindsHint, true);
+    if (!el.formCreate.reportValidity()) return;
     const startingStack = Math.floor(Number(el.createStack ? el.createStack.value : 2000));
     const port = Math.floor(Number(el.createPort ? el.createPort.value : 37890));
     const relayUrl = syncRelayUrl(el.createRelayUrl);
 
-    const errMsg = validateBlindsAndStack(smallBlind, bigBlind, startingStack);
-    if (errMsg) {
-      setLobbyError(errMsg);
+    if (startingStack < blinds.bigBlind) {
+      setLobbyError('初始筹码不能小于大盲');
       return;
     }
     if (!(port >= 1 && port <= 65535)) {
@@ -2603,13 +2759,11 @@
     if (el.btnCreate) el.btnCreate.disabled = true;
     try {
       const info = await window.holdlab.createRoom({
-        smallBlind,
-        bigBlind,
+        ...blinds,
+        turnTimeLimitSec,
         startingStack,
         port,
-        maxSeats: 8,
-        aiCount,
-        aiDifficulty,
+        maxSeats,
         dealerAvatar,
         allowCoach: el.createAllowCoach.checked,
         relayUrl: relayUrl || undefined,
@@ -2628,7 +2782,6 @@
         wsUrl: info.localUrl || `ws://127.0.0.1:${info.port}`,
         roomCode: info.roomCode,
         nickname,
-        playerId: nickname,
         avatar,
         hostKey: info.hostKey,
         playerToken: null,
@@ -2645,7 +2798,7 @@
     event.preventDefault();
     setLobbyError('');
 
-    const playerId = el.joinNick.value.trim().slice(0, 20);
+    const nickname = el.joinNick.value.trim() || '好友';
     const avatar = (el.joinAvatar && el.joinAvatar.value) || 'rabbit';
     const raw = el.joinInvite.value.trim();
     const viaRelay = protocol.isRoomCodeOnly(raw);
@@ -2660,15 +2813,11 @@
         setLobbyError('请输入以 ws:// 或 wss:// 开头的中继地址');
         return;
       }
-      if (!playerId) {
-        setLobbyError('请输入身份 ID，断线后可用同一个 ID 恢复座位');
-        return;
-      }
       el.joinRelayUrl.value = relayUrl;
       syncRelayUrl(el.joinRelayUrl);
       conn = { wsUrl: relayUrl, roomCode: raw.toUpperCase(), viaRelay: true };
     } else {
-      const parsed = logic.parseJoinInput(raw);
+      const parsed = parseDirectInvite(raw);
       if (!parsed.ok) {
         setLobbyError(parsed.error);
         return;
@@ -2683,11 +2832,25 @@
     state.lastTurnKey = null;
     connectWs({
       ...conn,
-      playerId,
-      nickname: playerId || '好友',
+      chooseSeat: true,
+      nickname,
       avatar,
-      playerToken: conn.playerToken || (playerId && readStoredValue(tokenStorageKey(conn.roomCode, playerId)))
+      playerToken: conn.playerToken || readStoredValue(tokenStorageKey(conn.roomCode)) ||
+        readStoredValue(tokenStorageKey(conn.roomCode, nickname))
     });
+  }
+
+  function parseDirectInvite(raw) {
+    const ipv6 = /^(wss?:\/\/)?(\[[\da-f:.]+\]):(\d{1,5})\/([a-z0-9]+)\/?(?:#(.*))?$/i.exec(raw);
+    if (!ipv6) return logic.parseJoinInput(raw);
+    const [, scheme = 'ws://', host, port, code, token] = ipv6;
+    if (!(Number(port) >= 1 && Number(port) <= 65535)) {
+      return { ok: false, error: '端口应在 1 到 65535 之间' };
+    }
+    const wsUrl = `${scheme}${host}:${port}`;
+    try { new URL(wsUrl); } catch (_) { return { ok: false, error: 'IPv6 邀请地址无效' }; }
+    const roomCode = code.toUpperCase();
+    return { ok: true, wsUrl, roomCode, playerToken: token?.trim(), inviteText: `${host}:${port}/${roomCode}` };
   }
 
   function setLeaveConfirmOpen(open, restoreFocus = false) {
@@ -2701,6 +2864,7 @@
     const wasHost = state.isHost;
     closeWs();
     closeTagModal();
+    closeAddAiModal();
     dispose3D();
 
     state.mode = 'lobby';
@@ -2741,6 +2905,21 @@
   if (el.formAi) el.formAi.addEventListener('submit', handleAiQuickStart);
   if (el.formCreate) el.formCreate.addEventListener('submit', handleCreateSubmit);
   if (el.formJoin) el.formJoin.addEventListener('submit', handleJoinSubmit);
+  el.addAiForm.addEventListener('submit', submitAddAi);
+  el.addAiClose.addEventListener('click', () => closeAddAiModal(true));
+  el.addAiModal.addEventListener('click', (event) => {
+    if (event.target === el.addAiModal) closeAddAiModal(true);
+  });
+  el.addAiModal.addEventListener('keydown', (event) => {
+    if (event.key !== 'Tab') return;
+    if (event.shiftKey && document.activeElement === el.addAiClose) {
+      event.preventDefault();
+      el.addAiConfirm.focus();
+    } else if (!event.shiftKey && document.activeElement === el.addAiConfirm) {
+      event.preventDefault();
+      el.addAiClose.focus();
+    }
+  });
   el.btnLeave.addEventListener('click', () => setLeaveConfirmOpen(true));
   el.btnLeaveCancel.addEventListener('click', () => setLeaveConfirmOpen(false, true));
   el.btnLeaveConfirm.addEventListener('click', () => {
@@ -2838,6 +3017,8 @@
     if (el.aiSettingsModal.open) return;
     if (!el.leaveConfirmModal.hidden) {
       setLeaveConfirmOpen(false, true);
+    } else if (!el.addAiModal.hidden) {
+      closeAddAiModal(true);
     } else if (!el.tagModal.hidden) {
       closeTagModal();
     } else if (state.raiseOpen) {

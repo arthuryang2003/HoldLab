@@ -91,8 +91,8 @@ function fail(code, message) {
 class PokerEngine {
   constructor(config = {}, options = {}) {
     this.config = {
-      smallBlind: config.smallBlind ?? protocol.DEFAULT_CONFIG.smallBlind,
-      bigBlind: config.bigBlind ?? protocol.DEFAULT_CONFIG.bigBlind,
+      ...protocol.normalizeBlinds(config),
+      turnTimeLimitSec: protocol.normalizeTurnTimeLimit(config.turnTimeLimitSec),
       startingStack: config.startingStack ?? protocol.DEFAULT_CONFIG.startingStack,
       allowCoach: config.allowCoach !== false,
       maxSeats: normalizeMaxSeats(config.maxSeats ?? protocol.DEFAULT_CONFIG.maxSeats),
@@ -126,14 +126,17 @@ class PokerEngine {
 
   // ---------------------------------------------------------------- seating
 
-  addPlayer(seatIndex, { nickname, playerId = null, isHost = false, isAI = false, aiDifficulty = null, avatar = 'bear' } = {}) {
+  addPlayer(seatIndex, {
+    nickname, clientUid, playerId, isHost = false, isAI = false, aiDifficulty = null, avatar = 'bear'
+  } = {}) {
     if (!Number.isInteger(seatIndex) || seatIndex < 0 || seatIndex >= this.seats.length) {
       throw new Error(`无效座位: ${seatIndex}`);
     }
     if (this.seats[seatIndex]) throw new Error(`座位 ${seatIndex} 已被占用`);
     this.seats[seatIndex] = {
       seatIndex,
-      playerId,
+      playerId: playerId ?? clientUid ?? null,
+      clientUid: clientUid ?? playerId ?? null,
       nickname: nickname || `玩家${seatIndex + 1}`,
       isHost: !!isHost,
       isAI: !!isAI,
@@ -191,6 +194,13 @@ class PokerEngine {
       return true;
     }
     return false;
+  }
+
+  setPlayerNickname(seatIndex, nickname) {
+    const player = this.seats[seatIndex];
+    if (!player || typeof nickname !== 'string' || !nickname.trim()) return false;
+    player.nickname = nickname.trim();
+    return true;
   }
 
   removePlayer(seatIndex) {
@@ -815,7 +825,6 @@ class PokerEngine {
       }
       return {
         seatIndex: p.seatIndex,
-        playerId: p.playerId,
         nickname: p.nickname,
         isHost: p.isHost,
         isAI: !!p.isAI,
@@ -851,6 +860,8 @@ class PokerEngine {
       inviteText: meta.inviteText ?? null,
       ...meta,
       config: { ...this.config },
+      turnTimeLimitSec: this.config.turnTimeLimitSec,
+      turnDeadlineMs: meta.turnDeadlineMs ?? null,
       allowCoach: this.config.allowCoach,
       dealerAvatar: this.config.dealerAvatar,
       handId: this.handId,
@@ -866,12 +877,12 @@ class PokerEngine {
       viewerSeat,
       myHandStrength: describeCurrentHand(viewerHoleCards, this.board),
       seats,
-      legalActions: this.computeLegalActions(viewerSeat),
+      legalActions: viewerSeat === null ? null : this.computeLegalActions(viewerSeat),
       settlement: this.settlement ? clone(this.settlement) : null,
       actionLog: this.actionLog.slice(-VIEW_LOG).map((e) => ({ ...e })),
       handActions: this.handActions.map((e) => ({ ...e }))
     };
-    view.coach = this.config.allowCoach
+    view.coach = viewerSeat === null ? { available: false } : this.config.allowCoach
       ? coach.analyzeSeatView({ ...view, seats: seats.map((p) => p?.inHand ? p : null) })
       : { available: false, disabledByHost: true };
     return view;

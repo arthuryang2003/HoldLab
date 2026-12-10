@@ -2,6 +2,7 @@
 
 const os = require('os');
 const crypto = require('crypto');
+const { isIPv4, isIPv6 } = require('net');
 
 // Room code alphabet: uppercase letters + digits without confusing 0/O/1/I.
 const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -26,26 +27,41 @@ function generateRoomId() {
   return `room-${crypto.randomBytes(6).toString('hex')}`;
 }
 
-/** All non-internal IPv4 addresses, in interface order. */
+/** Prefer private LAN IPv4, then other IPv4, CGNAT IPv4 and global IPv6. */
 function getLanAddresses() {
-  const result = [];
-  const ifaces = os.networkInterfaces();
-  for (const name of Object.keys(ifaces)) {
-    for (const addr of ifaces[name] || []) {
-      const isV4 = addr.family === 'IPv4' || addr.family === 4;
-      if (isV4 && !addr.internal && addr.address) result.push(addr.address);
+  const privateIpv4 = [];
+  const otherIpv4 = [];
+  const cgnatIpv4 = [];
+  const globalIpv6 = [];
+  for (const addresses of Object.values(os.networkInterfaces())) {
+    for (const { address, internal, family } of addresses || []) {
+      if (internal || !address) continue;
+
+      if (family === 'IPv4' || family === 4) {
+        const [first, second] = address.split('.').map(Number);
+        if (first === 10 || (first === 192 && second === 168) ||
+            (first === 172 && second >= 16 && second <= 31)) {
+          privateIpv4.push(address);
+        } else if (first === 100 && second >= 64 && second <= 127) {
+          cgnatIpv4.push(address);
+        } else {
+          otherIpv4.push(address);
+        }
+      } else if ((family === 'IPv6' || family === 6) && /^[23][\da-f]{3}:/i.test(address)) {
+        // Global unicast IPv6 addresses are within 2000::/3.
+        globalIpv6.push(address);
+      }
     }
   }
-  return result;
+  return [...privateIpv4, ...otherIpv4, ...cgnatIpv4, ...globalIpv6];
 }
 
 function getPrimaryLanAddress() {
-  const list = getLanAddresses();
-  return list.length ? list[0] : '127.0.0.1';
+  return getLanAddresses().find(isIPv4) || '127.0.0.1';
 }
 
 function formatInviteAddress(host, port) {
-  return `${host}:${port}`;
+  return `${isIPv6(host) ? `[${host}]` : host}:${port}`;
 }
 
 /** 'IP:PORT/ROOMCODE' */
@@ -80,11 +96,16 @@ function parseInvite(text) {
     roomCode = s.slice(slashIdx + 1).trim().replace(/\/+$/, '').toUpperCase() || null;
     s = s.slice(0, slashIdx);
   }
-  const m = /^([^:\s]+):(\d{1,5})$/.exec(s.trim());
+  const m = /^(\[[^\]\s]+\]|[^:[\]\s]+):(\d{1,5})$/.exec(s.trim());
   if (!m) return null;
+  let host = m[1];
+  if (host.startsWith('[')) {
+    host = host.slice(1, -1);
+    if (!isIPv6(host) || host.includes('%')) return null;
+  }
   const port = Number(m[2]);
   if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
-  return { host: m[1], port, roomCode, playerToken };
+  return { host, port, roomCode, playerToken };
 }
 
 module.exports = {

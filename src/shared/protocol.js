@@ -41,6 +41,9 @@
     ACTION: 'action',
     SET_DEALER: 'set_dealer',
     REBUY: 'rebuy',
+    ADD_AI: 'add_ai',
+    REMOVE_AI: 'remove_ai',
+    TAKE_SEAT: 'take_seat',
     PING: 'ping'
   });
 
@@ -78,6 +81,9 @@
     BAD_AMOUNT: 'BAD_AMOUNT',
     NO_HAND: 'NO_HAND',
     PLAYER_ID_IN_USE: 'PLAYER_ID_IN_USE',
+    SEAT_TAKEN: 'SEAT_TAKEN',
+    INVALID_SEAT: 'INVALID_SEAT',
+    HAND_IN_PROGRESS: 'HAND_IN_PROGRESS',
     CANNOT_REBUY: 'CANNOT_REBUY',
     COACH_DISABLED: 'COACH_DISABLED'
   });
@@ -91,8 +97,45 @@
     startingStack: 2000,
     maxSeats: 2,
     dealerAvatar: 'miku',
-    allowCoach: true
+    allowCoach: true,
+    turnTimeLimitSec: 0
   });
+
+  function isNumericInput(value) {
+    return typeof value === 'number' || (typeof value === 'string' && value.trim() !== '');
+  }
+
+  function normalizeBlinds(config) {
+    const { bigBlind, smallBlind } = config ?? {};
+    if (bigBlind == null || (typeof bigBlind === 'string' && bigBlind.trim() === '')) {
+      const small = isNumericInput(smallBlind) ? Math.floor(Number(smallBlind)) : NaN;
+      if (Number.isSafeInteger(small) && Number.isSafeInteger(small * 2)) {
+        const normalizedSmall = Math.max(1, small);
+        return { smallBlind: normalizedSmall, bigBlind: normalizedSmall * 2 };
+      }
+    } else {
+      const big = isNumericInput(bigBlind) ? Math.floor(Number(bigBlind)) : NaN;
+      if (Number.isSafeInteger(big) && big < Number.MAX_SAFE_INTEGER) {
+        const normalizedBig = Math.max(2, Math.ceil(big / 2) * 2);
+        return { smallBlind: normalizedBig / 2, bigBlind: normalizedBig };
+      }
+    }
+    return { smallBlind: DEFAULT_CONFIG.smallBlind, bigBlind: DEFAULT_CONFIG.bigBlind };
+  }
+
+  function normalizeTurnTimeLimit(raw) {
+    const seconds = isNumericInput(raw) ? Number(raw) : NaN;
+    return [30, 45, 60].includes(seconds) ? seconds : DEFAULT_CONFIG.turnTimeLimitSec;
+  }
+
+  function generateClientUid() {
+    const alphabet = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    let uid = 'HL-';
+    for (let i = 0; i < 6; i++) {
+      uid += alphabet[Math.floor(Math.random() * alphabet.length)];
+    }
+    return uid;
+  }
 
   const AVATARS = Object.freeze([
     { id: 'bear', name: '布偶熊', emoji: '🐻', color: '#c68642' },
@@ -280,6 +323,9 @@
     DEALER_AVATARS,
     AI_DIFFICULTIES,
     PLAYER_TAGS,
+    normalizeBlinds,
+    normalizeTurnTimeLimit,
+    generateClientUid,
     isRoomCodeOnly,
     formatCard,
     computePotOdds,
