@@ -12,6 +12,16 @@ contextBridge.exposeInMainWorld('holdlab', {
     ipcRenderer.on('holdlab:p2p-status', listener);
     return () => ipcRenderer.removeListener('holdlab:p2p-status', listener);
   },
+  getAppVersion: () => ipcRenderer.invoke('holdlab:get-app-version'),
+  checkUpdate: () => ipcRenderer.invoke('holdlab:check-update'),
+  downloadUpdate: (opts) => ipcRenderer.invoke('holdlab:download-update', opts),
+  installUpdate: (filePath) => ipcRenderer.invoke('holdlab:install-update', filePath),
+  onUpdateProgress: (callback) => {
+    const listener = (_event, progress) => callback(progress);
+    ipcRenderer.on('holdlab:update-progress', listener);
+    return () => ipcRenderer.removeListener('holdlab:update-progress', listener);
+  },
+  openExternal: (url) => ipcRenderer.invoke('holdlab:open-external', url),
   copyText: (text) => ipcRenderer.invoke('holdlab:copy-text', text),
   solvePostflopGto: (input) => ipcRenderer.invoke('holdlab:solve-postflop-gto', input),
   getAiConfig: () => ipcRenderer.invoke('holdlab:ai-get-config'),

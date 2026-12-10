@@ -20,9 +20,11 @@ const DEFAULT_PUBLIC_PEERS = Object.freeze([
 ]);
 const PEER_STATUS_ORIGIN = 'https://info.qtet.cn/uptime/api/status-page';
 const CACHE_DURATION_MS = 5 * 60 * 1000;
+const MAX_PUBLIC_PEERS = 9;
 const DEFAULT_LISTENER = 'udp://0.0.0.0:0';
 const MISSING_BINARY = '未找到内置 EasyTier 组件';
-const CONNECT_TIMEOUT = '连接房间超时，请确认房主已开启跨网直连且房间号正确';
+const NO_PEERS_TIMEOUT = '无法连接公共组网节点，请检查本机网络或允许防火墙放行';
+const NO_HOST_TIMEOUT = '已接入组网节点但未找到房主，请确认房主已开启跨网直连且房间号正确';
 const CANCELLED = '跨网直连操作已取消';
 let peerCache;
 
@@ -94,12 +96,20 @@ async function discoverPublicPeers({
   exclusiveCustom = false
 } = {}) {
   const entries = Array.isArray(customPeers) ? customPeers : String(customPeers || '').split(/[,，\s]+/);
-  const custom = entries.filter((entry) => typeof entry === 'string').map((entry) => parsePeer(entry.trim())).filter(Boolean);
-  if (exclusiveCustom && custom.length) return [...new Set(custom)].slice(0, 6);
+  const custom = new Set(entries.filter((entry) => typeof entry === 'string').map((entry) => parsePeer(entry.trim())).filter(Boolean));
+  if (exclusiveCustom && custom.size) return [...custom].slice(0, MAX_PUBLIC_PEERS);
+  // Reserve space for the shared anchors even when many custom peers are supplied.
+  let extraSlots = MAX_PUBLIC_PEERS - DEFAULT_PUBLIC_PEERS.length;
+  const preferred = [...custom].filter((peer) => {
+    if (DEFAULT_PUBLIC_PEERS.includes(peer)) return true;
+    if (extraSlots === 0) return false;
+    extraSlots -= 1;
+    return true;
+  });
   const live = skipRemoteFetch === true
     ? []
     : peerCache?.expires > Date.now() ? peerCache.urls : await fetchLivePeers(timeoutMs);
-  return [...new Set([...custom, ...live, ...DEFAULT_PUBLIC_PEERS])].slice(0, 6);
+  return [...new Set([...preferred, ...DEFAULT_PUBLIC_PEERS, ...live])].slice(0, MAX_PUBLIC_PEERS);
 }
 
 function resolveBinaryPath() {
@@ -213,21 +223,21 @@ class EasyTierManager {
     this.onStatus?.(this.getStatus());
   }
 
-  reset() {
+  reset(preserveStatus = false) {
     this.operation.abort();
     this.operation = new AbortController();
     const proc = this.proc;
     this.proc = null;
-    this.status = idleStatus();
+    if (!preserveStatus) this.status = idleStatus();
     return proc;
   }
 
-  beginStop() {
-    const proc = this.reset();
+  beginStop(preserveStatus = false) {
+    const proc = this.reset(preserveStatus);
     const { signal } = this.operation;
     if (proc) this.stopping = terminate(proc);
     const stopped = this.stopping;
-    this.updateStatus({});
+    if (!preserveStatus) this.updateStatus({});
     return { signal, stopped };
   }
 
@@ -334,7 +344,7 @@ class EasyTierManager {
     return { ok: true, ...this.getStatus() };
   }
 
-  async startClient({ roomCode, targetPort = DEFAULT_PORT, timeoutMs = 18000, ...peerOptions } = {}) {
+  async startClient({ roomCode, targetPort = DEFAULT_PORT, timeoutMs = 30000, ...peerOptions } = {}) {
     const code = normalizeRoomCode(roomCode);
     const setup = await this.prepare('client', code, peerOptions);
     if (!setup.ok) return setup;
@@ -351,12 +361,17 @@ class EasyTierManager {
     const probeUrl = `http://127.0.0.1:${localPort}`;
     this.updateStatus({ localPort });
     if (signal.aborted) return { ok: false, error: CANCELLED };
+    const connected = new Set();
     let exited;
     try {
       ({ exited } = this.launch([
         ...commonArgs(code, [DEFAULT_LISTENER], peers),
         '-d', '--port-forward', `tcp://127.0.0.1:${localPort}/${HOST_MAPPED_IP}:${targetPort}`
-      ], signal));
+      ], signal, (peerId) => {
+        if (peerId && connected.has(peerId)) return;
+        if (peerId) connected.add(peerId);
+        this.updateStatus({ connectedPeers: this.status.connectedPeers + 1 });
+      }));
     } catch (error) {
       return this.fail(`EasyTier 启动失败：${error.message}`);
     }
@@ -392,10 +407,12 @@ class EasyTierManager {
       signal.removeEventListener('abort', cancelProbe);
     }
     if (signal.aborted) return { ok: false, error: CANCELLED };
-    const { signal: stoppedSignal, stopped } = this.beginStop();
+    if (this.status.state === 'error') return { ok: false, error: this.status.error };
+    const error = this.status.connectedPeers > 0 ? NO_HOST_TIMEOUT : NO_PEERS_TIMEOUT;
+    const { signal: stoppedSignal, stopped } = this.beginStop(true);
     await stopped;
     if (stoppedSignal.aborted) return { ok: false, error: CANCELLED };
-    return this.fail(CONNECT_TIMEOUT);
+    return this.fail(error);
   }
 }
 

@@ -2,9 +2,11 @@
 const { existsSync } = require('node:fs');
 const path = require('path');
 const { Worker } = require('worker_threads');
-const { app, BrowserWindow, ipcMain, clipboard, Menu, safeStorage } = require('electron');
+const { app, BrowserWindow, ipcMain, clipboard, Menu, safeStorage, shell } = require('electron');
 const { DeepSeekService } = require('./deepseekService');
 const { EasyTierManager } = require('./easytierManager');
+const { UpdateService, DEFAULT_REPO } = require('./updateService');
+const { discoverRoomOnLan } = require('../server/lanDiscovery');
 const { DEFAULT_PORT, formatRoomShareCode, normalizeBlinds, normalizeTurnTimeLimit } = require('../shared/protocol');
 
 const argv = process.argv.slice(1);
@@ -18,16 +20,36 @@ if (userDataArg) {
 let mainWindow = null;
 let room = null;
 let roomOperation = Promise.resolve();
+let connectionAttempt = 0;
 let quitting = false;
 let activeGtoWorker = null;
 let gtoSeq = 0;
 let deepSeekService = null;
+let updateService = null;
 const easyTierManager = new EasyTierManager({
   onStatus(status) {
-    const contents = mainWindow?.webContents;
-    if (contents && !contents.isDestroyed()) contents.send('holdlab:p2p-status', status);
+    sendToRenderer('holdlab:p2p-status', status);
   }
 });
+
+function sendToRenderer(channel, payload) {
+  const contents = mainWindow?.webContents;
+  if (contents && !contents.isDestroyed()) contents.send(channel, payload);
+}
+
+function getUpdateService() {
+  if (!updateService) {
+    updateService = new UpdateService({
+      currentVersion: app.getVersion(),
+      downloadDir: app.getPath('downloads'),
+      async launcher(filePath) {
+        const error = await shell.openPath(filePath);
+        if (error) throw new Error(error);
+      }
+    });
+  }
+  return updateService;
+}
 
 function getDeepSeekService() {
   if (!deepSeekService) {
@@ -98,6 +120,7 @@ function solvePostflopInWorker(input) {
 }
 
 async function stopRoom() {
+  ++connectionAttempt;
   const r = room;
   room = null;
   await easyTierManager.stop();
@@ -158,15 +181,51 @@ function registerIpc() {
     await stopRoom();
     return true;
   }));
-  ipcMain.handle('holdlab:p2p-connect-room', (_e, opts) => {
+  ipcMain.handle('holdlab:p2p-connect-room', async (_e, opts) => {
     if (quitting) throw new Error('程序正在退出');
-    return easyTierManager.startClient(opts || {});
+    const attempt = ++connectionAttempt;
+    const options = opts || {};
+    const { roomCode } = options;
+    const isCancelled = () => quitting || attempt !== connectionAttempt;
+    const cancelled = { ok: false, error: '跨网直连操作已取消' };
+    sendToRenderer('holdlab:p2p-status', { role: 'client', state: 'lan_search', roomCode });
+    const lan = await discoverRoomOnLan({ roomCode, timeoutMs: 800 });
+    if (isCancelled()) return cancelled;
+    if (lan.found) {
+      await easyTierManager.stop();
+      if (isCancelled()) return cancelled;
+      easyTierManager.updateStatus({ role: 'client', state: 'ready', mode: 'lan', roomCode: lan.roomCode });
+      return { ok: true, mode: 'lan', localUrl: lan.wsUrl, roomCode: lan.roomCode };
+    }
+    const result = await easyTierManager.startClient(options);
+    return { ...(isCancelled() ? cancelled : result), mode: 'p2p' };
   });
   ipcMain.handle('holdlab:p2p-stop', async () => {
+    ++connectionAttempt;
     await easyTierManager.stop();
     return true;
   });
   ipcMain.handle('holdlab:p2p-status', () => easyTierManager.getStatus());
+  ipcMain.handle('holdlab:get-app-version', () => app.getVersion());
+  ipcMain.handle('holdlab:check-update', () => getUpdateService().checkForUpdates());
+  ipcMain.handle('holdlab:download-update', (_e, opts) => getUpdateService().downloadUpdate({
+    ...opts,
+    onProgress: (progress) => sendToRenderer('holdlab:update-progress', progress)
+  }));
+  ipcMain.handle('holdlab:install-update', async (_e, filePath) => {
+    const result = await getUpdateService().installUpdate(filePath);
+    if (result.ok) setTimeout(() => app.quit(), 400);
+    return result;
+  });
+  ipcMain.handle('holdlab:open-external', async (_e, url) => {
+    if (typeof url !== 'string' || !URL.canParse(url)) return false;
+    const target = new URL(url);
+    const repoPath = `/${DEFAULT_REPO}`;
+    if (target.protocol !== 'https:' || target.host !== 'github.com' || target.username || target.password
+      || (target.pathname !== repoPath && !target.pathname.startsWith(`${repoPath}/`))) return false;
+    await shell.openExternal(target.href);
+    return true;
+  });
   ipcMain.handle('holdlab:copy-text', (_e, text) => {
     clipboard.writeText(String(text == null ? '' : text));
     return true;

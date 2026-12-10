@@ -4,6 +4,7 @@ const http = require('http');
 const { WebSocketServer, WebSocket } = require('ws');
 const protocol = require('../shared/protocol');
 const network = require('./network');
+const { LanDiscoveryResponder } = require('./lanDiscovery');
 
 const { ERROR_CODES, CLIENT_MSG, SERVER_MSG, DEFAULT_CONFIG, DEFAULT_PORT, AVATARS, AI_DIFFICULTIES } = protocol;
 const PORT_RETRIES = 10;
@@ -80,6 +81,7 @@ class RoomServer {
     this.sockets = new Set();
     this.httpServer = null;
     this.wss = null;
+    this.lanDiscovery = null;
     this.port = null;
     this.info = null;
     this.aiTimer = null;
@@ -156,6 +158,10 @@ class RoomServer {
       lanAddresses,
       localUrl: `ws://127.0.0.1:${this.port}`
     };
+    if (this.opts.disableLanDiscovery !== true) {
+      this.lanDiscovery = new LanDiscoveryResponder({ roomCode: this.roomCode, roomPort: this.port });
+      await this.lanDiscovery.start();
+    }
     return this.getInfo();
   }
 
@@ -197,8 +203,11 @@ class RoomServer {
     for (const p of this.players.values()) p.ws = null;
     const wss = this.wss;
     const server = this.httpServer;
+    const lanDiscovery = this.lanDiscovery;
     this.wss = null;
     this.httpServer = null;
+    this.lanDiscovery = null;
+    if (lanDiscovery) await lanDiscovery.stop();
     if (wss) await new Promise((resolve) => wss.close(() => resolve()));
     if (server) {
       if (typeof server.closeAllConnections === 'function') server.closeAllConnections();

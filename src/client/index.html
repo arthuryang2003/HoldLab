@@ -20,6 +20,8 @@
       <div class="lobby-identity">
         <span id="lobby-client-uid" title="系统自动分配，用于断线恢复进度；昵称可随时自由修改" aria-describedby="lobby-client-uid-hint">玩家 ID：—</span>
         <span id="lobby-client-uid-hint" hidden>系统自动分配，用于断线恢复进度；昵称可随时自由修改</span>
+        <span id="app-version-pill">v0.23.0</span>
+        <button type="button" class="btn small ghost" id="btn-check-update" aria-haspopup="dialog" aria-controls="update-modal">检查更新</button>
       </div>
     </header>
 
@@ -165,6 +167,22 @@
 
     <p id="lobby-error" class="lobby-error" role="alert"></p>
   </section>
+
+  <dialog id="update-modal" aria-labelledby="update-modal-title">
+    <h3 id="update-modal-title">检查版本更新</h3>
+    <p id="update-status" role="status"></p>
+    <div id="update-notes" tabindex="0" aria-label="更新说明" hidden></div>
+    <div id="update-progress-wrap" hidden>
+      <progress id="update-progress" max="100" value="0" aria-label="下载进度"></progress>
+      <span id="update-progress-text"></span>
+    </div>
+    <div class="modal-actions">
+      <button type="button" class="btn ghost" id="btn-update-github">前往 GitHub</button>
+      <button type="button" class="btn ghost" id="btn-update-close" autofocus>关闭</button>
+      <button type="button" class="btn gold-btn" id="btn-update-download" hidden>下载更新</button>
+      <button type="button" class="btn gold-btn" id="btn-update-install" hidden>立即安装并重启</button>
+    </div>
+  </dialog>
 
   <!-- ==================== 牌桌界面 ==================== -->
   <section id="table-screen" class="screen hidden">

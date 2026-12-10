@@ -174,6 +174,18 @@
     lobbyError: $('lobby-error'),
     joinStatus: $('join-status'),
     lobbyClientUid: $('lobby-client-uid'),
+    appVersionPill: $('app-version-pill'),
+    btnCheckUpdate: $('btn-check-update'),
+    updateModal: $('update-modal'),
+    updateStatus: $('update-status'),
+    updateNotes: $('update-notes'),
+    updateProgressWrap: $('update-progress-wrap'),
+    updateProgress: $('update-progress'),
+    updateProgressText: $('update-progress-text'),
+    btnUpdateDownload: $('btn-update-download'),
+    btnUpdateInstall: $('btn-update-install'),
+    btnUpdateGitHub: $('btn-update-github'),
+    btnUpdateClose: $('btn-update-close'),
 
     // AI quick start form
     formAi: $('form-ai'),
@@ -319,8 +331,10 @@
   const jarSlots = [];
   const DEFAULT_COACH_CARD_OPEN = { potOdds: false, gto: false, local: false, ai: false, odds: false };
   const P2P_PEERS_KEY = 'holdlab_p2p_peers';
-  const P2P_CONNECTING = '正在通过内置 P2P 打洞组网（首次约需 2–6 秒）…';
+  const LAN_SEARCHING = '正在搜索局域网房间…';
+  const LAN_JOINING = '已发现局域网房间，正在入座…';
   const P2P_JOINING = '直连通道已就绪，正在入座…';
+  const RELEASES_URL = 'https://github.com/arthuryang2003/HoldLab/releases';
   const CLIENT_UID_KEY = 'holdlab_client_uid';
   const clientUid = loadClientUid();
   const BETTING_PHASES = new Set([
@@ -338,6 +352,7 @@
     roomInfo: null,
     p2pStatus: null,
     conn: null,
+    roomLookup: null,
     welcome: null,
     view: null,
     pending: false,
@@ -411,6 +426,137 @@
     el.joinStatus.hidden = !message;
     el.joinStatus.textContent = message;
     for (const button of [el.btnJoin, el.btnCreate, el.btnAiStart]) button.disabled = Boolean(message);
+  }
+
+  function displayVersion(value) {
+    const version = typeof value === 'string' ? value.trim() : '';
+    return version ? `v${version.replace(/^v/i, '')}` : 'v0.23.0';
+  }
+
+  function bindUpdateControls() {
+    const bridge = window.holdlab;
+    let operation = null;
+    let asset = null;
+    let downloaded = null;
+    let releaseUrl = RELEASES_URL;
+
+    async function loadVersion() {
+      try {
+        el.appVersionPill.textContent = displayVersion(await bridge?.getAppVersion?.());
+      } catch (_) {
+        el.appVersionPill.textContent = displayVersion();
+      }
+    }
+
+    function isDownloaded() {
+      return asset && downloaded?.downloadUrl === asset.downloadUrl && downloaded.fileName === asset.fileName;
+    }
+
+    function renderActions() {
+      const readyToInstall = Boolean(isDownloaded());
+      el.btnUpdateDownload.hidden = !asset || readyToInstall;
+      el.btnUpdateDownload.disabled = Boolean(operation) || !bridge?.downloadUpdate;
+      el.btnUpdateInstall.hidden = !readyToInstall;
+      el.btnUpdateInstall.disabled = Boolean(operation) || !bridge?.installUpdate;
+      el.updateProgressWrap.hidden = operation !== 'download' && !readyToInstall;
+    }
+
+    function renderProgress({ received, percent }) {
+      if (Number.isFinite(percent)) {
+        const value = Math.max(0, Math.min(100, Math.round(percent)));
+        el.updateProgress.value = value;
+        el.updateProgressText.textContent = `${value}%`;
+      } else {
+        el.updateProgress.removeAttribute('value');
+        const mb = received / (1024 * 1024);
+        el.updateProgressText.textContent = mb > 0 ? `已下载 ${mb.toFixed(1)} MB` : '正在准备下载…';
+      }
+    }
+
+    el.btnCheckUpdate.addEventListener('click', async () => {
+      if (!el.updateModal.open) el.updateModal.showModal();
+      if (operation) return;
+      operation = 'check';
+      asset = null;
+      releaseUrl = RELEASES_URL;
+      el.updateStatus.textContent = '正在从 GitHub 检查最新版本…';
+      el.updateNotes.textContent = '';
+      el.updateNotes.hidden = true;
+      renderActions();
+      try {
+        if (!bridge?.checkUpdate) throw new Error('请在桌面客户端中检查更新');
+        const result = await bridge.checkUpdate();
+        releaseUrl = result?.htmlUrl || result?.releasesUrl || RELEASES_URL;
+        if (!result?.ok) throw new Error(result?.error || '检查更新失败');
+        if (!result.hasUpdate) {
+          el.updateStatus.textContent = '当前已是最新版本';
+          return;
+        }
+        const release = result.asset;
+        const downloadUrl = release?.downloadUrl || release?.browser_download_url;
+        if (downloadUrl) asset = { downloadUrl, fileName: release.fileName || release.name || 'HoldLab-Setup.exe' };
+        el.updateStatus.textContent = `发现新版本 ${displayVersion(result.latestVersion)}`;
+        const notes = typeof result.notes === 'string' ? result.notes.trim() : '';
+        el.updateNotes.textContent = notes;
+        el.updateNotes.hidden = !notes;
+        if (isDownloaded()) renderProgress({ percent: 100 });
+      } catch (error) {
+        el.updateStatus.textContent = error?.message || '检查更新失败';
+      } finally {
+        operation = null;
+        renderActions();
+      }
+    });
+
+    el.btnUpdateDownload.addEventListener('click', async () => {
+      if (operation || !asset || !bridge?.downloadUpdate) return;
+      operation = 'download';
+      el.updateStatus.textContent = '正在下载更新…';
+      renderProgress({ received: 0 });
+      renderActions();
+      try {
+        const result = await bridge.downloadUpdate(asset);
+        if (!result?.ok || !result.filePath) throw new Error(result?.error || '下载更新失败');
+        downloaded = { ...asset, filePath: result.filePath };
+        renderProgress({ percent: 100 });
+        el.updateStatus.textContent = '更新已下载，可以安装';
+      } catch (error) {
+        el.updateStatus.textContent = error?.message || '下载更新失败';
+      } finally {
+        operation = null;
+        renderActions();
+      }
+    });
+
+    el.btnUpdateInstall.addEventListener('click', async () => {
+      if (operation || !isDownloaded() || !bridge?.installUpdate) return;
+      operation = 'install';
+      el.updateStatus.textContent = '正在启动安装程序…';
+      renderActions();
+      try {
+        const result = await bridge.installUpdate(downloaded.filePath);
+        if (!result?.ok) throw new Error(result?.error || '启动安装程序失败');
+      } catch (error) {
+        el.updateStatus.textContent = error?.message || '启动安装程序失败';
+        operation = null;
+        renderActions();
+      }
+    });
+
+    el.btnUpdateGitHub.disabled = !bridge?.openExternal;
+    el.btnUpdateGitHub.addEventListener('click', async () => {
+      try {
+        if (await bridge.openExternal(releaseUrl) === false) throw new Error('无法打开 GitHub 发布页');
+      } catch (error) {
+        el.updateStatus.textContent = error?.message || '无法打开 GitHub 发布页';
+      }
+    });
+    el.btnUpdateClose.addEventListener('click', () => el.updateModal.close());
+    const unsubscribe = bridge?.onUpdateProgress?.((progress) => {
+      if (operation === 'download') renderProgress(progress);
+    });
+    if (unsubscribe) window.addEventListener('unload', unsubscribe, { once: true });
+    loadVersion();
   }
 
   function showToast(message, durationMs) {
@@ -965,8 +1111,10 @@
       text = '连接已断开';
     } else if (!state.welcome) {
       text = '连接中';
-    } else if (state.conn?.p2p) {
+    } else if (state.conn?.p2p && state.conn.transportMode !== 'lan') {
       text = '跨网直连';
+    } else if (state.isHost && state.roomInfo?.enableP2p === false) {
+      text = '仅局域网（同网输房间号加入）';
     } else if (state.isHost && hostP2p) {
       const live = state.p2pStatus;
       const status = live?.role === 'host' && live.roomCode === state.roomInfo.roomCode ? live : hostP2p;
@@ -2478,7 +2626,7 @@
     stopP2p();
     state.pending = false;
     if (state.welcome) {
-      setConnectionStatus('跨网直连失败', true, 'disconnected');
+      setConnectionStatus('房间连接失败', true, 'disconnected');
       showToast(message);
       renderTable();
     } else {
@@ -2490,20 +2638,44 @@
     }
   }
 
+  function setRoomLookupStatus(message, reconnecting) {
+    if (reconnecting) setConnectionStatus(message, false, '');
+    else setJoinStatus(message);
+  }
+
+  function showRoomLookupProgress(status) {
+    const conn = state.roomLookup;
+    if (!conn || conn !== state.conn || status?.role !== 'client' || status.roomCode !== conn.p2p.roomCode) return;
+    let message;
+    if (status.state === 'lan_search') {
+      message = LAN_SEARCHING;
+    } else if (status.state === 'starting') {
+      message = status.connectedPeers > 0
+        ? `已接入 ${status.connectedPeers} 个组网节点，正在连接房主…`
+        : '局域网未发现，正在连接公共组网节点…';
+    } else if (status.state === 'ready') {
+      message = status.mode === 'lan' ? LAN_JOINING : P2P_JOINING;
+    }
+    if (message) setRoomLookupStatus(message, Boolean(state.welcome));
+  }
+
   async function connectP2p(conn, reconnecting = false) {
     state.conn = conn;
-    if (reconnecting) setConnectionStatus(P2P_CONNECTING, false, '');
-    else setJoinStatus(P2P_CONNECTING);
+    state.roomLookup = conn;
+    setRoomLookupStatus(LAN_SEARCHING, reconnecting);
 
     try {
       if (!window.holdlab?.p2pConnectRoom) throw new Error('请在桌面客户端中使用内置跨网直连');
       const result = await window.holdlab.p2pConnectRoom(conn.p2p);
       if (state.conn !== conn) return;
-      if (!result?.ok || !result.localUrl) throw new Error(result?.error || '跨网直连失败');
-      if (!reconnecting) setJoinStatus(P2P_JOINING);
+      if (!result?.ok || !result.localUrl) throw new Error(result?.error || '房间连接失败');
+      conn.transportMode = result.mode === 'lan' ? 'lan' : 'p2p';
+      setRoomLookupStatus(conn.transportMode === 'lan' ? LAN_JOINING : P2P_JOINING, reconnecting);
       connectWs({ ...conn, wsUrl: result.localUrl });
     } catch (err) {
-      if (state.conn === conn) failP2pConnection(err?.message || '跨网直连失败');
+      if (state.conn === conn) failP2pConnection(err?.message || '房间连接失败');
+    } finally {
+      if (state.roomLookup === conn) state.roomLookup = null;
     }
   }
 
@@ -2513,7 +2685,8 @@
     state.closingIntentionally = false;
     state.mode = 'online';
     state.pending = true;
-    setConnectionStatus(conn.p2p ? P2P_JOINING : '连接中…', false, '');
+    const connectionText = conn.transportMode === 'lan' ? LAN_JOINING : conn.p2p ? P2P_JOINING : '连接中…';
+    setConnectionStatus(connectionText, false, '');
 
     let ws;
     try {
@@ -2521,7 +2694,7 @@
     } catch (err) {
       state.pending = false;
       if (conn.p2p) {
-        failP2pConnection('无法建立房间连接，请重试跨网直连');
+        failP2pConnection('无法建立房间连接，请重试');
       } else if (!state.welcome) {
         state.mode = 'lobby';
         showScreen('lobby');
@@ -2638,7 +2811,7 @@
       if (state.closingIntentionally || state.mode !== 'online') return;
 
       if (awaitingP2pWelcome) {
-        failP2pConnection('跨网直连已断开，请确认房主仍在开桌');
+        failP2pConnection('房间连接已断开，请确认房主仍在开桌');
       } else if (!state.welcome) {
         state.mode = 'lobby';
         showScreen('lobby');
@@ -2711,7 +2884,7 @@
         autoStart: true
       });
       state.isHost = true;
-      state.roomInfo = info;
+      state.roomInfo = { ...info, enableP2p: false };
       state.welcome = null;
       state.view = null;
       state.lastTurnKey = null;
@@ -2757,6 +2930,7 @@
     }
 
     if (el.btnCreate) el.btnCreate.disabled = true;
+    const enableP2p = el.createEnableP2p.checked;
     try {
       const info = await window.holdlab.createRoom({
         ...blinds,
@@ -2765,12 +2939,12 @@
         maxSeats,
         dealerAvatar,
         allowCoach: el.createAllowCoach.checked,
-        enableP2p: el.createEnableP2p.checked,
+        enableP2p,
         p2pPeers: el.createP2pPeers.value.trim(),
         autoStart: false
       });
       state.isHost = true;
-      state.roomInfo = info;
+      state.roomInfo = { ...info, enableP2p };
       state.welcome = null;
       state.view = null;
       state.lastTurnKey = null;
@@ -2864,6 +3038,7 @@
     state.isHost = false;
     state.roomInfo = null;
     state.conn = null;
+    state.roomLookup = null;
     state.welcome = null;
     state.view = null;
     state.pending = false;
@@ -2889,9 +3064,11 @@
 
   // ------------------------------------------------------------------ bind DOM
   initLobbyControls();
+  bindUpdateControls();
   bindNetworkSetting(P2P_PEERS_KEY, el.createP2pPeers, el.joinP2pPeers);
   const unsubscribeP2pStatus = window.holdlab?.onP2pStatus?.((status) => {
     state.p2pStatus = status;
+    showRoomLookupProgress(status);
     if (state.mode === 'online') renderNetworkMode();
   });
   if (unsubscribeP2pStatus) window.addEventListener('unload', unsubscribeP2pStatus, { once: true });

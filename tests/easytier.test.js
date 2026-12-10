@@ -49,7 +49,7 @@ test('offline peer discovery prioritizes custom peers and deduplicates defaults'
   const defaultPeer = DEFAULT_PUBLIC_PEERS[0];
   const customPeers = [customPeer, defaultPeer, customPeer, 'https://example.invalid'];
   const options = { customPeers, skipRemoteFetch: true };
-  assert.deepEqual(await discoverPublicPeers(options), [...new Set([customPeer, ...DEFAULT_PUBLIC_PEERS])].slice(0, 6));
+  assert.deepEqual(await discoverPublicPeers(options), [customPeer, ...DEFAULT_PUBLIC_PEERS]);
   assert.deepEqual(await discoverPublicPeers({ ...options, exclusiveCustom: true }), [customPeer, defaultPeer]);
 });
 
