@@ -1376,9 +1376,14 @@
     return { badge, conclusion, body };
   }
 
+  function formatCoachActionLabel(text) {
+    return String(text || '').replace(/\s*[（(][^）)]*[）)]\s*$/u, '').trim();
+  }
+
   function updateCoachCard(card, badge, conclusion) {
     card.badge.textContent = badge || '';
     card.badge.hidden = !badge;
+    card.conclusion.classList.remove('coach-action-pill');
     card.conclusion.textContent = conclusion || '';
     clearChildren(card.body);
     return card.body;
@@ -1391,11 +1396,12 @@
     const primary = actions.reduce((best, action) => (
       !best || (coachActionFrequency(action) ?? -1) > (coachActionFrequency(best) ?? -1) ? action : best
     ), null);
-    const frequency = primary && coachActionFrequency(primary);
-    const conclusion = primary
-      ? `${primary.label}${frequency == null ? '' : ` ${coachPercent(frequency)}`}`
-      : { pending: '求解中…', multiway: '多人池', error: '求解失败', idle: '等待行动' }[gto?.status] || '暂无匹配';
+    const primaryAction = primary ? formatCoachActionLabel(primary.label) : '';
+    const conclusion = primaryAction
+      || { pending: '求解中…', multiway: '多人池', error: '求解失败', idle: '等待行动' }[gto?.status]
+      || '暂无匹配';
     const body = updateCoachCard(card, gto?.spotLabel, conclusion);
+    card.conclusion.classList.toggle('coach-action-pill', Boolean(primaryAction));
     for (const action of actions) {
       const pct = coachActionFrequency(action);
       const row = createEl('div', 'coach-action');
@@ -1413,7 +1419,7 @@
   }
 
   function renderLocalStrategyCard(strategy) {
-    const action = strategy?.primaryAction?.label;
+    const action = strategy?.primaryAction?.label ? formatCoachActionLabel(strategy.primaryAction.label) : '';
     const card = state.coachCards.local;
     const body = updateCoachCard(card, '', action || '暂无建议');
     card.conclusion.classList.toggle('coach-action-pill', Boolean(action));
@@ -1528,11 +1534,15 @@
 
   function renderCoachOddsCard(view) {
     const { handOdds, draws, combinedDraws } = view.coach;
-    const achieved = (handOdds || []).find((h) => h.achieved);
+    const achievedIndex = (handOdds || []).findIndex((h) => h.achieved);
+    const achieved = achievedIndex >= 0 ? handOdds[achievedIndex] : null;
     const isRiver = view.phase === 'river' || (view.board?.length || 0) >= 5;
     let conclusion = '';
     if (isRiver) {
       conclusion = achieved ? `已成${achieved.label}` : '高牌';
+    } else if (achievedIndex >= 0) {
+      const improvePct = Math.min(100, handOdds.slice(0, achievedIndex).reduce((sum, item) => sum + (Number(item.riverPct) || 0), 0));
+      conclusion = `到河牌变大：${coachPercent(improvePct)}`;
     } else if (handOdds?.length) {
       const totalRiverPct = Math.min(100, handOdds.reduce((sum, item) => sum + (Number(item.riverPct) || 0), 0));
       conclusion = `到河牌：${coachPercent(totalRiverPct)}`;
@@ -1614,8 +1624,10 @@
     const result = analysis?.result;
     const configured = config?.enabled && config.hasApiKey;
     const prompt = config?.enabled ? '请配置 API Key' : '请开启 AI 教练';
-    const conclusion = configured ? result?.recommendedAction || (analysis?.pending ? '分析中…' : analysis?.error ? '分析失败' : '待分析') : prompt;
+    const aiAction = configured && result?.recommendedAction ? formatCoachActionLabel(result.recommendedAction) : '';
+    const conclusion = aiAction || (configured ? (analysis?.pending ? '分析中…' : analysis?.error ? '分析失败' : '待分析') : prompt);
     const body = updateCoachCard(card, mode, conclusion);
+    card.conclusion.classList.toggle('coach-action-pill', Boolean(aiAction));
     if (!configured) {
       const button = createEl('button', 'btn small ghost', '配置 AI 教练');
       button.type = 'button';
@@ -1636,7 +1648,7 @@
     toolbar.append(button, status);
     body.append(toolbar);
     if (!result) return;
-    if (result.recommendedAction) body.append(createEl('strong', 'coach-action-pill', result.recommendedAction));
+    if (aiAction) body.append(createEl('strong', 'coach-action-pill', aiAction));
     if (result.consensus) body.append(createEl('span', 'coach-badge', result.consensus));
     addCoachText(body, 'GTO 与本土实战', result.gtoVsLocal);
     addCoachText(body, '综合理由', result.rationale);
