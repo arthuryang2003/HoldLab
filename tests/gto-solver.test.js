@@ -336,6 +336,22 @@ test('Postflop multi-way pot (3+ players) solves with multiway DCFR+ within 1.5s
   assertActionsValid(res4, mwRiverAir.legalActions);
   const foldFreq = res4.actions.find((a) => a.actionType === 'fold')?.freqPct || 0;
   assert.ok(foldFreq >= 50, `Air facing river bet in 4-way pot should fold >= 50%, got ${foldFreq}%`);
+
+  // 8-player full-ring postflop pot
+  const mw8Flop = makePostflopView({
+    phase: 'flop',
+    board: ['As', 'Ks', '2d'],
+    heroCards: ['Ah', 'Ad'],
+    pot: 400,
+    currentBet: 0,
+    numActive: 8
+  });
+  const res8 = solvePostflopGto(mw8Flop);
+  assert.equal(res8.matched, true);
+  assert.equal(res8.activeCount, 8);
+  assert.match(res8.spotLabel, /8人池/);
+  assert.ok(res8.solveMs < 1500, `8-way flop solveMs ${res8.solveMs}ms should be < 1500ms`);
+  assertActionsValid(res8, mw8Flop.legalActions);
 });
 
 test('gtoWorker.js runs in worker_threads and returns DCFR+ solution', async () => {

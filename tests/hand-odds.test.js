@@ -148,3 +148,21 @@ test('analyzeDraws identifies gutshot, double gutshot, and ignores board-only dr
   const boardOnlyFlush = analyzeDraws(['As', 'Kd'], ['Qh', 'Jh', '4h', '2h']);
   assert.equal(boardOnlyFlush.draws.find((d) => d.id === 'flush_draw'), undefined);
 });
+
+test('board-only pairs/two-pairs/trips/quads do not count as hero made pair/two-pair when hole cards are just kickers', () => {
+  const { bestHandUsingHole } = require('../src/engine/handOdds');
+  // Board has 7-7 and 7-7-2-2 while AK only acts as kicker -> 0 (HIGH_CARD)
+  assert.equal(bestHandUsingHole(['As', 'Kd'], ['7c', '7h', '2s']), 0);
+  assert.equal(bestHandUsingHole(['As', 'Kd'], ['7c', '7h', '2s', '2d', '9c']), 0);
+  assert.equal(bestHandUsingHole(['As', 'Kd'], ['7c', '7h', '7s', '2d', '9c']), 0);
+
+  // When hero pairs K on board 7c 7h Ks -> counts as two pair (2)
+  assert.equal(bestHandUsingHole(['As', 'Kd'], ['7c', '7h', 'Ks']), 2);
+
+  // AKo preflop realistic made-pair / total river odds (not inflated by board pairs)
+  const ako = analyzeHandOdds(['As', 'Kd'], []);
+  const onePair = ako.find((e) => e.id === 'one_pair');
+  assert.ok(onePair.nextStreetPct > 25 && onePair.nextStreetPct < 32, `AKo flop one-pair should be ~29%, got ${onePair.nextStreetPct}`);
+  const totalRiver = ako.reduce((sum, e) => sum + e.riverPct, 0);
+  assert.ok(totalRiver > 45 && totalRiver < 56, `AKo total river made-hand pct should be ~49%, got ${totalRiver}`);
+});

@@ -97,7 +97,7 @@ function parseCards(holes, board = []) {
   return { holeIds, boardIds, seen };
 }
 
-function eval5Cat(c0, c1, c2, c3, c4) {
+function eval5Cat(c0, c1, c2, c3, c4, holeRankMask) {
   const s0 = CARD_SUIT[c0];
   const isFlush =
     s0 === CARD_SUIT[c1] &&
@@ -111,7 +111,12 @@ function eval5Cat(c0, c1, c2, c3, c4) {
   const r3 = CARD_RANK[c3];
   const r4 = CARD_RANK[c4];
 
-  const mask = (1 << r0) | (1 << r1) | (1 << r2) | (1 << r3) | (1 << r4);
+  const m0 = 1 << r0;
+  const m1 = 1 << r1;
+  const m2 = 1 << r2;
+  const m3 = 1 << r3;
+  const m4 = 1 << r4;
+  const mask = m0 | m1 | m2 | m3 | m4;
 
   if (isFlush) {
     const st = STRAIGHT_TABLE[mask];
@@ -124,6 +129,16 @@ function eval5Cat(c0, c1, c2, c3, c4) {
 
   const unique = POPCOUNT_TABLE[mask];
   if (unique === 5) return CAT.HIGH_CARD;
+
+  const dup2 = m0 & m1;
+  const s2 = m0 | m1;
+  const dup3 = dup2 | (s2 & m2);
+  const s3 = s2 | m2;
+  const dup4 = dup3 | (s3 & m3);
+  const s4 = s3 | m3;
+  const dupMask = dup4 | (s4 & m4);
+
+  if ((dupMask & holeRankMask) === 0) return CAT.HIGH_CARD;
   if (unique === 4) return CAT.ONE_PAIR;
 
   const eq =
@@ -146,42 +161,44 @@ function eval5Cat(c0, c1, c2, c3, c4) {
 }
 
 function best6UsingHole(h0, h1, b0, b1, b2, b3) {
+  const holeRankMask = (1 << CARD_RANK[h0]) | (1 << CARD_RANK[h1]);
   let best = 0;
   let c;
-  if ((c = eval5Cat(h0, h1, b0, b1, b2)) > best) best = c;
-  if ((c = eval5Cat(h0, h1, b0, b1, b3)) > best) best = c;
-  if ((c = eval5Cat(h0, h1, b0, b2, b3)) > best) best = c;
-  if ((c = eval5Cat(h0, h1, b1, b2, b3)) > best) best = c;
-  if ((c = eval5Cat(h0, b0, b1, b2, b3)) > best) best = c;
-  if ((c = eval5Cat(h1, b0, b1, b2, b3)) > best) best = c;
+  if ((c = eval5Cat(h0, h1, b0, b1, b2, holeRankMask)) > best) best = c;
+  if ((c = eval5Cat(h0, h1, b0, b1, b3, holeRankMask)) > best) best = c;
+  if ((c = eval5Cat(h0, h1, b0, b2, b3, holeRankMask)) > best) best = c;
+  if ((c = eval5Cat(h0, h1, b1, b2, b3, holeRankMask)) > best) best = c;
+  if ((c = eval5Cat(h0, b0, b1, b2, b3, holeRankMask)) > best) best = c;
+  if ((c = eval5Cat(h1, b0, b1, b2, b3, holeRankMask)) > best) best = c;
   return best;
 }
 
 function best7UsingHole(h0, h1, b0, b1, b2, b3, b4) {
+  const holeRankMask = (1 << CARD_RANK[h0]) | (1 << CARD_RANK[h1]);
   let best = 0;
   let c;
-  if ((c = eval5Cat(h0, h1, b0, b1, b2)) > best) best = c;
-  if ((c = eval5Cat(h0, h1, b0, b1, b3)) > best) best = c;
-  if ((c = eval5Cat(h0, h1, b0, b1, b4)) > best) best = c;
-  if ((c = eval5Cat(h0, h1, b0, b2, b3)) > best) best = c;
-  if ((c = eval5Cat(h0, h1, b0, b2, b4)) > best) best = c;
-  if ((c = eval5Cat(h0, h1, b0, b3, b4)) > best) best = c;
-  if ((c = eval5Cat(h0, h1, b1, b2, b3)) > best) best = c;
-  if ((c = eval5Cat(h0, h1, b1, b2, b4)) > best) best = c;
-  if ((c = eval5Cat(h0, h1, b1, b3, b4)) > best) best = c;
-  if ((c = eval5Cat(h0, h1, b2, b3, b4)) > best) best = c;
+  if ((c = eval5Cat(h0, h1, b0, b1, b2, holeRankMask)) > best) best = c;
+  if ((c = eval5Cat(h0, h1, b0, b1, b3, holeRankMask)) > best) best = c;
+  if ((c = eval5Cat(h0, h1, b0, b1, b4, holeRankMask)) > best) best = c;
+  if ((c = eval5Cat(h0, h1, b0, b2, b3, holeRankMask)) > best) best = c;
+  if ((c = eval5Cat(h0, h1, b0, b2, b4, holeRankMask)) > best) best = c;
+  if ((c = eval5Cat(h0, h1, b0, b3, b4, holeRankMask)) > best) best = c;
+  if ((c = eval5Cat(h0, h1, b1, b2, b3, holeRankMask)) > best) best = c;
+  if ((c = eval5Cat(h0, h1, b1, b2, b4, holeRankMask)) > best) best = c;
+  if ((c = eval5Cat(h0, h1, b1, b3, b4, holeRankMask)) > best) best = c;
+  if ((c = eval5Cat(h0, h1, b2, b3, b4, holeRankMask)) > best) best = c;
 
-  if ((c = eval5Cat(h0, b0, b1, b2, b3)) > best) best = c;
-  if ((c = eval5Cat(h0, b0, b1, b2, b4)) > best) best = c;
-  if ((c = eval5Cat(h0, b0, b1, b3, b4)) > best) best = c;
-  if ((c = eval5Cat(h0, b0, b2, b3, b4)) > best) best = c;
-  if ((c = eval5Cat(h0, b1, b2, b3, b4)) > best) best = c;
+  if ((c = eval5Cat(h0, b0, b1, b2, b3, holeRankMask)) > best) best = c;
+  if ((c = eval5Cat(h0, b0, b1, b2, b4, holeRankMask)) > best) best = c;
+  if ((c = eval5Cat(h0, b0, b1, b3, b4, holeRankMask)) > best) best = c;
+  if ((c = eval5Cat(h0, b0, b2, b3, b4, holeRankMask)) > best) best = c;
+  if ((c = eval5Cat(h0, b1, b2, b3, b4, holeRankMask)) > best) best = c;
 
-  if ((c = eval5Cat(h1, b0, b1, b2, b3)) > best) best = c;
-  if ((c = eval5Cat(h1, b0, b1, b2, b4)) > best) best = c;
-  if ((c = eval5Cat(h1, b0, b1, b3, b4)) > best) best = c;
-  if ((c = eval5Cat(h1, b0, b2, b3, b4)) > best) best = c;
-  if ((c = eval5Cat(h1, b1, b2, b3, b4)) > best) best = c;
+  if ((c = eval5Cat(h1, b0, b1, b2, b3, holeRankMask)) > best) best = c;
+  if ((c = eval5Cat(h1, b0, b1, b2, b4, holeRankMask)) > best) best = c;
+  if ((c = eval5Cat(h1, b0, b1, b3, b4, holeRankMask)) > best) best = c;
+  if ((c = eval5Cat(h1, b0, b2, b3, b4, holeRankMask)) > best) best = c;
+  if ((c = eval5Cat(h1, b1, b2, b3, b4, holeRankMask)) > best) best = c;
 
   return best;
 }
@@ -189,8 +206,9 @@ function best7UsingHole(h0, h1, b0, b1, b2, b3, b4) {
 function bestHandUsingHole(holes, board) {
   const { holeIds, boardIds } = parseCards(holes, board);
   const [h0, h1] = holeIds;
+  const holeRankMask = (1 << CARD_RANK[h0]) | (1 << CARD_RANK[h1]);
   if (boardIds.length === 3) {
-    return eval5Cat(h0, h1, boardIds[0], boardIds[1], boardIds[2]);
+    return eval5Cat(h0, h1, boardIds[0], boardIds[1], boardIds[2], holeRankMask);
   }
   if (boardIds.length === 4) {
     return best6UsingHole(h0, h1, boardIds[0], boardIds[1], boardIds[2], boardIds[3]);
@@ -270,7 +288,8 @@ function analyzeHandOdds(holes, board = []) {
   // Flop
   if (boardIds.length === 3) {
     const [b0, b1, b2] = boardIds;
-    const currentCat = eval5Cat(h0, h1, b0, b1, b2);
+    const holeRankMask = (1 << CARD_RANK[h0]) | (1 << CARD_RANK[h1]);
+    const currentCat = eval5Cat(h0, h1, b0, b1, b2, holeRankMask);
     const rem = remainingCards(seen);
     const nextStreetTotal = rem.length; // 47
     const riverTotal = (nextStreetTotal * (nextStreetTotal - 1)) / 2; // 1081

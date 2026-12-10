@@ -60,7 +60,7 @@ for (let low = 0; low <= 8; low++) {
   STRAIGHT_TABLE[mask] = low === 8 ? 2 : 1;
 }
 
-function eval5Cat(c0, c1, c2, c3, c4) {
+function eval5Cat(c0, c1, c2, c3, c4, holeRankMask) {
   const s0 = CARD_SUIT[c0];
   const isFlush =
     s0 === CARD_SUIT[c1] &&
@@ -74,7 +74,12 @@ function eval5Cat(c0, c1, c2, c3, c4) {
   const r3 = CARD_RANK[c3];
   const r4 = CARD_RANK[c4];
 
-  const mask = (1 << r0) | (1 << r1) | (1 << r2) | (1 << r3) | (1 << r4);
+  const m0 = 1 << r0;
+  const m1 = 1 << r1;
+  const m2 = 1 << r2;
+  const m3 = 1 << r3;
+  const m4 = 1 << r4;
+  const mask = m0 | m1 | m2 | m3 | m4;
 
   if (isFlush) {
     const st = STRAIGHT_TABLE[mask];
@@ -87,6 +92,16 @@ function eval5Cat(c0, c1, c2, c3, c4) {
 
   const unique = POPCOUNT_TABLE[mask];
   if (unique === 5) return CAT.HIGH_CARD;
+
+  const dup2 = m0 & m1;
+  const s2 = m0 | m1;
+  const dup3 = dup2 | (s2 & m2);
+  const s3 = s2 | m2;
+  const dup4 = dup3 | (s3 & m3);
+  const s4 = s3 | m3;
+  const dupMask = dup4 | (s4 & m4);
+
+  if ((dupMask & holeRankMask) === 0) return CAT.HIGH_CARD;
   if (unique === 4) return CAT.ONE_PAIR;
 
   const eq =
@@ -110,34 +125,35 @@ function eval5Cat(c0, c1, c2, c3, c4) {
 
 // Best category among the 20 five-card combos that use at least 1 hole card (h0, h1) + 5 board cards
 function best7UsingHole(h0, h1, b0, b1, b2, b3, b4) {
+  const holeRankMask = (1 << CARD_RANK[h0]) | (1 << CARD_RANK[h1]);
   let best = 0;
   let c;
 
   // Both h0, h1 + 3 of 5 board (10 combos)
-  if ((c = eval5Cat(h0, h1, b0, b1, b2)) > best) best = c;
-  if ((c = eval5Cat(h0, h1, b0, b1, b3)) > best) best = c;
-  if ((c = eval5Cat(h0, h1, b0, b1, b4)) > best) best = c;
-  if ((c = eval5Cat(h0, h1, b0, b2, b3)) > best) best = c;
-  if ((c = eval5Cat(h0, h1, b0, b2, b4)) > best) best = c;
-  if ((c = eval5Cat(h0, h1, b0, b3, b4)) > best) best = c;
-  if ((c = eval5Cat(h0, h1, b1, b2, b3)) > best) best = c;
-  if ((c = eval5Cat(h0, h1, b1, b2, b4)) > best) best = c;
-  if ((c = eval5Cat(h0, h1, b1, b3, b4)) > best) best = c;
-  if ((c = eval5Cat(h0, h1, b2, b3, b4)) > best) best = c;
+  if ((c = eval5Cat(h0, h1, b0, b1, b2, holeRankMask)) > best) best = c;
+  if ((c = eval5Cat(h0, h1, b0, b1, b3, holeRankMask)) > best) best = c;
+  if ((c = eval5Cat(h0, h1, b0, b1, b4, holeRankMask)) > best) best = c;
+  if ((c = eval5Cat(h0, h1, b0, b2, b3, holeRankMask)) > best) best = c;
+  if ((c = eval5Cat(h0, h1, b0, b2, b4, holeRankMask)) > best) best = c;
+  if ((c = eval5Cat(h0, h1, b0, b3, b4, holeRankMask)) > best) best = c;
+  if ((c = eval5Cat(h0, h1, b1, b2, b3, holeRankMask)) > best) best = c;
+  if ((c = eval5Cat(h0, h1, b1, b2, b4, holeRankMask)) > best) best = c;
+  if ((c = eval5Cat(h0, h1, b1, b3, b4, holeRankMask)) > best) best = c;
+  if ((c = eval5Cat(h0, h1, b2, b3, b4, holeRankMask)) > best) best = c;
 
   // Only h0 + 4 of 5 board (5 combos)
-  if ((c = eval5Cat(h0, b0, b1, b2, b3)) > best) best = c;
-  if ((c = eval5Cat(h0, b0, b1, b2, b4)) > best) best = c;
-  if ((c = eval5Cat(h0, b0, b1, b3, b4)) > best) best = c;
-  if ((c = eval5Cat(h0, b0, b2, b3, b4)) > best) best = c;
-  if ((c = eval5Cat(h0, b1, b2, b3, b4)) > best) best = c;
+  if ((c = eval5Cat(h0, b0, b1, b2, b3, holeRankMask)) > best) best = c;
+  if ((c = eval5Cat(h0, b0, b1, b2, b4, holeRankMask)) > best) best = c;
+  if ((c = eval5Cat(h0, b0, b1, b3, b4, holeRankMask)) > best) best = c;
+  if ((c = eval5Cat(h0, b0, b2, b3, b4, holeRankMask)) > best) best = c;
+  if ((c = eval5Cat(h0, b1, b2, b3, b4, holeRankMask)) > best) best = c;
 
   // Only h1 + 4 of 5 board (5 combos)
-  if ((c = eval5Cat(h1, b0, b1, b2, b3)) > best) best = c;
-  if ((c = eval5Cat(h1, b0, b1, b2, b4)) > best) best = c;
-  if ((c = eval5Cat(h1, b0, b1, b3, b4)) > best) best = c;
-  if ((c = eval5Cat(h1, b0, b2, b3, b4)) > best) best = c;
-  if ((c = eval5Cat(h1, b1, b2, b3, b4)) > best) best = c;
+  if ((c = eval5Cat(h1, b0, b1, b2, b3, holeRankMask)) > best) best = c;
+  if ((c = eval5Cat(h1, b0, b1, b2, b4, holeRankMask)) > best) best = c;
+  if ((c = eval5Cat(h1, b0, b1, b3, b4, holeRankMask)) > best) best = c;
+  if ((c = eval5Cat(h1, b0, b2, b3, b4, holeRankMask)) > best) best = c;
+  if ((c = eval5Cat(h1, b1, b2, b3, b4, holeRankMask)) > best) best = c;
 
   return best;
 }
@@ -215,6 +231,7 @@ function main() {
     }
 
     // 1. Exact Flop enumeration: C(50, 3) = 19,600
+    const holeRankMask = (1 << CARD_RANK[h0]) | (1 << CARD_RANK[h1]);
     const flopCounts = new Int32Array(10);
     for (let i = 0; i < 48; i++) {
       const b0 = rem[i];
@@ -222,7 +239,7 @@ function main() {
         const b1 = rem[j];
         for (let k = j + 1; k < 50; k++) {
           const b2 = rem[k];
-          flopCounts[eval5Cat(h0, h1, b0, b1, b2)]++;
+          flopCounts[eval5Cat(h0, h1, b0, b1, b2, holeRankMask)]++;
         }
       }
     }

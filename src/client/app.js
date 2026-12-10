@@ -229,8 +229,6 @@
     aiKeyHint: $('ai-key-hint'),
     aiClearKey: $('btn-ai-clear-key'),
     aiAutoAnalyze: $('ai-auto-analyze'),
-    aiBaseUrl: $('ai-base-url'),
-    aiCustomModel: $('ai-custom-model'),
     aiSettingsCancel: $('btn-ai-settings-cancel'),
     aiSettingsSave: $('btn-ai-settings-save'),
     aiTest: $('btn-ai-test'),
@@ -1511,7 +1509,7 @@
     if (!card) return;
     const odds = view?.coach?.potOdds;
     const conclusion = odds
-      ? `${odds.ratioText} · 需 ${odds.requiredEquityDisplay}`
+      ? `${odds.ratioText} 需 ${odds.requiredEquityDisplay} 胜率`
       : view?.legalActions?.canCheck ? '可免费过牌' : '无需补注';
     const body = updateCoachCard(card, '', conclusion);
     if (odds?.explanation) {
@@ -1525,15 +1523,16 @@
 
   function renderCoachOddsCard(view) {
     const { handOdds, draws, combinedDraws } = view.coach;
-    const outs = combinedDraws?.outsCount ?? draws?.[0]?.outsCount;
     const achieved = (handOdds || []).find((h) => h.achieved);
-    const conclusion = outs
-      ? `${outs} 张补牌`
-      : achieved ? `已成${achieved.label}` : '';
-    const body = updateCoachCard(cardOrOdds(), '', conclusion);
-    function cardOrOdds() {
-      return state.coachCards.odds;
+    const isRiver = view.phase === 'river' || (view.board?.length || 0) >= 5;
+    let conclusion = '';
+    if (isRiver) {
+      conclusion = achieved ? `已成${achieved.label}` : '高牌';
+    } else if (handOdds?.length) {
+      const totalRiverPct = Math.min(100, handOdds.reduce((sum, item) => sum + (Number(item.riverPct) || 0), 0));
+      conclusion = `到河牌：${coachPercent(totalRiverPct)}`;
     }
+    const body = updateCoachCard(state.coachCards.odds, '', conclusion);
     const columns = coachProbabilityColumns(view);
     if (draws?.length >= 2 && combinedDraws?.outsCount > 0) {
       renderCoachDraws(body, [{ ...combinedDraws, label: '合计听牌（去重）' }], columns);
@@ -1695,7 +1694,7 @@
         if (createCards) {
           clearChildren(el.coachContent);
           state.coachCards = {
-            potOdds: createCoachCard('potOdds', '底池赔率与胜率'),
+            potOdds: createCoachCard('potOdds', '底池赔率'),
             gto: createCoachCard('gto', 'GTO 基准'),
             local: createCoachCard('local', '本土实战'),
             ai: createCoachCard('ai', 'AI 教练'),
@@ -1758,8 +1757,6 @@
     refreshAiKeyHint();
     el.aiSettingsForm.elements.namedItem('ai-mode').value = config.mode;
     el.aiAutoAnalyze.checked = config.autoAnalyze;
-    el.aiBaseUrl.value = config.baseUrl || 'https://api.deepseek.com';
-    el.aiCustomModel.value = config.customModel || '';
   }
 
   function setAiSettingsBusy(busy, status = '', statusKind = '') {
@@ -1798,9 +1795,7 @@
     const patch = {
       enabled: el.aiEnabled.checked,
       mode: el.aiSettingsForm.elements.namedItem('ai-mode').value,
-      autoAnalyze: el.aiAutoAnalyze.checked,
-      baseUrl: el.aiBaseUrl.value.trim(),
-      customModel: el.aiCustomModel.value.trim()
+      autoAnalyze: el.aiAutoAnalyze.checked
     };
     const key = el.aiApiKey.value.trim();
     if (key) patch.apiKey = key;
@@ -1832,8 +1827,6 @@
     if (state.aiSettingsSaving || typeof window.holdlab?.testAiConnection !== 'function') return;
     const overrides = {
       mode: el.aiSettingsForm.elements.namedItem('ai-mode').value,
-      baseUrl: el.aiBaseUrl.value.trim(),
-      customModel: el.aiCustomModel.value.trim(),
       clearApiKey: state.aiClearKeyOnSave
     };
     const key = el.aiApiKey.value.trim();
@@ -1860,10 +1853,6 @@
     el.aiSettingsCancel.addEventListener('click', () => modal.close());
     if (el.aiTest) el.aiTest.addEventListener('click', testAiConnection);
     el.aiSettingsForm.addEventListener('submit', saveAiSettings);
-    el.aiBaseUrl.addEventListener('invalid', () => {
-      el.aiBaseUrl.closest('details').open = true;
-      el.aiSettingsStatus.textContent = '请输入有效的 Base URL。';
-    });
     el.aiClearKey.addEventListener('click', () => {
       el.aiApiKey.value = '';
       state.aiClearKeyOnSave = true;

@@ -32,7 +32,7 @@ function seatPotOdds(view, player) {
   const { potAfterCall, ratioText, requiredEquityDisplay } = odds;
   return {
     ...odds,
-    explanation: `补 ${call} 争总池 ${potAfterCall} · 需胜率 ${requiredEquityDisplay}（${ratioText}）`
+    explanation: `总底池 ${potAfterCall}，需补 ${call}，赔率 ${ratioText}，需胜率 ${requiredEquityDisplay}`
   };
 }
 
