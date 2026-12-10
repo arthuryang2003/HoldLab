@@ -632,130 +632,132 @@ function createPenthouseGlow() {
   };
 }
 
-function createCityWindows(anisotropy) {
-  const rng = randomSequence(731);
-  const map = paintedTexture(128, 256, (ctx, width, height) => {
-    ctx.fillStyle = '#29384e';
-    ctx.fillRect(0, 0, width, height);
-    for (let y = 0; y < height; y += 16) {
-      ctx.fillStyle = '#445568';
-      ctx.fillRect(0, y + 13, width, 1);
-      for (let x = 0; x < width; x += 16) {
-        const light = rng();
-        ctx.fillStyle = light > 0.83 ? '#fff5dc' : light > 0.38 ? '#8eabc0' : '#304154';
-        ctx.fillRect(x + 2, y + 3, 11, 8);
-        ctx.fillStyle = light > 0.83 ? '#c9d4d9' : '#52677d';
-        ctx.fillRect(x + 11, y + 3, 2, 8);
-      }
-    }
-  });
-  map.wrapS = map.wrapT = THREE.RepeatWrapping;
-  map.anisotropy = Math.min(anisotropy, 4);
-  return map;
+// The source photo's shoreline varies across the frame. Join the meshes just
+// below the quay so the real embankment and the first few metres of water stay in the photo.
+const BUND_VIEW = {
+  radius: 35, centerZ: 8, angleLimit: 1.20, photoAngle: 0.54,
+  waterY: -5.25, photoHeight: 9.65, shoreV: 1 - 609 / 756
+};
+
+const EXTERIOR_VERTEX = `
+  varying vec2 surface;
+  varying vec3 localPosition;
+  varying vec3 viewRay;
+  void main() {
+    surface = uv;
+    localPosition = position;
+    viewRay = (modelMatrix * vec4(position, 1.0)).xyz - cameraPosition;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }`;
+
+const BUND_PHOTO_GLSL = `
+  uniform sampler2D photo;
+  uniform float photoReady;
+  uniform float time;
+  uniform float shoreV;
+
+  vec3 nightColor(float v) {
+    return mix(vec3(0.006, 0.011, 0.022), vec3(0.002, 0.005, 0.013),
+      smoothstep(0.15, 1.0, v));
+  }
+
+  vec3 bundPhoto(vec2 uv) {
+    float edge = smoothstep(0.0, 0.10, min(uv.x, 1.0 - uv.x));
+    vec3 photoColor = texture2D(photo, clamp(uv, vec2(0.0), vec2(1.0))).rgb;
+    return mix(nightColor(uv.y), photoColor, edge * photoReady);
+  }`;
+
+function bundPoint(angle, y, radius = BUND_VIEW.radius) {
+  return [radius * Math.sin(angle), y, BUND_VIEW.centerZ - radius * Math.cos(angle)];
 }
 
-// Loft a cross-section through [height, width, depth, rotation] profiles.
-function cityLoft(section, levels, repeats, shadeFaces = false, columns = 1) {
+// Both meshes use these same sampled shoreline points, including at the ends of the arc.
+function createBundSurface(river) {
+  const { angleLimit, photoAngle, waterY, photoHeight } = BUND_VIEW;
   const positions = [];
   const uvs = [];
-  const colors = [];
   const indices = [];
-  const count = section.length;
-  const distances = [0];
-  for (let side = 0; side < count; side++) {
-    const [ax, az] = section[side];
-    const [bx, bz] = section[(side + 1) % count];
-    distances.push(distances[side] + Math.hypot(bx - ax, bz - az));
-  }
-  const uScale = columns / distances[count];
-  const top = levels.at(-1)[0];
-  const put = (point, [y, width, depth, turn = 0], u, v, shade) => {
-    const x = point[0] * width;
-    const z = point[1] * depth;
-    const sin = Math.sin(turn);
-    const cos = Math.cos(turn);
-    positions.push(x * cos + z * sin, y, z * cos - x * sin);
-    uvs.push(u, v);
-    colors.push(shade, shade, shade);
-  };
-  for (let side = 0; side < count; side++) {
-    const a = section[side];
-    const b = section[(side + 1) % count];
-    const faceAngle = Math.atan2(a[1] - b[1], b[0] - a[0]);
-    for (const [row, level] of levels.entries()) {
-      const start = positions.length / 3;
-      const v = level[0] / top * repeats;
-      const shade = shadeFaces ? 0.73 + 0.24 * Math.cos(faceAngle - 0.48 + (level[3] ?? 0)) : 1;
-      put(a, level, distances[side] * uScale, v, shade);
-      put(b, level, distances[side + 1] * uScale, v, shade);
-      if (row > 0) indices.push(start - 2, start - 1, start, start, start - 1, start + 1);
+  const segments = 128;
+  for (let i = 0; i <= segments; i++) {
+    const angle = (2 * i / segments - 1) * angleLimit;
+    const u = 0.5 + angle / (2 * photoAngle);
+    positions.push(...bundPoint(angle, waterY));
+    if (river) {
+      positions.push(...bundPoint(angle, waterY, 0.5));
+    } else {
+      positions.push(...bundPoint(angle, waterY + photoHeight));
     }
+    uvs.push(u, 0, u, 1);
+    if (i === segments) continue;
+    const j = 2 * i;
+    indices.push(j, j + 2, j + 1, j + 1, j + 2, j + 3);
   }
-  const roof = positions.length / 3;
-  for (const point of section) put(point, levels.at(-1), 0, 0, 0.57);
-  for (let side = 1; side < count - 1; side++) indices.push(roof, roof + side, roof + side + 1);
-
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   geometry.setIndex(indices);
   return geometry;
 }
 
-function createHuangpuWater(city, time, waterY, bankZ, reflections) {
-  const width = 108;
-  const map = paintedTexture(512, 4, (ctx, w, h) => {
-    ctx.fillStyle = '#000';
-    ctx.fillRect(0, 0, w, h);
-    ctx.globalCompositeOperation = 'lighter';
-    for (const [x, radius, color] of reflections) {
-      const center = (x / width + 0.5) * w;
-      const span = radius / width * w;
-      const gradient = ctx.createLinearGradient(center - span, 0, center + span, 0);
-      gradient.addColorStop(0, '#' + color + '00');
-      gradient.addColorStop(0.5, '#' + color);
-      gradient.addColorStop(1, '#' + color + '00');
-      ctx.fillStyle = gradient;
-      ctx.fillRect(center - span, 0, span * 2, h);
-    }
-  });
-  const depth = 20;
+function createHuangpuWater(city, uniforms) {
+  const { radius, centerZ, photoAngle, photoHeight } = BUND_VIEW;
   const material = new THREE.ShaderMaterial({
-    uniforms: { time, reflections: { value: map } },
-    vertexShader: `
-      varying vec2 surface;
-      void main() {
-        surface = uv;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }`,
+    side: THREE.DoubleSide,
+    uniforms,
+    vertexShader: EXTERIOR_VERTEX,
     fragmentShader: `
-      uniform float time;
-      uniform sampler2D reflections;
+      ${BUND_PHOTO_GLSL}
       varying vec2 surface;
+      varying vec3 localPosition;
+      varying vec3 viewRay;
+
       void main() {
-        float x = surface.x * 108.0;
-        float d = 1.0 - surface.y;
-        float wave = sin(d * 189.0 + sin(x * 0.83 + d * 36.0) * 1.7 - time * 2.1);
-        float chop = sin(d * 435.0 - x * 1.7 + sin(x * 1.6 - d * 86.0) * 1.2 + time * 2.7);
-        float ripple = 0.45 + 0.27 * wave + 0.19 * chop;
-        float refX = surface.x + (0.004 * wave + 0.002 * chop) * (1.0 + 2.0 * d);
-        vec3 neon = texture2D(reflections, vec2(refX, 0.5)).rgb;
-        float falloff = exp(-4.7 * d);
-        float quay = cos(x * 4.52 + 0.40 * wave + 0.27 * chop);
-        float bank = pow(max(0.0, quay), 9.0) * exp(-68.0 * d);
-        vec3 color = vec3(0.005, 0.013, 0.028) + ripple * vec3(0.005, 0.009, 0.014);
-        color += neon * ripple * falloff * 0.67 + bank * vec3(0.24, 0.11, 0.04);
-        gl_FragColor = vec4(color, 1.0);
+        vec2 p = localPosition.xz - vec2(0.0, ${centerZ.toFixed(1)});
+        float depth = surface.y;
+        float fade = smoothstep(0.0, 0.17, depth);
+        float swell = sin(dot(p, vec2(0.71, 3.3)) + time * 1.26);
+        float chop = sin(dot(p, vec2(-1.62, 7.9)) - time * 1.94 + swell * 0.55);
+        float fine = sin(dot(p, vec2(2.36, 19.2)) + time * 2.83);
+        float detail = 1.0 - smoothstep(0.8, 3.0, fwidth(dot(p, vec2(2.36, 19.2))));
+        vec3 normal = normalize(vec3(0.015 * chop + 0.008 * swell, 1.0,
+          0.034 * swell + 0.019 * chop + 0.008 * fine * detail));
+        vec3 incident = normalize(viewRay);
+        vec3 reflected = reflect(incident, normal);
+
+        // Intersect the reflected sightline with the same cylinder as the photo.
+        // The upward reflected ray reads higher rows as the surface approaches the viewer.
+        vec2 horizontal = reflected.xz / max(length(reflected.xz), 0.001);
+        float b = dot(p, horizontal);
+        float distanceToCity = -b + sqrt(max(0.0, b * b + ${(radius * radius).toFixed(1)} - dot(p, p)));
+        vec2 hit = p + horizontal * distanceToCity;
+        vec2 reflectedUV = vec2(
+          0.5 + atan(hit.x, -hit.y) / ${(2 * photoAngle).toFixed(3)},
+          shoreV + reflected.y * distanceToCity / max(length(reflected.xz), 0.001)
+            * ${((1 - BUND_VIEW.shoreV) / photoHeight).toFixed(6)}
+        );
+
+        float streak = 0.72 + 0.13 * swell + 0.11 * chop + 0.05 * fine * detail;
+        float fresnel = 0.035 + 0.965 * pow(1.0 - max(0.0, dot(-incident, normal)), 4.0);
+        vec2 waterUV = vec2(surface.x + fade * (0.002 * swell + 0.0015 * chop),
+          max(0.004, shoreV - depth * 0.69));
+        vec3 photographedWater = bundPhoto(waterUV);
+        vec3 reflection = bundPhoto(reflectedUV);
+        vec3 water = vec3(0.003, 0.008, 0.018) + photographedWater * (0.42 + 0.42 * streak);
+        water += reflection * streak * (0.075 + 0.60 * fresnel);
+        vec3 quay = bundPhoto(vec2(waterUV.x, shoreV + 0.04));
+        float warmth = max(0.0, quay.r - quay.b * 0.52);
+        water += vec3(0.16, 0.073, 0.025) * warmth * pow(streak, 3.0) * exp(-9.0 * depth);
+        gl_FragColor = vec4(mix(bundPhoto(vec2(surface.x, shoreV)), water, fade), 1.0);
         #include <colorspace_fragment>
       }`
   });
-  const water = placeMesh(city, new THREE.PlaneGeometry(width, depth), material, 0, waterY, bankZ + depth / 2);
-  water.rotation.x = -Math.PI / 2;
+  placeMesh(city, createBundSurface(true), material, 0, 0, 0);
 }
 
-function createRiverBoat(city, waterY, lightColor, direction) {
+function createRiverBoat(city, waterY, lightColor, direction, addGlow) {
   const boat = new THREE.Group();
+  const decks = new THREE.Group();
+  boat.add(decks);
   city.add(boat);
   const hull = new THREE.Shape();
   hull.moveTo(-1.02, -0.28);
@@ -765,32 +767,42 @@ function createRiverBoat(city, waterY, lightColor, direction) {
   hull.quadraticCurveTo(1.14, 0.25, 1.33, 0);
   hull.quadraticCurveTo(1.14, -0.25, 0.67, -0.28);
   hull.closePath();
-  const hullMesh = placeMesh(boat, new THREE.ExtrudeGeometry(hull, {
-    depth: 0.12, bevelEnabled: false, curveSegments: 5
-  }), unlit(0x263247), 0, -0.045, 0);
+  const hullMesh = placeMesh(decks, new THREE.ExtrudeGeometry(hull, {
+    depth: 0.12, bevelEnabled: false, curveSegments: 8
+  }), unlit(0x222c3b), 0, -0.045, 0);
   hullMesh.rotation.x = -Math.PI / 2;
   const light = unlit(lightColor);
-  const roof = unlit(0x556577);
-  box(boat, light, -0.18, 0.16, 0, 1.57, 0.14, 0.40);
-  box(boat, roof, -0.18, 0.242, 0, 1.65, 0.045, 0.46);
-  box(boat, light, -0.29, 0.31, 0, 1.12, 0.09, 0.31);
-  box(boat, roof, -0.29, 0.365, 0, 1.21, 0.045, 0.38);
-  box(boat, unlit(0xe6fbff), 1.05, 0.10, 0, 0.10, 0.068, 0.14);
+  const roof = unlit(0x8291a0);
+  const cabin = unlit(0x222a34);
+  box(decks, roof, 0, 0.076, 0, 2.09, 0.027, 0.51);
+  for (const [x, y, width, depth, height, count] of [
+    [-0.18, 0.17, 1.64, 0.41, 0.14, 9],
+    [-0.29, 0.31, 1.15, 0.31, 0.095, 6]
+  ]) {
+    box(decks, cabin, x, y, 0, width, height, depth);
+    box(decks, roof, x, y + height / 2 + 0.014, 0, width + 0.08, 0.028, depth + 0.06);
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < count; i++) {
+        box(decks, light, x + width * ((i + 0.5) / count - 0.5), y, side * depth / 2,
+          width * 0.77 / count, height * 0.61, 0.012);
+      }
+    }
+  }
+  addGlow(decks, -0.18, 0.19, 0.22, 0.72, lightColor, 0.21).scale.x = 1.8;
+  addGlow(decks, 1.04, 0.115, 0, 0.19, 0xffefd5, 0.8);
+  addGlow(decks, -1.02, 0.12, 0.18, 0.11, 0xff323a, 0.85);
+  addGlow(decks, -1.02, 0.12, -0.18, 0.11, 0x73ffc0, 0.85);
 
   const wake = new THREE.BufferGeometry();
   wake.setAttribute('position', new THREE.Float32BufferAttribute([
-    -1.08, 0.015, 0, -5.1, 0.015, 1.10, -5.1, 0.015, -1.10
+    -0.95, 0, 0, -6.3, 0, 1.46, -6.3, 0, -1.46
   ], 3));
   wake.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0.5, 1, 1, 1, 0], 2));
+  const phase = { value: 0 };
   const foam = new THREE.ShaderMaterial({
     side: THREE.DoubleSide, transparent: true, depthWrite: false,
-    uniforms: { phase: { value: 0 }, tint: { value: new THREE.Color(lightColor) } },
-    vertexShader: `
-      varying vec2 surface;
-      void main() {
-        surface = uv;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }`,
+    uniforms: { phase, tint: { value: new THREE.Color(lightColor) } },
+    vertexShader: EXTERIOR_VERTEX,
     fragmentShader: `
       uniform float phase;
       uniform vec3 tint;
@@ -798,359 +810,200 @@ function createRiverBoat(city, waterY, lightColor, direction) {
       void main() {
         float u = surface.x;
         float v = abs(surface.y - 0.5);
-        float crest = exp(-90.0 * abs(v - u * 0.39));
-        float trail = exp(-24.0 * v) * 0.38;
-        float ripple = 0.56 + 0.44 * sin(u * 64.0 - phase * 4.0);
-        gl_FragColor = vec4(mix(vec3(0.20, 0.39, 0.54), tint, 0.39),
-          (crest + trail) * ripple * (1.0 - u) * 0.72);
+        float crest = exp(-47.0 * abs(v - u * 0.32));
+        float trail = exp(-30.0 * v - u * 2.5);
+        float ripple = 0.65 + 0.22 * sin(u * 60.0 - phase * 3.1) + 0.13 * sin(u * 91.0 + v * 24.0);
+        vec3 color = mix(vec3(0.19, 0.31, 0.44), tint, 0.28 * exp(-3.4 * u));
+        gl_FragColor = vec4(color, (crest * 0.42 + trail * 0.46)
+          * ripple * (1.0 - smoothstep(0.0, 1.0, u)));
         #include <colorspace_fragment>
       }`
   });
   placeMesh(boat, wake, foam, 0, 0, 0).renderOrder = 1;
-  boat.position.y = waterY + 0.025;
+  boat.position.y = waterY + 0.024;
   boat.rotation.y = direction < 0 ? Math.PI : 0;
-  return { boat, phase: foam.uniforms.phase };
+  return { boat, decks, phase };
+}
+
+function createBundMist(city, time) {
+  const material = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    uniforms: { time },
+    vertexShader: EXTERIOR_VERTEX,
+    fragmentShader: `
+      uniform float time;
+      varying vec2 surface;
+
+      float mistNoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        vec4 h = fract(sin(vec4(0.0, 127.1, 311.7, 438.8) + dot(i, vec2(127.1, 311.7))) * 43758.5453);
+        return mix(mix(h.x, h.y, f.x), mix(h.z, h.w, f.x), f.y);
+      }
+
+      void main() {
+        vec2 wind = surface * vec2(4.0, 2.5) - vec2(time * 0.029, 0.0);
+        float density = mistNoise(wind) * 0.65 + mistNoise(wind * 2.19) * 0.35;
+        vec2 p = (surface - 0.5) * 2.0;
+        float feather = 1.0 - smoothstep(0.0, 1.0, dot(p, p));
+        gl_FragColor = vec4(0.15, 0.19, 0.27, feather * smoothstep(0.26, 0.88, density) * 0.10);
+        #include <colorspace_fragment>
+      }`
+  });
+  return [
+    [-11, 1.2, -24, 26, 1.75],
+    [11, -0.45, -21, 29, 1.28],
+    [-3, -3.85, -19, 25, 0.71]
+  ].map(([x, y, z, width, height]) => ({
+    x, mesh: placeMesh(city, new THREE.PlaneGeometry(width, height), material, x, y, z)
+  }));
+}
+
+function createBundGlass(room, time) {
+  // Follow the outside of the existing curtain wall, leaving its framing and tint intact.
+  const positions = [];
+  const uvs = [];
+  const indices = [];
+  const segments = 96;
+  for (let i = 0; i <= segments; i++) {
+    const u = i / segments;
+    const angle = 1.02 * (2 * u - 1);
+    const x = 24.01 * Math.sin(angle);
+    const z = -1.30 - 7.47 * Math.cos(angle);
+    positions.push(x, 0.28, z, x, 6.25, z);
+    uvs.push(u, 0, u, 1);
+    if (i === segments) continue;
+    const j = 2 * i;
+    indices.push(j, j + 2, j + 1, j + 1, j + 2, j + 3);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(indices);
+  const material = new THREE.ShaderMaterial({
+    side: THREE.DoubleSide,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    uniforms: { time },
+    vertexShader: EXTERIOR_VERTEX,
+    fragmentShader: `
+      uniform float time;
+      varying vec2 surface;
+      varying vec3 viewRay;
+      void main() {
+        float angle = (surface.x * 2.0 - 1.0) * 1.02;
+        vec3 normal = normalize(vec3(sin(angle) / 24.01, 0.0, -cos(angle) / 7.47));
+        vec3 reflected = reflect(normalize(viewRay), normal);
+        float edge = pow(1.0 - abs(dot(normalize(viewRay), normal)), 3.0);
+        float drift = sin(time * 0.15) * 0.018;
+        float warm = exp(-9.5 * abs(reflected.x - 0.35 - drift)) * pow(surface.y, 2.4);
+        float cool = exp(-8.0 * abs(reflected.x + 0.45 + drift)) * sin(surface.y * 3.14159);
+        gl_FragColor = vec4(mix(vec3(0.23, 0.36, 0.54), vec3(0.69, 0.42, 0.22), warm),
+          (0.058 * warm + 0.027 * cool + 0.029 * edge));
+        #include <colorspace_fragment>
+      }`
+  });
+  placeMesh(room, geometry, material, 0, 0, 0).renderOrder = 3;
 }
 
 function createSkyline(room, anisotropy, addGlow) {
   const city = new THREE.Group();
-  // Fit the river and the rooftops inside the existing window's vertical sightlines.
-  city.scale.y = 0.64;
-  city.position.y = 0.45;
   room.add(city);
-  const rng = randomSequence(716);
+  const { shoreV, photoAngle, photoHeight, radius, waterY } = BUND_VIEW;
   const time = { value: 0 };
-  const waterY = -8.9;
-  const bankY = waterY + 0.32;
-  const bankZ = -24.5;
-  const map = createCityWindows(anisotropy);
-  const octagon = [
-    [-0.38, 0.5], [0.38, 0.5], [0.5, 0.38], [0.5, -0.38],
-    [0.38, -0.5], [-0.38, -0.5], [-0.5, -0.38], [-0.5, 0.38]
-  ];
-  const round = Array.from({ length: 48 }, (_, i) => {
-    const angle = i / 48 * TAU;
-    const radius = 0.48 + 0.065 * Math.cos(angle * 3);
-    return [Math.sin(angle) * radius, Math.cos(angle) * radius];
+  const photoReady = { value: 0 };
+  const photo = new THREE.TextureLoader().load('./assets/bund-elevated-3d.jpg', () => {
+    photoReady.value = 1;
   });
-  const facade = (color, options = {}) => {
-    const material = unlit(color, { map, vertexColors: true, toneMapped: false, ...options });
-    material.onBeforeCompile = shader => {
-      shader.uniforms.cityTime = time;
-      shader.vertexShader = 'varying float facadeDepth;\n' + shader.vertexShader.replace(
-        '#include <project_vertex>', '#include <project_vertex>\nfacadeDepth = -mvPosition.z;'
-      );
-      shader.fragmentShader = 'uniform float cityTime;\nvarying float facadeDepth;\n' +
-        shader.fragmentShader.replace('#include <color_fragment>', `
-          #include <color_fragment>
-          vec2 pane = floor(vMapUv * vec2(8.0, 16.0));
-          float seed = fract(sin(dot(pane, vec2(12.9898, 78.233))) * 43758.5453);
-          float flicker = smoothstep(0.80, 0.99, sin(cityTime * 1.1 + seed * 47.0));
-          diffuseColor.rgb *= 1.0 + 0.58 * flicker * step(0.72, seed);
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.039, 0.057, 0.096),
-            smoothstep(36.0, 82.0, facadeDepth) * 0.8);
-        `);
-    };
-    return material;
-  };
-  const loft = (material, section, levels, repeats, x, y, z, shade = true) =>
-    placeMesh(city, cityLoft(section, levels, repeats, shade, 2.5), material, x, y, z);
-  const glassBlue = facade(0x82c6ff);
-  const glassGold = facade(0xffcd79);
-  const glassCyan = facade(0x79eaff);
-  const glassViolet = facade(0xb5bfff);
-  const goldEdge = unlit(0xffcc79, { toneMapped: false });
-  const darkGold = unlit(0xa77753);
-  const coolEdge = unlit(0x8addeb, { toneMapped: false });
-  const foundation = unlit(0x222a3d, { toneMapped: false });
-  const lights = [];
+  photo.colorSpace = THREE.SRGBColorSpace;
+  photo.anisotropy = anisotropy;
+  const uniforms = { time, photoReady, photo: { value: photo }, shoreV: { value: shoreV } };
 
-  const sky = paintedTexture(32, 256, (ctx, w, h) => {
-    const gradient = ctx.createLinearGradient(0, 0, 0, h);
-    gradient.addColorStop(0, '#060b1d');
-    gradient.addColorStop(0.47, '#111b34');
-    gradient.addColorStop(0.72, '#314064');
-    gradient.addColorStop(0.87, '#20283f');
-    gradient.addColorStop(1, '#111829');
-    ctx.fillStyle = gradient;
-    ctx.fillRect(0, 0, w, h);
-  });
-  placeMesh(city, new THREE.PlaneGeometry(260, 150), unlit(0xffffff, {
-    map: sky, toneMapped: false
-  }), 0, -51, -85);
-
-  box(city, foundation, 0, bankY - 0.16, bankZ - 20, 108, 0.32, 40);
-  box(city, unlit(0x806746), 0, bankY + 0.01, bankZ - 0.45, 108, 0.05, 0.95);
-  box(city, unlit(0xd6a66e), 0, bankY - 0.07, bankZ + 0.015, 108, 0.027, 0.04);
-
-  const matrix = new THREE.Matrix4();
-  const roads = [[0, -4.35, 102, 0.39], [0, -11.6, 101, 0.47], [0, -20.9, 98, 0.34]];
-  for (let i = -8; i <= 8; i++) {
-    roads.push([i * 5.5 + (rng() - 0.5) * 2.2, -8.2, 0.24 + rng() * 0.28, 10 + rng() * 9]);
-  }
-  const asphalt = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1),
-    unlit(0x313448, { toneMapped: false }), roads.length);
-  roads.forEach(([x, z, w, d], i) => {
-    asphalt.setMatrixAt(i, matrix.makeScale(w, 0.008, d).setPosition(x, bankY + 0.006, bankZ + z));
-  });
-  city.add(asphalt);
-
-  const rowLength = 70;
-  const quayLights = new THREE.InstancedMesh(new THREE.BoxGeometry(0.13, 0.09, 0.065), goldEdge, rowLength);
-  for (let i = 0; i < rowLength; i++) {
-    matrix.makeTranslation((i - (rowLength - 1) / 2) * 1.39, bankY + 0.11, bankZ - 0.07);
-    quayLights.setMatrixAt(i, matrix);
-  }
-  city.add(quayLights);
-
-  const buildings = [];
-  for (let row = 0; row < 3; row++) {
-    const count = [37, 35, 28][row];
-    for (let i = 0; i < count; i++) {
-      const x = (i - (count - 1) / 2) * (2.6 + row * 0.51) + (rng() - 0.5) * 1.54;
-      buildings.push({
-        x, z: bankZ - 1.0 - row * 6.1 - rng() * (1.8 + row * 1.4),
-        w: 0.65 + rng() * 1.65, d: 0.7 + rng() * 1.85,
-        h: row === 0 ? 0.24 + rng() * 0.63 : 0.7 + rng() * (1.65 + 0.55 * row)
-      });
-    }
-  }
-  const distant = new THREE.InstancedMesh(cityLoft(octagon, [
-    [0, 1, 1], [0.76, 1, 1], [0.83, 0.85, 0.85], [1, 0.78, 0.78]
-  ], 0.88, true, 1.7), facade(0xffffff), buildings.length);
-  const tints = [0x607aa5, 0x808cb7, 0xb29c81, 0x52728a, 0x686799].map(color => new THREE.Color(color));
-  buildings.forEach(({ x, z, w, h, d }, i) => {
-    matrix.makeScale(w, h, d).setPosition(x, bankY, z);
-    distant.setMatrixAt(i, matrix);
-    distant.setColorAt(i, tints[i % tints.length]);
-  });
-  city.add(distant);
-
-  function beacon(x, y, z, color, phase) {
-    const lens = addGlow(city, x, y, z, 0.28, color, 0.66);
-    lens.renderOrder = 1;
-    lights.push({ lens, phase });
-  }
-
-  // West of the Pearl, blue glass and gold-lit framing.
-  loft(glassBlue, octagon, [
-    [0, 2.48, 1.82], [0.50, 2.48, 1.82], [0.68, 2.10, 1.50],
-    [5.36, 2.10, 1.50, 0.13], [5.68, 1.50, 1.05, 0.13]
-  ], 2.5, -13.1, bankY, -27.0);
-  loft(glassGold, octagon, [
-    [0, 1.70, 1.45], [4.23, 1.60, 1.37], [4.53, 1.41, 1.28], [4.72, 1.28, 1.14]
-  ], 2.3, -10.5, bankY, -28.5);
-  loft(goldEdge, octagon, [[0, 1.63, 1.39], [0.055, 1.60, 1.37]], 1, -10.5, bankY + 4.24, -28.5, false);
-  beacon(-13.1, bankY + 5.72, -26.8, 0x9dcaff, 0.2);
-
-  // Oriental Pearl's tripod, paired observation spheres and broadcast mast.
-  const pearlX = -7.95;
-  const pearlZ = -26.4;
-  const pearlGlass = facade(0xfca944, { vertexColors: false });
-  const ribs = unlit(0xffc781);
-  const orb = new THREE.SphereGeometry(1, 32, 20);
-  const vec = (x, y, z) => new THREE.Vector3(pearlX + x, bankY + y, pearlZ + z);
-  for (let i = 0; i < 3; i++) {
-    const angle = i / 3 * TAU;
-    const x = Math.sin(angle);
-    const z = Math.cos(angle);
-    beam(city, ribs, vec(x * 1.27, 0, z * 1.0), vec(x * 0.18, 2.52, z * 0.18), 0.075);
-    beam(city, darkGold, vec(x * 0.21, 2.40, z * 0.21), vec(x * 0.12, 5.72, z * 0.12), 0.087);
-  }
-  const ring = new THREE.TorusGeometry(1, 0.022, 6, 40);
-  for (const [height, radius] of [[2.64, 0.81], [5.40, 0.58], [6.28, 0.21]]) {
-    placeMesh(city, orb, pearlGlass, pearlX, bankY + height, pearlZ).scale.set(radius, radius * 0.86, radius);
-    const band = placeMesh(city, ring, goldEdge, pearlX, bankY + height, pearlZ);
-    band.scale.setScalar(radius * 1.01);
-    band.rotation.x = Math.PI / 2;
-  }
-  const mast = new THREE.LatheGeometry([
-    [0.12, 0], [0.12, 0.24], [0.07, 0.25], [0.07, 0.52], [0.026, 0.53], [0.014, 1]
-  ].map(point => new THREE.Vector2(...point)), 12);
-  placeMesh(city, mast, goldEdge, pearlX, bankY + 6.27, pearlZ);
-  beacon(pearlX, bankY + 7.29, pearlZ, 0xff934f, 2.1);
-
-  // The Convention Center's ribbed emerald globes rise from a shared podium.
-  const domeZ = -25.63;
-  const domeGreen = facade(0x55dba6, { vertexColors: false });
-  const domeRib = unlit(0x387e70);
-  const dome = new THREE.SphereGeometry(1, 32, 16, 0, TAU, 0, Math.PI * 0.62);
-  const conventionX = -3.65;
-  loft(glassCyan, octagon, [[0, 3.64, 1.72], [0.32, 3.48, 1.60]], 0.25, conventionX, bankY, domeZ);
-  for (const [x, r] of [[conventionX - 0.81, 0.79], [conventionX + 0.78, 0.61]]) {
-    placeMesh(city, dome, domeGreen, x, bankY + 0.48, domeZ).scale.set(r, r, r);
-    for (let i = 0; i < 4; i++) {
-      const meridian = placeMesh(city, ring, domeRib, x, bankY + 0.49, domeZ);
-      meridian.rotation.y = i * Math.PI / 4;
-      meridian.scale.setScalar(r * 0.995);
-    }
-  }
-
-  // Jin Mao's eight setbacks and the illuminated pagoda eaves.
-  const jinX = 1.38;
-  const jinZ = -27.0;
-  const pagoda = [[0, 1.82, 1.55], [2.72, 1.73, 1.46]];
-  for (let i = 0; i < 8; i++) {
-    const y = 2.72 + i * 0.51;
-    const w = 1.72 - i * 0.16;
-    pagoda.push([y + 0.025, w * 1.09, w * 0.90], [y + 0.11, w * 1.09, w * 0.90],
-      [y + 0.19, w * 0.94, w * 0.79], [y + 0.51, w * 0.92, w * 0.78]);
-    loft(goldEdge, octagon, [[0, w * 1.09, w * 0.90], [0.032, w * 1.10, w * 0.91]],
-      1, jinX, bankY + y + 0.081, jinZ, false);
-  }
-  loft(glassGold, octagon, pagoda, 3.3, jinX, bankY, jinZ);
-  placeMesh(city, mast, goldEdge, jinX, bankY + 6.68, jinZ).scale.set(0.8, 0.74, 0.8);
-  beacon(jinX, bankY + 7.44, jinZ, 0xffdfa2, 3.6);
-
-  // SWFC's narrowing slab meets a genuinely open trapezoid at its crown.
-  const swfcX = 4.49;
-  const swfcZ = -28.0;
-  loft(glassCyan, octagon, [
-    [0, 2.06, 1.71], [1.2, 2.06, 1.71], [4.8, 1.81, 1.38], [7.27, 1.59, 0.74]
-  ], 3.6, swfcX, bankY, swfcZ);
-  const crown = new THREE.Shape();
-  crown.moveTo(-0.79, 0);
-  crown.lineTo(0.79, 0);
-  crown.lineTo(0.74, 1.36);
-  crown.lineTo(-0.74, 1.36);
-  crown.closePath();
-  const aperture = new THREE.Path();
-  aperture.moveTo(-0.39, 0.32);
-  aperture.lineTo(-0.49, 1.10);
-  aperture.lineTo(0.49, 1.10);
-  aperture.lineTo(0.39, 0.32);
-  aperture.closePath();
-  crown.holes.push(aperture);
-  placeMesh(city, new THREE.ExtrudeGeometry(crown, {
-    depth: 0.53, bevelEnabled: true, bevelSegments: 1, steps: 1, bevelSize: 0.028, bevelThickness: 0.028
-  }), [unlit(0x59aebd), unlit(0x2f7189)], swfcX, bankY + 7.24, swfcZ - 0.27);
-  box(city, coolEdge, swfcX, bankY + 8.43, swfcZ + 0.29, 1.45, 0.034, 0.031);
-  beacon(swfcX + 0.60, bankY + 8.64, swfcZ, 0xc2f8ff, 1.2);
-
-  // Shanghai Tower's rounded triangular skin tapers and twists 120 degrees.
-  const shX = 7.79;
-  const shZ = -26.9;
-  const shLevels = Array.from({ length: 39 }, (_, i) => {
-    const t = i / 38;
-    const w = 2.45 - t * 0.72 - 0.26 * t ** 4;
-    return [t * 9.47, w, w * 0.86, t * TAU / 3];
-  });
-  loft(glassViolet, round, shLevels, 4, shX, bankY, shZ);
-  const helicalRib = unlit(0x7688bb, { toneMapped: false });
-  for (let corner = 0; corner < 3; corner++) {
-    const [x, z] = round[corner * 16];
-    const points = shLevels.map(([y, w, d, turn]) => new THREE.Vector3(
-      x * w * Math.cos(turn) + z * d * Math.sin(turn), y,
-      z * d * Math.cos(turn) - x * w * Math.sin(turn)
-    ));
-    const curve = new THREE.CatmullRomCurve3(points);
-    placeMesh(city, new THREE.TubeGeometry(curve, 38, 0.015, 5), helicalRib, shX, bankY, shZ);
-  }
-  const crownLevels = shLevels.slice(-2).map(([y, w, d, turn]) => [y + 0.018, w * 1.015, d * 1.015, turn]);
-  loft(unlit(0xbcb9ff, { toneMapped: false }), round, crownLevels, 1, shX, bankY, shZ, false);
-  const glow = addGlow(city, shX, bankY + 9.37, shZ + 0.31, 1.65, 0xa5afff, 0.29);
-  glow.renderOrder = 1;
-  beacon(shX, bankY + 9.48, shZ, 0xdbd5ff, 4.4);
-
-  // The media tower uses a pixel grid over its curved, stepped envelope.
-  const mediaX = 11.78;
-  const mediaZ = -25.85;
-  loft(facade(0xc76aab), octagon, [
-    [0, 2.18, 1.58], [0.53, 2.18, 1.58], [0.80, 1.92, 1.45],
-    [5.60, 1.92, 1.45], [5.95, 1.62, 1.37]
-  ], 2.6, mediaX, bankY, mediaZ);
-  const media = new THREE.ShaderMaterial({
-    uniforms: { time },
-    vertexShader: `
-      varying vec2 panel;
-      void main() {
-        panel = uv;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }`,
+  const material = new THREE.ShaderMaterial({
+    side: THREE.DoubleSide,
+    uniforms,
+    vertexShader: EXTERIOR_VERTEX,
     fragmentShader: `
-      uniform float time;
-      varying vec2 panel;
+      ${BUND_PHOTO_GLSL}
+      varying vec2 surface;
       void main() {
-        vec2 grid = panel * vec2(30.0, 86.0);
-        vec2 cell = floor(grid);
-        vec2 local = abs(fract(grid) - 0.5);
-        float pixel = 1.0 - smoothstep(0.29, 0.48, max(local.x, local.y));
-        float wave = 0.5 + 0.5 * sin(cell.y * 0.20 + cell.x * 0.28 - time * 0.90);
-        float ribbon = pow(0.5 + 0.5 * sin(panel.y * 21.0 - panel.x * 4.0 - time * 0.62), 4.0);
-        vec3 tint = mix(vec3(0.59, 0.012, 0.087), vec3(0.94, 0.07, 0.53), wave);
-        gl_FragColor = vec4(vec3(0.09, 0.007, 0.038) + tint * pixel * (0.30 + 0.58 * ribbon), 1.0);
+        vec2 uv = vec2(surface.x, mix(shoreV, 1.0, surface.y));
+        vec3 color = bundPhoto(uv);
+        float brightness = max(color.r, max(color.g, color.b));
+        float saturation = brightness - min(color.r, min(color.g, color.b));
+        vec2 cell = floor(uv * vec2(610.0, 350.0));
+        float seed = fract(sin(dot(cell, vec2(127.1, 311.7))) * 43758.5453);
+        float twinkle = pow(max(0.0, sin(time * (0.78 + seed * 1.1) + seed * 78.0)), 12.0);
+        float windows = smoothstep(0.20, 0.67, brightness) * step(0.82, seed) * twinkle;
+        float neon = smoothstep(0.26, 0.69, saturation) * smoothstep(0.34, 0.85, brightness);
+        float breathing = 0.5 + 0.5 * sin(time * 0.59 + uv.x * 19.0);
+        float aboveRiver = smoothstep(0.02, 0.12, surface.y);
+        color *= 1.0 + aboveRiver * (0.19 * windows + 0.12 * neon * breathing);
+        // Let the lowest band settle into the same sampled color as the water's outer edge.
+        color = mix(bundPhoto(vec2(uv.x, shoreV)), color, smoothstep(0.0, 0.024, surface.y));
+        gl_FragColor = vec4(color, 1.0);
         #include <colorspace_fragment>
       }`
   });
-  const panelSection = Array.from({ length: 11 }, (_, i) => {
-    const t = (i - 5) / 5;
-    return [0.5 * t, 0.45 - 0.095 * t * t];
-  });
-  // The screen loft is open at the back, inside the facade.
-  const screen = cityLoft([...panelSection, [0.37, 0.18], [-0.37, 0.18]], [
-    [0, 1.85, 1.83], [4.66, 1.85, 1.83]
-  ], 1);
-  placeMesh(city, screen, media, mediaX, bankY + 0.80, mediaZ);
-  beacon(mediaX, bankY + 5.99, mediaZ, 0xff6eac, 5.1);
+  placeMesh(city, createBundSurface(false), material, 0, 0, 0);
+  createHuangpuWater(city, uniforms);
+  createBundGlass(room, time);
 
-  createHuangpuWater(city, time, waterY, bankZ, [
-    [-25, 6, '686f98'], [-13.1, 2.8, '65baff'], [-9, 2.7, 'ffae51'],
-    [pearlX, 1.8, 'ffc273'], [conventionX, 1.8, '63d6b0'], [jinX, 2.1, 'ffc064'],
-    [swfcX, 1.8, '78dffc'], [shX, 2.05, 'b8abff'], [mediaX, 2.45, 'fb4a96'], [23, 7, '655ba8']
-  ]);
+  // Register the light sprites against tower coordinates in the source image.
+  const beacons = [
+    [474, 61, 0xff3937, 0xffbc71, 0.50],
+    [855, 226, 0xffeaf0, 0x55ceff, 0.67],
+    [959, 117, 0xff4549, 0xb8a6ff, 1.12],
+    [834, 274, 0xff524b, 0xffce88, 0.49]
+  ].map(([px, py, beaconColor, haloColor, haloSize]) => {
+    const angle = (px / 1344 - 0.5) * 2 * photoAngle;
+    const y = waterY + photoHeight * (1 - py / 609);
+    const point = bundPoint(angle, y, radius - 0.27);
+    const halo = addGlow(city, ...point, haloSize, haloColor, 0);
+    const lamp = addGlow(city, ...point, 0.092, beaconColor, 0);
+    return { halo, lamp };
+  });
+  const mist = createBundMist(city, time);
   const boats = [
-    { ...createRiverBoat(city, waterY, 0xffcd8b, 1), offset: 0.35, z: -20.25, speed: 0.15 },
-    { ...createRiverBoat(city, waterY, 0x7ddaff, -1), offset: 0.55, z: -16.55, speed: -0.12 },
-    { ...createRiverBoat(city, waterY, 0xff9ab4, 1), offset: 0.63, z: -22.98, speed: 0.11 }
-  ];
-  boats[1].boat.scale.setScalar(0.77);
-  boats[2].boat.scale.setScalar(0.58);
-
-  const mistMap = paintedTexture(256, 64, (ctx, w, h) => {
-    for (let i = 0; i < 16; i++) {
-      const x = (0.13 + 0.74 * rng()) * w;
-      const y = (0.34 + 0.32 * rng()) * h;
-      const r = 17 + rng() * 19;
-      const fade = ctx.createRadialGradient(x, y, 0, x, y, r);
-      fade.addColorStop(0, '#afbbea45');
-      fade.addColorStop(1, '#8897ce00');
-      ctx.fillStyle = fade;
-      ctx.fillRect(x - r, y - r, r * 2, r * 2);
-    }
+    { color: 0xffce95, x: -6.4, z: -19.4, speed: 0.30, scale: 0.72 },
+    { color: 0xb0e2ff, x: 6.8, z: -15.6, speed: -0.24, scale: 0.79 },
+    { color: 0xffb6ca, x: 1.7, z: -23.0, speed: 0.20, scale: 0.51 }
+  ].map(lane => {
+    const vessel = createRiverBoat(city, waterY, lane.color, lane.speed, addGlow);
+    vessel.boat.scale.setScalar(lane.scale);
+    // Keep each route and its wake within the curved shoreline.
+    const limit = Math.sqrt(radius ** 2 - (lane.z - BUND_VIEW.centerZ) ** 2) - 2.7;
+    return { ...vessel, ...lane, limit };
   });
-  const mists = [
-    [-8, -5.55, -34, 38, 2.32, 0.31],
-    [15, -1.40, -44, 52, 4.20, 0.32],
-    [-11, 1.85, -61, 57, 3.4, 0.38],
-    [14, -8.0, -25.1, 40, 1.38, 0.12]
-  ].map(([x, y, z, w, h, opacity]) => ({
-    x, mesh: placeMesh(city, new THREE.PlaneGeometry(w, h), unlit(0xffffff, {
-      map: mistMap, transparent: true, depthWrite: false, opacity, toneMapped: false
-    }), x, y, z)
-  }));
 
-  const aircraft = addGlow(city, -35, 2, -45, 0.30, 0xe0ecff, 0);
-  aircraft.renderOrder = 1;
   return elapsed => {
     time.value = elapsed;
-    city.position.x = 0.24 * Math.sin(elapsed * 0.13);
-    city.rotation.y = 0.0038 * Math.sin(elapsed * 0.10);
-    for (const { lens, phase } of lights) {
-      lens.material.opacity = 0.30 + 0.66 * Math.max(0, Math.sin(elapsed * 1.9 + phase)) ** 8;
-    }
-    for (const { boat, phase, offset, z, speed } of boats) {
-      boat.position.x = 94 * THREE.MathUtils.euclideanModulo(offset + elapsed * speed / 94, 1) - 47;
-      boat.position.z = z + 0.045 * Math.sin(elapsed * 0.83 + offset * 10);
-      boat.rotation.z = 0.016 * Math.sin(elapsed * 1.13 + offset * 10);
-      phase.value = elapsed;
-    }
-    mists.forEach(({ x, mesh }, i) => {
-      mesh.position.x = x + (3 + i * 0.9) * Math.sin(elapsed * 0.042 + i * 1.7);
+    const drift = Math.sin(elapsed * 0.13);
+    city.position.x = 0.12 * drift;
+    beacons.forEach(({ halo, lamp }, i) => {
+      const flash = Math.max(0, Math.cos(elapsed * (2.1 + i * 0.2) + i * 1.8)) ** 20;
+      lamp.material.opacity = photoReady.value * (0.17 + 0.77 * flash);
+      halo.material.opacity = photoReady.value * (0.13 + 0.067 * flash);
     });
-    const flight = elapsed % 79;
-    aircraft.visible = flight > 22 && flight < 59;
-    aircraft.position.set(-43 + (flight - 22) * 2.26, -0.8 + 0.013 * flight, -43);
-    aircraft.material.opacity = 0.28 + 0.62 * Math.max(0, Math.sin(flight * 4.1)) ** 17;
+    boats.forEach(({ boat, decks, phase, x, z, speed, limit }, i) => {
+      const angle = Math.asin(x / limit) + elapsed * speed / limit;
+      const turnWidth = 1.05;
+      boat.position.x = limit * Math.sin(angle) + drift * (0.13 + i * 0.04);
+      boat.position.z = z + turnWidth * (1.0 - Math.cos(angle));
+      const dx = limit * Math.cos(angle) * speed;
+      const dz = turnWidth * Math.sin(angle) * speed;
+      boat.rotation.y = Math.atan2(-dz, dx);
+      decks.position.y = 0.014 * Math.sin(elapsed * 1.49 + i);
+      decks.rotation.z = 0.013 * Math.sin(elapsed * 1.48 + i);
+      decks.rotation.x = 0.021 * Math.sin(elapsed * 1.22 + i);
+      phase.value = elapsed;
+    });
+    mist.forEach(({ x, mesh }, i) => {
+      mesh.position.x = x + (1.3 + i * 0.75) * Math.sin(elapsed * 0.047 + i * 1.3);
+    });
   };
 }
 
