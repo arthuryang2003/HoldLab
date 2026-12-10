@@ -3,7 +3,7 @@ import * as THREE from './vendor/three.module.js';
 /**
  * HoldLab v0.6 — 3D Table, Animal Avatars, Anime Dealers & Animation Engine
  * Exposes window.HoldLab3D for the game client.
- * Textures are painted locally or loaded from the bundled skyline image.
+ * Textures are painted locally.
  */
 
 const AVATAR_TYPES = ['bear', 'shark', 'lion', 'shiba', 'fox', 'rabbit'];
@@ -608,86 +608,525 @@ function createPenthouseGlow() {
   };
 }
 
-function createSkyline(room, anisotropy, addGlow) {
-  const segments = 112;
-  const height = 13.1;
-  const skylineTop = z => 6.8 + (z + 17) * 0.28;
-  const photoWidth = height * 1344 / 756;
-  const vertices = [];
+function createCityWindows(anisotropy) {
+  const rng = randomSequence(731);
+  const map = paintedTexture(128, 256, (ctx, width, height) => {
+    ctx.fillStyle = '#29384e';
+    ctx.fillRect(0, 0, width, height);
+    for (let y = 0; y < height; y += 16) {
+      ctx.fillStyle = '#445568';
+      ctx.fillRect(0, y + 13, width, 1);
+      for (let x = 0; x < width; x += 16) {
+        const light = rng();
+        ctx.fillStyle = light > 0.83 ? '#fff5dc' : light > 0.38 ? '#8eabc0' : '#304154';
+        ctx.fillRect(x + 2, y + 3, 11, 8);
+        ctx.fillStyle = light > 0.83 ? '#c9d4d9' : '#52677d';
+        ctx.fillRect(x + 11, y + 3, 2, 8);
+      }
+    }
+  });
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  map.anisotropy = Math.min(anisotropy, 4);
+  return map;
+}
+
+// Loft a cross-section through [height, width, depth, rotation] profiles.
+function cityLoft(section, levels, repeats, shadeFaces = false, columns = 1) {
+  const positions = [];
   const uvs = [];
   const colors = [];
   const indices = [];
-  const arcPoint = angle => new THREE.Vector2(20.8 * Math.sin(angle), -17 + 9.2 * (1 - Math.cos(angle)));
-  const arc = Array.from({ length: segments + 1 }, (_, i) => arcPoint(1.40 * (2 * i / segments - 1)));
+  const count = section.length;
   const distances = [0];
-  for (let i = 1; i < arc.length; i++) distances.push(distances[i - 1] + arc[i].distanceTo(arc[i - 1]));
-  const center = distances[segments / 2];
-  for (let i = 0; i < arc.length; i++) {
-    const { x, y: z } = arc[i];
-    const top = skylineTop(z);
-    const u = 0.47 + (distances[i] - center) / photoWidth;
-    // Keep the photo at its native aspect along the arc. Fade its edges
-    // into the night color before the last pixels reach the outer panes.
-    const alpha = THREE.MathUtils.smoothstep(Math.min(u, 1 - u), 0, 0.12);
-    vertices.push(x, top - height, z, x, top, z);
-    uvs.push(u, 0, u, 1);
-    colors.push(1, 1, 1, alpha, 1, 1, 1, alpha);
-    if (i < segments) {
-      const n = 2 * i;
-      indices.push(n, n + 2, n + 1, n + 1, n + 2, n + 3);
+  for (let side = 0; side < count; side++) {
+    const [ax, az] = section[side];
+    const [bx, bz] = section[(side + 1) % count];
+    distances.push(distances[side] + Math.hypot(bx - ax, bz - az));
+  }
+  const uScale = columns / distances[count];
+  const top = levels.at(-1)[0];
+  const put = (point, [y, width, depth, turn = 0], u, v, shade) => {
+    const x = point[0] * width;
+    const z = point[1] * depth;
+    const sin = Math.sin(turn);
+    const cos = Math.cos(turn);
+    positions.push(x * cos + z * sin, y, z * cos - x * sin);
+    uvs.push(u, v);
+    colors.push(shade, shade, shade);
+  };
+  for (let side = 0; side < count; side++) {
+    const a = section[side];
+    const b = section[(side + 1) % count];
+    const faceAngle = Math.atan2(a[1] - b[1], b[0] - a[0]);
+    for (const [row, level] of levels.entries()) {
+      const start = positions.length / 3;
+      const v = level[0] / top * repeats;
+      const shade = shadeFaces ? 0.73 + 0.24 * Math.cos(faceAngle - 0.48 + (level[3] ?? 0)) : 1;
+      put(a, level, distances[side] * uScale, v, shade);
+      put(b, level, distances[side + 1] * uScale, v, shade);
+      if (row > 0) indices.push(start - 2, start - 1, start, start, start - 1, start + 1);
     }
   }
+  const roof = positions.length / 3;
+  for (const point of section) put(point, levels.at(-1), 0, 0, 0.57);
+  for (let side = 1; side < count - 1; side++) indices.push(roof, roof + side, roof + side + 1);
+
   const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 4));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   geometry.setIndex(indices);
+  return geometry;
+}
 
-  placeMesh(room, geometry, unlit(0x111b2d, { toneMapped: false }), 0, 0, 0);
-  const material = unlit(0xffffff, {
-    toneMapped: false, vertexColors: true, transparent: true, depthWrite: false
-  });
-  const photo = placeMesh(room, geometry, material, 0, 0, 0);
-  photo.visible = false;
-
-  const shimmer = new THREE.Group();
-  shimmer.visible = false;
-  room.add(shimmer);
-  const rng = randomSequence(716);
-  const hues = [0x7cbcff, 0x8ed9f3, 0xf7bb83, 0xea87ad];
-  const motes = Array.from({ length: 38 }, (_, i) => {
-    const angle = (rng() - 0.5) * 1.58;
-    const { x, y: z } = arcPoint(angle);
-    const river = i < 26;
-    const shoreline = skylineTop(z) - height * 0.737;
-    const y = shoreline + (river ? -rng() * 1.15 : 0.05 + rng() * 0.65);
-    const size = 0.09 + rng() * 0.17;
-    const sprite = addGlow(shimmer, x, y, z + 0.18, size, hues[i % hues.length], 0);
-    sprite.renderOrder = 1;
-    return { sprite, x, phase: rng() * TAU, size, river };
-  });
-
-  let disposed = false;
-  material.addEventListener('dispose', () => { disposed = true; });
-  const texture = new THREE.TextureLoader().load('./assets/bund-skyline.jpg', () => {
-    if (disposed) return;
-    photo.visible = shimmer.visible = true;
-  });
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = anisotropy;
-  texture.minFilter = THREE.LinearMipmapLinearFilter;
-  texture.magFilter = THREE.LinearFilter;
-  texture.wrapS = texture.wrapT = THREE.ClampToEdgeWrapping;
-  material.map = texture;
-
-  return time => {
-    if (!shimmer.visible) return;
-    for (const { sprite, x, phase, size, river } of motes) {
-      const wave = Math.sin(time * 1.9 + phase);
-      sprite.position.x = x + wave * 0.07;
-      sprite.scale.set(size * (river ? 3.4 + wave * 0.45 : 1), size * (river ? 0.36 : 1), 1);
-      sprite.material.opacity = (river ? 0.12 : 0.075) * (0.62 + 0.38 * wave);
+function createHuangpuWater(city, time, waterY, bankZ, reflections) {
+  const width = 108;
+  const map = paintedTexture(512, 4, (ctx, w, h) => {
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, w, h);
+    ctx.globalCompositeOperation = 'lighter';
+    for (const [x, radius, color] of reflections) {
+      const center = (x / width + 0.5) * w;
+      const span = radius / width * w;
+      const gradient = ctx.createLinearGradient(center - span, 0, center + span, 0);
+      gradient.addColorStop(0, '#' + color + '00');
+      gradient.addColorStop(0.5, '#' + color);
+      gradient.addColorStop(1, '#' + color + '00');
+      ctx.fillStyle = gradient;
+      ctx.fillRect(center - span, 0, span * 2, h);
     }
+  });
+  const depth = 20;
+  const material = new THREE.ShaderMaterial({
+    uniforms: { time, reflections: { value: map } },
+    vertexShader: `
+      varying vec2 surface;
+      void main() {
+        surface = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }`,
+    fragmentShader: `
+      uniform float time;
+      uniform sampler2D reflections;
+      varying vec2 surface;
+      void main() {
+        float x = surface.x * 108.0;
+        float d = 1.0 - surface.y;
+        float wave = sin(d * 189.0 + sin(x * 0.83 + d * 36.0) * 1.7 - time * 2.1);
+        float chop = sin(d * 435.0 - x * 1.7 + sin(x * 1.6 - d * 86.0) * 1.2 + time * 2.7);
+        float ripple = 0.45 + 0.27 * wave + 0.19 * chop;
+        float refX = surface.x + (0.004 * wave + 0.002 * chop) * (1.0 + 2.0 * d);
+        vec3 neon = texture2D(reflections, vec2(refX, 0.5)).rgb;
+        float falloff = exp(-4.7 * d);
+        float quay = cos(x * 4.52 + 0.40 * wave + 0.27 * chop);
+        float bank = pow(max(0.0, quay), 9.0) * exp(-68.0 * d);
+        vec3 color = vec3(0.005, 0.013, 0.028) + ripple * vec3(0.005, 0.009, 0.014);
+        color += neon * ripple * falloff * 0.67 + bank * vec3(0.24, 0.11, 0.04);
+        gl_FragColor = vec4(color, 1.0);
+        #include <colorspace_fragment>
+      }`
+  });
+  const water = placeMesh(city, new THREE.PlaneGeometry(width, depth), material, 0, waterY, bankZ + depth / 2);
+  water.rotation.x = -Math.PI / 2;
+}
+
+function createRiverBoat(city, waterY, lightColor, direction) {
+  const boat = new THREE.Group();
+  city.add(boat);
+  const hull = new THREE.Shape();
+  hull.moveTo(-1.02, -0.28);
+  hull.quadraticCurveTo(-1.23, -0.26, -1.23, 0);
+  hull.quadraticCurveTo(-1.23, 0.26, -1.02, 0.28);
+  hull.lineTo(0.67, 0.28);
+  hull.quadraticCurveTo(1.14, 0.25, 1.33, 0);
+  hull.quadraticCurveTo(1.14, -0.25, 0.67, -0.28);
+  hull.closePath();
+  const hullMesh = placeMesh(boat, new THREE.ExtrudeGeometry(hull, {
+    depth: 0.12, bevelEnabled: false, curveSegments: 5
+  }), unlit(0x263247), 0, -0.045, 0);
+  hullMesh.rotation.x = -Math.PI / 2;
+  const light = unlit(lightColor);
+  const roof = unlit(0x556577);
+  box(boat, light, -0.18, 0.16, 0, 1.57, 0.14, 0.40);
+  box(boat, roof, -0.18, 0.242, 0, 1.65, 0.045, 0.46);
+  box(boat, light, -0.29, 0.31, 0, 1.12, 0.09, 0.31);
+  box(boat, roof, -0.29, 0.365, 0, 1.21, 0.045, 0.38);
+  box(boat, unlit(0xe6fbff), 1.05, 0.10, 0, 0.10, 0.068, 0.14);
+
+  const wake = new THREE.BufferGeometry();
+  wake.setAttribute('position', new THREE.Float32BufferAttribute([
+    -1.08, 0.015, 0, -5.1, 0.015, 1.10, -5.1, 0.015, -1.10
+  ], 3));
+  wake.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0.5, 1, 1, 1, 0], 2));
+  const foam = new THREE.ShaderMaterial({
+    side: THREE.DoubleSide, transparent: true, depthWrite: false,
+    uniforms: { phase: { value: 0 }, tint: { value: new THREE.Color(lightColor) } },
+    vertexShader: `
+      varying vec2 surface;
+      void main() {
+        surface = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }`,
+    fragmentShader: `
+      uniform float phase;
+      uniform vec3 tint;
+      varying vec2 surface;
+      void main() {
+        float u = surface.x;
+        float v = abs(surface.y - 0.5);
+        float crest = exp(-90.0 * abs(v - u * 0.39));
+        float trail = exp(-24.0 * v) * 0.38;
+        float ripple = 0.56 + 0.44 * sin(u * 64.0 - phase * 4.0);
+        gl_FragColor = vec4(mix(vec3(0.20, 0.39, 0.54), tint, 0.39),
+          (crest + trail) * ripple * (1.0 - u) * 0.72);
+        #include <colorspace_fragment>
+      }`
+  });
+  placeMesh(boat, wake, foam, 0, 0, 0).renderOrder = 1;
+  boat.position.y = waterY + 0.025;
+  boat.rotation.y = direction < 0 ? Math.PI : 0;
+  return { boat, phase: foam.uniforms.phase };
+}
+
+function createSkyline(room, anisotropy, addGlow) {
+  const city = new THREE.Group();
+  // Fit the river and the rooftops inside the existing window's vertical sightlines.
+  city.scale.y = 0.64;
+  city.position.y = 0.45;
+  room.add(city);
+  const rng = randomSequence(716);
+  const time = { value: 0 };
+  const waterY = -8.9;
+  const bankY = waterY + 0.32;
+  const bankZ = -24.5;
+  const map = createCityWindows(anisotropy);
+  const octagon = [
+    [-0.38, 0.5], [0.38, 0.5], [0.5, 0.38], [0.5, -0.38],
+    [0.38, -0.5], [-0.38, -0.5], [-0.5, -0.38], [-0.5, 0.38]
+  ];
+  const round = Array.from({ length: 48 }, (_, i) => {
+    const angle = i / 48 * TAU;
+    const radius = 0.48 + 0.065 * Math.cos(angle * 3);
+    return [Math.sin(angle) * radius, Math.cos(angle) * radius];
+  });
+  const facade = (color, options = {}) => {
+    const material = unlit(color, { map, vertexColors: true, toneMapped: false, ...options });
+    material.onBeforeCompile = shader => {
+      shader.uniforms.cityTime = time;
+      shader.vertexShader = 'varying float facadeDepth;\n' + shader.vertexShader.replace(
+        '#include <project_vertex>', '#include <project_vertex>\nfacadeDepth = -mvPosition.z;'
+      );
+      shader.fragmentShader = 'uniform float cityTime;\nvarying float facadeDepth;\n' +
+        shader.fragmentShader.replace('#include <color_fragment>', `
+          #include <color_fragment>
+          vec2 pane = floor(vMapUv * vec2(8.0, 16.0));
+          float seed = fract(sin(dot(pane, vec2(12.9898, 78.233))) * 43758.5453);
+          float flicker = smoothstep(0.80, 0.99, sin(cityTime * 1.1 + seed * 47.0));
+          diffuseColor.rgb *= 1.0 + 0.58 * flicker * step(0.72, seed);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.039, 0.057, 0.096),
+            smoothstep(36.0, 82.0, facadeDepth) * 0.8);
+        `);
+    };
+    return material;
+  };
+  const loft = (material, section, levels, repeats, x, y, z, shade = true) =>
+    placeMesh(city, cityLoft(section, levels, repeats, shade, 2.5), material, x, y, z);
+  const glassBlue = facade(0x82c6ff);
+  const glassGold = facade(0xffcd79);
+  const glassCyan = facade(0x79eaff);
+  const glassViolet = facade(0xb5bfff);
+  const goldEdge = unlit(0xffcc79, { toneMapped: false });
+  const darkGold = unlit(0xa77753);
+  const coolEdge = unlit(0x8addeb, { toneMapped: false });
+  const foundation = unlit(0x222a3d, { toneMapped: false });
+  const lights = [];
+
+  const sky = paintedTexture(32, 256, (ctx, w, h) => {
+    const gradient = ctx.createLinearGradient(0, 0, 0, h);
+    gradient.addColorStop(0, '#060b1d');
+    gradient.addColorStop(0.47, '#111b34');
+    gradient.addColorStop(0.72, '#314064');
+    gradient.addColorStop(0.87, '#20283f');
+    gradient.addColorStop(1, '#111829');
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, w, h);
+  });
+  placeMesh(city, new THREE.PlaneGeometry(260, 150), unlit(0xffffff, {
+    map: sky, toneMapped: false
+  }), 0, -51, -85);
+
+  box(city, foundation, 0, bankY - 0.16, bankZ - 20, 108, 0.32, 40);
+  box(city, unlit(0x806746), 0, bankY + 0.01, bankZ - 0.45, 108, 0.05, 0.95);
+  box(city, unlit(0xd6a66e), 0, bankY - 0.07, bankZ + 0.015, 108, 0.027, 0.04);
+
+  const matrix = new THREE.Matrix4();
+  const roads = [[0, -4.35, 102, 0.39], [0, -11.6, 101, 0.47], [0, -20.9, 98, 0.34]];
+  for (let i = -8; i <= 8; i++) {
+    roads.push([i * 5.5 + (rng() - 0.5) * 2.2, -8.2, 0.24 + rng() * 0.28, 10 + rng() * 9]);
+  }
+  const asphalt = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1),
+    unlit(0x313448, { toneMapped: false }), roads.length);
+  roads.forEach(([x, z, w, d], i) => {
+    asphalt.setMatrixAt(i, matrix.makeScale(w, 0.008, d).setPosition(x, bankY + 0.006, bankZ + z));
+  });
+  city.add(asphalt);
+
+  const rowLength = 70;
+  const quayLights = new THREE.InstancedMesh(new THREE.BoxGeometry(0.13, 0.09, 0.065), goldEdge, rowLength);
+  for (let i = 0; i < rowLength; i++) {
+    matrix.makeTranslation((i - (rowLength - 1) / 2) * 1.39, bankY + 0.11, bankZ - 0.07);
+    quayLights.setMatrixAt(i, matrix);
+  }
+  city.add(quayLights);
+
+  const buildings = [];
+  for (let row = 0; row < 3; row++) {
+    const count = [37, 35, 28][row];
+    for (let i = 0; i < count; i++) {
+      const x = (i - (count - 1) / 2) * (2.6 + row * 0.51) + (rng() - 0.5) * 1.54;
+      buildings.push({
+        x, z: bankZ - 1.0 - row * 6.1 - rng() * (1.8 + row * 1.4),
+        w: 0.65 + rng() * 1.65, d: 0.7 + rng() * 1.85,
+        h: row === 0 ? 0.24 + rng() * 0.63 : 0.7 + rng() * (1.65 + 0.55 * row)
+      });
+    }
+  }
+  const distant = new THREE.InstancedMesh(cityLoft(octagon, [
+    [0, 1, 1], [0.76, 1, 1], [0.83, 0.85, 0.85], [1, 0.78, 0.78]
+  ], 0.88, true, 1.7), facade(0xffffff), buildings.length);
+  const tints = [0x607aa5, 0x808cb7, 0xb29c81, 0x52728a, 0x686799].map(color => new THREE.Color(color));
+  buildings.forEach(({ x, z, w, h, d }, i) => {
+    matrix.makeScale(w, h, d).setPosition(x, bankY, z);
+    distant.setMatrixAt(i, matrix);
+    distant.setColorAt(i, tints[i % tints.length]);
+  });
+  city.add(distant);
+
+  function beacon(x, y, z, color, phase) {
+    const lens = addGlow(city, x, y, z, 0.28, color, 0.66);
+    lens.renderOrder = 1;
+    lights.push({ lens, phase });
+  }
+
+  // West of the Pearl, blue glass and gold-lit framing.
+  loft(glassBlue, octagon, [
+    [0, 2.48, 1.82], [0.50, 2.48, 1.82], [0.68, 2.10, 1.50],
+    [5.36, 2.10, 1.50, 0.13], [5.68, 1.50, 1.05, 0.13]
+  ], 2.5, -13.1, bankY, -27.0);
+  loft(glassGold, octagon, [
+    [0, 1.70, 1.45], [4.23, 1.60, 1.37], [4.53, 1.41, 1.28], [4.72, 1.28, 1.14]
+  ], 2.3, -10.5, bankY, -28.5);
+  loft(goldEdge, octagon, [[0, 1.63, 1.39], [0.055, 1.60, 1.37]], 1, -10.5, bankY + 4.24, -28.5, false);
+  beacon(-13.1, bankY + 5.72, -26.8, 0x9dcaff, 0.2);
+
+  // Oriental Pearl's tripod, paired observation spheres and broadcast mast.
+  const pearlX = -7.95;
+  const pearlZ = -26.4;
+  const pearlGlass = facade(0xfca944, { vertexColors: false });
+  const ribs = unlit(0xffc781);
+  const orb = new THREE.SphereGeometry(1, 32, 20);
+  const vec = (x, y, z) => new THREE.Vector3(pearlX + x, bankY + y, pearlZ + z);
+  for (let i = 0; i < 3; i++) {
+    const angle = i / 3 * TAU;
+    const x = Math.sin(angle);
+    const z = Math.cos(angle);
+    beam(city, ribs, vec(x * 1.27, 0, z * 1.0), vec(x * 0.18, 2.52, z * 0.18), 0.075);
+    beam(city, darkGold, vec(x * 0.21, 2.40, z * 0.21), vec(x * 0.12, 5.72, z * 0.12), 0.087);
+  }
+  const ring = new THREE.TorusGeometry(1, 0.022, 6, 40);
+  for (const [height, radius] of [[2.64, 0.81], [5.40, 0.58], [6.28, 0.21]]) {
+    placeMesh(city, orb, pearlGlass, pearlX, bankY + height, pearlZ).scale.set(radius, radius * 0.86, radius);
+    const band = placeMesh(city, ring, goldEdge, pearlX, bankY + height, pearlZ);
+    band.scale.setScalar(radius * 1.01);
+    band.rotation.x = Math.PI / 2;
+  }
+  const mast = new THREE.LatheGeometry([
+    [0.12, 0], [0.12, 0.24], [0.07, 0.25], [0.07, 0.52], [0.026, 0.53], [0.014, 1]
+  ].map(point => new THREE.Vector2(...point)), 12);
+  placeMesh(city, mast, goldEdge, pearlX, bankY + 6.27, pearlZ);
+  beacon(pearlX, bankY + 7.29, pearlZ, 0xff934f, 2.1);
+
+  // The Convention Center's ribbed emerald globes rise from a shared podium.
+  const domeZ = -25.63;
+  const domeGreen = facade(0x55dba6, { vertexColors: false });
+  const domeRib = unlit(0x387e70);
+  const dome = new THREE.SphereGeometry(1, 32, 16, 0, TAU, 0, Math.PI * 0.62);
+  const conventionX = -3.65;
+  loft(glassCyan, octagon, [[0, 3.64, 1.72], [0.32, 3.48, 1.60]], 0.25, conventionX, bankY, domeZ);
+  for (const [x, r] of [[conventionX - 0.81, 0.79], [conventionX + 0.78, 0.61]]) {
+    placeMesh(city, dome, domeGreen, x, bankY + 0.48, domeZ).scale.set(r, r, r);
+    for (let i = 0; i < 4; i++) {
+      const meridian = placeMesh(city, ring, domeRib, x, bankY + 0.49, domeZ);
+      meridian.rotation.y = i * Math.PI / 4;
+      meridian.scale.setScalar(r * 0.995);
+    }
+  }
+
+  // Jin Mao's eight setbacks and the illuminated pagoda eaves.
+  const jinX = 1.38;
+  const jinZ = -27.0;
+  const pagoda = [[0, 1.82, 1.55], [2.72, 1.73, 1.46]];
+  for (let i = 0; i < 8; i++) {
+    const y = 2.72 + i * 0.51;
+    const w = 1.72 - i * 0.16;
+    pagoda.push([y + 0.025, w * 1.09, w * 0.90], [y + 0.11, w * 1.09, w * 0.90],
+      [y + 0.19, w * 0.94, w * 0.79], [y + 0.51, w * 0.92, w * 0.78]);
+    loft(goldEdge, octagon, [[0, w * 1.09, w * 0.90], [0.032, w * 1.10, w * 0.91]],
+      1, jinX, bankY + y + 0.081, jinZ, false);
+  }
+  loft(glassGold, octagon, pagoda, 3.3, jinX, bankY, jinZ);
+  placeMesh(city, mast, goldEdge, jinX, bankY + 6.68, jinZ).scale.set(0.8, 0.74, 0.8);
+  beacon(jinX, bankY + 7.44, jinZ, 0xffdfa2, 3.6);
+
+  // SWFC's narrowing slab meets a genuinely open trapezoid at its crown.
+  const swfcX = 4.49;
+  const swfcZ = -28.0;
+  loft(glassCyan, octagon, [
+    [0, 2.06, 1.71], [1.2, 2.06, 1.71], [4.8, 1.81, 1.38], [7.27, 1.59, 0.74]
+  ], 3.6, swfcX, bankY, swfcZ);
+  const crown = new THREE.Shape();
+  crown.moveTo(-0.79, 0);
+  crown.lineTo(0.79, 0);
+  crown.lineTo(0.74, 1.36);
+  crown.lineTo(-0.74, 1.36);
+  crown.closePath();
+  const aperture = new THREE.Path();
+  aperture.moveTo(-0.39, 0.32);
+  aperture.lineTo(-0.49, 1.10);
+  aperture.lineTo(0.49, 1.10);
+  aperture.lineTo(0.39, 0.32);
+  aperture.closePath();
+  crown.holes.push(aperture);
+  placeMesh(city, new THREE.ExtrudeGeometry(crown, {
+    depth: 0.53, bevelEnabled: true, bevelSegments: 1, steps: 1, bevelSize: 0.028, bevelThickness: 0.028
+  }), [unlit(0x59aebd), unlit(0x2f7189)], swfcX, bankY + 7.24, swfcZ - 0.27);
+  box(city, coolEdge, swfcX, bankY + 8.43, swfcZ + 0.29, 1.45, 0.034, 0.031);
+  beacon(swfcX + 0.60, bankY + 8.64, swfcZ, 0xc2f8ff, 1.2);
+
+  // Shanghai Tower's rounded triangular skin tapers and twists 120 degrees.
+  const shX = 7.79;
+  const shZ = -26.9;
+  const shLevels = Array.from({ length: 39 }, (_, i) => {
+    const t = i / 38;
+    const w = 2.45 - t * 0.72 - 0.26 * t ** 4;
+    return [t * 9.47, w, w * 0.86, t * TAU / 3];
+  });
+  loft(glassViolet, round, shLevels, 4, shX, bankY, shZ);
+  const helicalRib = unlit(0x7688bb, { toneMapped: false });
+  for (let corner = 0; corner < 3; corner++) {
+    const [x, z] = round[corner * 16];
+    const points = shLevels.map(([y, w, d, turn]) => new THREE.Vector3(
+      x * w * Math.cos(turn) + z * d * Math.sin(turn), y,
+      z * d * Math.cos(turn) - x * w * Math.sin(turn)
+    ));
+    const curve = new THREE.CatmullRomCurve3(points);
+    placeMesh(city, new THREE.TubeGeometry(curve, 38, 0.015, 5), helicalRib, shX, bankY, shZ);
+  }
+  const crownLevels = shLevels.slice(-2).map(([y, w, d, turn]) => [y + 0.018, w * 1.015, d * 1.015, turn]);
+  loft(unlit(0xbcb9ff, { toneMapped: false }), round, crownLevels, 1, shX, bankY, shZ, false);
+  const glow = addGlow(city, shX, bankY + 9.37, shZ + 0.31, 1.65, 0xa5afff, 0.29);
+  glow.renderOrder = 1;
+  beacon(shX, bankY + 9.48, shZ, 0xdbd5ff, 4.4);
+
+  // The media tower uses a pixel grid over its curved, stepped envelope.
+  const mediaX = 11.78;
+  const mediaZ = -25.85;
+  loft(facade(0xc76aab), octagon, [
+    [0, 2.18, 1.58], [0.53, 2.18, 1.58], [0.80, 1.92, 1.45],
+    [5.60, 1.92, 1.45], [5.95, 1.62, 1.37]
+  ], 2.6, mediaX, bankY, mediaZ);
+  const media = new THREE.ShaderMaterial({
+    uniforms: { time },
+    vertexShader: `
+      varying vec2 panel;
+      void main() {
+        panel = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }`,
+    fragmentShader: `
+      uniform float time;
+      varying vec2 panel;
+      void main() {
+        vec2 grid = panel * vec2(30.0, 86.0);
+        vec2 cell = floor(grid);
+        vec2 local = abs(fract(grid) - 0.5);
+        float pixel = 1.0 - smoothstep(0.29, 0.48, max(local.x, local.y));
+        float wave = 0.5 + 0.5 * sin(cell.y * 0.20 + cell.x * 0.28 - time * 0.90);
+        float ribbon = pow(0.5 + 0.5 * sin(panel.y * 21.0 - panel.x * 4.0 - time * 0.62), 4.0);
+        vec3 tint = mix(vec3(0.59, 0.012, 0.087), vec3(0.94, 0.07, 0.53), wave);
+        gl_FragColor = vec4(vec3(0.09, 0.007, 0.038) + tint * pixel * (0.30 + 0.58 * ribbon), 1.0);
+        #include <colorspace_fragment>
+      }`
+  });
+  const panelSection = Array.from({ length: 11 }, (_, i) => {
+    const t = (i - 5) / 5;
+    return [0.5 * t, 0.45 - 0.095 * t * t];
+  });
+  // The screen loft is open at the back, inside the facade.
+  const screen = cityLoft([...panelSection, [0.37, 0.18], [-0.37, 0.18]], [
+    [0, 1.85, 1.83], [4.66, 1.85, 1.83]
+  ], 1);
+  placeMesh(city, screen, media, mediaX, bankY + 0.80, mediaZ);
+  beacon(mediaX, bankY + 5.99, mediaZ, 0xff6eac, 5.1);
+
+  createHuangpuWater(city, time, waterY, bankZ, [
+    [-25, 6, '686f98'], [-13.1, 2.8, '65baff'], [-9, 2.7, 'ffae51'],
+    [pearlX, 1.8, 'ffc273'], [conventionX, 1.8, '63d6b0'], [jinX, 2.1, 'ffc064'],
+    [swfcX, 1.8, '78dffc'], [shX, 2.05, 'b8abff'], [mediaX, 2.45, 'fb4a96'], [23, 7, '655ba8']
+  ]);
+  const boats = [
+    { ...createRiverBoat(city, waterY, 0xffcd8b, 1), offset: 0.35, z: -20.25, speed: 0.15 },
+    { ...createRiverBoat(city, waterY, 0x7ddaff, -1), offset: 0.55, z: -16.55, speed: -0.12 },
+    { ...createRiverBoat(city, waterY, 0xff9ab4, 1), offset: 0.63, z: -22.98, speed: 0.11 }
+  ];
+  boats[1].boat.scale.setScalar(0.77);
+  boats[2].boat.scale.setScalar(0.58);
+
+  const mistMap = paintedTexture(256, 64, (ctx, w, h) => {
+    for (let i = 0; i < 16; i++) {
+      const x = (0.13 + 0.74 * rng()) * w;
+      const y = (0.34 + 0.32 * rng()) * h;
+      const r = 17 + rng() * 19;
+      const fade = ctx.createRadialGradient(x, y, 0, x, y, r);
+      fade.addColorStop(0, '#afbbea45');
+      fade.addColorStop(1, '#8897ce00');
+      ctx.fillStyle = fade;
+      ctx.fillRect(x - r, y - r, r * 2, r * 2);
+    }
+  });
+  const mists = [
+    [-8, -5.55, -34, 38, 2.32, 0.31],
+    [15, -1.40, -44, 52, 4.20, 0.32],
+    [-11, 1.85, -61, 57, 3.4, 0.38],
+    [14, -8.0, -25.1, 40, 1.38, 0.12]
+  ].map(([x, y, z, w, h, opacity]) => ({
+    x, mesh: placeMesh(city, new THREE.PlaneGeometry(w, h), unlit(0xffffff, {
+      map: mistMap, transparent: true, depthWrite: false, opacity, toneMapped: false
+    }), x, y, z)
+  }));
+
+  const aircraft = addGlow(city, -35, 2, -45, 0.30, 0xe0ecff, 0);
+  aircraft.renderOrder = 1;
+  return elapsed => {
+    time.value = elapsed;
+    city.position.x = 0.24 * Math.sin(elapsed * 0.13);
+    city.rotation.y = 0.0038 * Math.sin(elapsed * 0.10);
+    for (const { lens, phase } of lights) {
+      lens.material.opacity = 0.30 + 0.66 * Math.max(0, Math.sin(elapsed * 1.9 + phase)) ** 8;
+    }
+    for (const { boat, phase, offset, z, speed } of boats) {
+      boat.position.x = 94 * THREE.MathUtils.euclideanModulo(offset + elapsed * speed / 94, 1) - 47;
+      boat.position.z = z + 0.045 * Math.sin(elapsed * 0.83 + offset * 10);
+      boat.rotation.z = 0.016 * Math.sin(elapsed * 1.13 + offset * 10);
+      phase.value = elapsed;
+    }
+    mists.forEach(({ x, mesh }, i) => {
+      mesh.position.x = x + (3 + i * 0.9) * Math.sin(elapsed * 0.042 + i * 1.7);
+    });
+    const flight = elapsed % 79;
+    aircraft.visible = flight > 22 && flight < 59;
+    aircraft.position.set(-43 + (flight - 22) * 2.26, -0.8 + 0.013 * flight, -43);
+    aircraft.material.opacity = 0.28 + 0.62 * Math.max(0, Math.sin(flight * 4.1)) ** 17;
   };
 }
 
@@ -1903,6 +2342,11 @@ function disposeObjects(root, textures = false, resources = new Set()) {
     for (const material of [].concat(node.material)) {
       resources.add(material);
       if (textures && material.map) resources.add(material.map);
+      if (textures && material.isShaderMaterial) {
+        for (const { value } of Object.values(material.uniforms)) {
+          if (value?.isTexture) resources.add(value);
+        }
+      }
     }
   });
   for (const resource of resources) resource.dispose();
