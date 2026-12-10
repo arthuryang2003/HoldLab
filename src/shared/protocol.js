@@ -169,8 +169,23 @@
 
   const DEFAULT_PORT = 37890;
 
+  function parseRoomCodeTarget(raw) {
+    if (typeof raw !== 'string') return null;
+    const code = raw.trim().toUpperCase();
+    if (/^[A-Z0-9]{4,12}$/.test(code)) return { roomCode: code, port: DEFAULT_PORT };
+
+    const match = /^([A-Z0-9]{4,12})-(\d{2,5})$/.exec(code);
+    if (!match) return null;
+    const port = Number(match[2]);
+    return port >= 1 && port <= 65535 ? { roomCode: match[1], port } : null;
+  }
+
   function isRoomCodeOnly(raw) {
-    return typeof raw === 'string' && /^[a-z0-9]{4,12}$/i.test(raw.trim());
+    return Boolean(parseRoomCodeTarget(raw));
+  }
+
+  function formatRoomShareCode(roomCode, port) {
+    return port && port !== DEFAULT_PORT ? `${roomCode}-${port}` : roomCode;
   }
 
   function formatCard(card) {
@@ -326,7 +341,9 @@
     normalizeBlinds,
     normalizeTurnTimeLimit,
     generateClientUid,
+    parseRoomCodeTarget,
     isRoomCodeOnly,
+    formatRoomShareCode,
     formatCard,
     computePotOdds,
     computeBetPreview,

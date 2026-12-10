@@ -302,6 +302,7 @@ input[type="range"] {
 }
 
 #form-create .allow-coach,
+#form-create .enable-p2p,
 #form-ai .allow-coach {
   flex-direction: row;
   align-items: center;
@@ -309,9 +310,15 @@ input[type="range"] {
   cursor: pointer;
 }
 
-.allow-coach input {
+.allow-coach input,
+.enable-p2p input {
+  flex-shrink: 0;
   margin: 0;
   accent-color: var(--champagne);
+}
+
+.enable-p2p {
+  color: var(--jade-deep);
 }
 
 .relay-config {
@@ -327,8 +334,18 @@ input[type="range"] {
   cursor: pointer;
 }
 
-.relay-config > input {
+.relay-config > label {
   margin-top: 8px;
+}
+
+.join-status {
+  margin: 0;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--jade-soft);
+  color: var(--jade-deep);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
 }
 
 .hint {
@@ -2446,10 +2463,32 @@ input[type="range"] {
   text-overflow: ellipsis;
 }
 
-#room-code {
-  color: var(--gold-bright);
-  font-size: 15px;
+.room-code-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 8px;
+  border: 1px solid var(--gold-soft);
+  border-radius: var(--radius-sm);
+  background: var(--gold-soft);
+}
+
+.room-code-row > span {
+  grid-column: 1 / -1;
+  color: var(--ink-soft);
+  font-size: 12.5px;
   font-weight: 700;
+}
+
+#room-code {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--gold-bright);
+  font-size: 18px;
+  font-weight: 800;
+  overflow-wrap: anywhere;
 }
 
 #ledger-list {

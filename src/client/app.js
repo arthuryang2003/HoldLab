@@ -172,6 +172,7 @@
   const el = {
     lobby: $('lobby'),
     lobbyError: $('lobby-error'),
+    joinStatus: $('join-status'),
     lobbyClientUid: $('lobby-client-uid'),
 
     // AI quick start form
@@ -203,6 +204,8 @@
     createStack: $('create-stack'),
     createPort: $('create-port'),
     createAllowCoach: $('create-allow-coach'),
+    createEnableP2p: $('create-enable-p2p'),
+    createP2pPeers: $('create-p2p-peers'),
     createRelayUrl: $('create-relay-url'),
     btnCreate: $('btn-create'),
 
@@ -211,6 +214,7 @@
     joinNick: $('join-nick'),
     joinAvatar: $('join-avatar'),
     joinInvite: $('join-invite'),
+    joinP2pPeers: $('join-p2p-peers'),
     joinRelayUrl: $('join-relay-url'),
     btnJoin: $('btn-join'),
 
@@ -323,6 +327,9 @@
   const jarSlots = [];
   const DEFAULT_COACH_CARD_OPEN = { potOdds: false, gto: false, local: false, ai: false, odds: false };
   const RELAY_URL_KEY = 'holdlab_relay_url';
+  const P2P_PEERS_KEY = 'holdlab_p2p_peers';
+  const P2P_CONNECTING = '正在通过内置 P2P 打洞组网（首次约需 2–6 秒）…';
+  const P2P_JOINING = '直连通道已就绪，正在入座…';
   const CLIENT_UID_KEY = 'holdlab_client_uid';
   const clientUid = loadClientUid();
   const BETTING_PHASES = new Set([
@@ -338,6 +345,7 @@
     seatCountdown: null,
     isHost: false,
     roomInfo: null,
+    p2pStatus: null,
     conn: null,
     welcome: null,
     view: null,
@@ -406,6 +414,12 @@
 
   function setLobbyError(message) {
     if (el.lobbyError) el.lobbyError.textContent = message || '';
+  }
+
+  function setJoinStatus(message) {
+    el.joinStatus.hidden = !message;
+    el.joinStatus.textContent = message;
+    for (const button of [el.btnJoin, el.btnCreate, el.btnAiStart]) button.disabled = Boolean(message);
   }
 
   function showToast(message, durationMs) {
@@ -723,8 +737,8 @@
     layoutStageActions(width, height, actionEdge, rightSeatBounds, handBounds);
     layoutWaitingCta(el.waitingCta, width, height, actionEdge, rightSeatBounds);
     layoutWaitingCta(el.rebuyCta, width, height, actionEdge, rightSeatBounds);
-    const slots = Array.from(el.opponents.children);
     const count = state.view?.config?.maxSeats ?? state.view?.seats?.length ?? 0;
+    const slots = count > 0 ? Array.from(el.opponents.children) : [];
     const positions = [{ left: 50, top: 85 }, ...logic.getOpponentArcPositions(count - 1)];
     const origin = state.view?.viewerSeat ?? 0;
     const area = { width, top, bottom: height - edge };
@@ -882,13 +896,15 @@
     return uid;
   }
 
-  function syncRelayUrl(source) {
-    const url = source.value.trim();
-    storeValue(RELAY_URL_KEY, url);
-    for (const input of [el.createRelayUrl, el.joinRelayUrl]) {
-      if (input !== source) input.value = url;
+  function bindNetworkSetting(key, createInput, joinInput) {
+    createInput.value = joinInput.value = readStoredValue(key);
+    for (const [input, other] of [[createInput, joinInput], [joinInput, createInput]]) {
+      input.addEventListener('input', () => {
+        const value = input.value.trim();
+        storeValue(key, value);
+        other.value = value;
+      });
     }
-    return url;
   }
 
   function isRelayUrlValid(value) {
@@ -952,18 +968,42 @@
   }
 
   function currentRoomCode() {
-    return state.view?.roomCode || state.welcome?.roomCode || state.conn?.roomCode || '—';
+    const roomCode = state.view?.roomCode || state.welcome?.roomCode || state.conn?.roomCode;
+    if (!roomCode) return '—';
+    if (state.roomInfo?.shareCode) return state.roomInfo.shareCode;
+    let port = state.roomInfo?.port ?? state.conn?.p2p?.targetPort ?? state.conn?.targetPort;
+    if (port == null && !state.conn?.viaRelay && URL.canParse(state.conn?.wsUrl)) {
+      const url = new URL(state.conn.wsUrl);
+      port = Number(url.port || (url.protocol === 'wss:' ? 443 : 80));
+    }
+    return protocol.formatRoomShareCode(roomCode, port);
   }
 
-  function networkMode(view) {
+  function renderNetworkMode(view) {
+    let text = '局域网直连';
+    let error = '';
+    const hostP2p = state.roomInfo?.p2p;
     if (state.conn?.viaRelay) {
-      return isWsOpen() ? '跨网中继已连接' : '中继连接中或失败';
-    }
-    if (state.isHost && (view?.relayUrl || state.roomInfo?.relayUrl)) {
-      return (view?.relayConnected ?? state.roomInfo?.relayConnected)
+      text = isWsOpen() ? '跨网中继已连接' : '中继连接中或失败';
+    } else if (state.conn?.p2p) {
+      text = '跨网直连（内置 P2P）';
+    } else if (state.isHost && hostP2p) {
+      const live = state.p2pStatus;
+      const status = live?.role === 'host' && live.roomCode === state.roomInfo.roomCode ? live : hostP2p;
+      if (status.state === 'error' || status.ok === false) {
+        text = '跨网直连异常（仍支持局域网地址）';
+        error = status.error || '';
+      } else if (status.state === 'ready') {
+        text = '跨网直连已就绪（房间号可直接使用）';
+      } else {
+        text = '跨网直连（正在打洞组网…）';
+      }
+    } else if (state.isHost && (view?.relayUrl || state.roomInfo?.relayUrl)) {
+      text = (view?.relayConnected ?? state.roomInfo?.relayConnected)
         ? '跨网中继已连接' : '中继连接中或失败';
     }
-    return '局域网直连';
+    el.networkMode.textContent = text;
+    el.networkMode.title = error;
   }
 
   function currentReconnectCode() {
@@ -2184,7 +2224,7 @@
     if (el.inviteText) el.inviteText.textContent = currentInviteText();
     el.roomCode.textContent = currentRoomCode();
     el.btnCopyRoomCode.disabled = el.roomCode.textContent === '—';
-    el.networkMode.textContent = networkMode(view);
+    renderNetworkMode(view);
     if (el.blindsText) el.blindsText.textContent = blindsStr;
     if (el.handText) el.handText.textContent = handStr;
     if (el.reconnectCode) el.reconnectCode.textContent = currentReconnectCode();
@@ -2467,20 +2507,60 @@
   }
 
   // ------------------------------------------------------------------ WS client
+  function stopP2p() {
+    return window.holdlab?.p2pStop?.().catch((err) => console.warn('无法停止跨网直连', err));
+  }
+
+  function failP2pConnection(message) {
+    closeWs();
+    stopP2p();
+    state.pending = false;
+    if (state.welcome) {
+      setConnectionStatus('跨网直连失败', true, 'disconnected');
+      showToast(message);
+      renderTable();
+    } else {
+      state.conn = null;
+      state.mode = 'lobby';
+      setJoinStatus('');
+      showScreen('lobby');
+      setLobbyError(message);
+    }
+  }
+
+  async function connectP2p(conn, reconnecting = false) {
+    state.conn = conn;
+    if (reconnecting) setConnectionStatus(P2P_CONNECTING, false, '');
+    else setJoinStatus(P2P_CONNECTING);
+
+    try {
+      if (!window.holdlab?.p2pConnectRoom) throw new Error('请在桌面客户端中使用内置跨网直连');
+      const result = await window.holdlab.p2pConnectRoom(conn.p2p);
+      if (state.conn !== conn) return;
+      if (!result?.ok || !result.localUrl) throw new Error(result?.error || '跨网直连失败');
+      if (!reconnecting) setJoinStatus(P2P_JOINING);
+      connectWs({ ...conn, wsUrl: result.localUrl });
+    } catch (err) {
+      if (state.conn === conn) failP2pConnection(err?.message || '跨网直连失败');
+    }
+  }
+
   function connectWs(conn) {
     closeWs();
     state.conn = { ...conn, relayReady: false };
     state.closingIntentionally = false;
     state.mode = 'online';
     state.pending = true;
-    setConnectionStatus('连接中…', false, '');
+    setConnectionStatus(conn.p2p ? P2P_JOINING : '连接中…', false, '');
 
     let ws;
     try {
       ws = new WebSocket(conn.wsUrl);
     } catch (err) {
       state.pending = false;
-      if (!state.welcome) {
+      if (conn.p2p) {
+        failP2pConnection('无法建立房间连接，请重试跨网直连');
+      } else if (!state.welcome) {
         state.mode = 'lobby';
         showScreen('lobby');
         setLobbyError(`连接地址无效：${err && err.message ? err.message : err}`);
@@ -2493,6 +2573,7 @@
 
     state.ws = ws;
     const relay = protocol.RELAY_MSG;
+    let awaitingP2pWelcome = Boolean(conn.p2p);
     function failRelay(message) {
       closeWs();
       state.pending = false;
@@ -2506,8 +2587,10 @@
         renderTable();
       }
     }
-    const relayTimeout = conn.viaRelay ? setTimeout(() => {
-      if (state.ws === ws) failRelay('中继连接超时，请确认中继地址和房间号');
+    const joinTimeout = conn.viaRelay || conn.p2p ? setTimeout(() => {
+      if (state.ws !== ws) return;
+      if (awaitingP2pWelcome) failP2pConnection('进入房间超时，请确认房主仍在开桌');
+      else failRelay('中继连接超时，请确认中继地址和房间号');
     }, 12000) : null;
 
     function sendJoin() {
@@ -2569,7 +2652,9 @@
 
       switch (msg.type) {
         case protocol.SERVER_MSG.WELCOME: {
-          clearTimeout(relayTimeout);
+          clearTimeout(joinTimeout);
+          if (awaitingP2pWelcome && !state.welcome) setJoinStatus('');
+          awaitingP2pWelcome = false;
           state.welcome = msg;
           state.isHost = !!msg.isHost;
           state.conn.playerToken = msg.playerToken;
@@ -2600,7 +2685,9 @@
         case protocol.SERVER_MSG.ERROR: {
           state.pending = false;
           const errText = msg.message || msg.code || '操作失败';
-          if (!state.welcome) {
+          if (awaitingP2pWelcome) {
+            failP2pConnection(errText);
+          } else if (!state.welcome) {
             closeWs();
             state.mode = 'lobby';
             showScreen('lobby');
@@ -2619,7 +2706,7 @@
     });
 
     ws.addEventListener('close', () => {
-      clearTimeout(relayTimeout);
+      clearTimeout(joinTimeout);
       if (state.ws !== ws) return;
       stopPing();
       stopTurnCountdown();
@@ -2628,7 +2715,9 @@
 
       if (state.closingIntentionally || state.mode !== 'online') return;
 
-      if (!state.welcome) {
+      if (awaitingP2pWelcome) {
+        failP2pConnection('跨网直连已断开，请确认房主仍在开桌');
+      } else if (!state.welcome) {
         state.mode = 'lobby';
         showScreen('lobby');
         setLobbyError(conn.viaRelay
@@ -2664,6 +2753,7 @@
 
   async function handleAiQuickStart(event) {
     event.preventDefault();
+    if (el.btnJoin.disabled || el.btnCreate.disabled || el.btnAiStart.disabled) return;
     setLobbyError('');
 
     const nickname = (el.aiNick ? el.aiNick.value : '').trim() || '牌手';
@@ -2697,6 +2787,7 @@
         aiDifficulty,
         dealerAvatar,
         allowCoach: el.aiAllowCoach.checked,
+        enableP2p: false,
         autoStart: true
       });
       state.isHost = true;
@@ -2726,6 +2817,7 @@
 
   async function handleCreateSubmit(event) {
     event.preventDefault();
+    if (el.btnJoin.disabled || el.btnCreate.disabled || el.btnAiStart.disabled) return;
     setLobbyError('');
 
     const nickname = el.createNick.value.trim().slice(0, 20) || '房主';
@@ -2737,7 +2829,7 @@
     if (!el.formCreate.reportValidity()) return;
     const startingStack = Math.floor(Number(el.createStack ? el.createStack.value : 2000));
     const port = Math.floor(Number(el.createPort ? el.createPort.value : 37890));
-    const relayUrl = syncRelayUrl(el.createRelayUrl);
+    const relayUrl = el.createRelayUrl.value.trim();
 
     if (startingStack < blinds.bigBlind) {
       setLobbyError('初始筹码不能小于大盲');
@@ -2766,6 +2858,8 @@
         maxSeats,
         dealerAvatar,
         allowCoach: el.createAllowCoach.checked,
+        enableP2p: el.createEnableP2p.checked,
+        p2pPeers: el.createP2pPeers.value.trim(),
         relayUrl: relayUrl || undefined,
         autoStart: false
       });
@@ -2796,26 +2890,27 @@
 
   function handleJoinSubmit(event) {
     event.preventDefault();
+    if (el.btnJoin.disabled || el.btnCreate.disabled || el.btnAiStart.disabled) return;
     setLobbyError('');
 
     const nickname = el.joinNick.value.trim() || '好友';
     const avatar = (el.joinAvatar && el.joinAvatar.value) || 'rabbit';
     const raw = el.joinInvite.value.trim();
-    const viaRelay = protocol.isRoomCodeOnly(raw);
+    const target = protocol.parseRoomCodeTarget(raw);
     let conn;
-    if (viaRelay) {
-      const relayUrl = el.joinRelayUrl.value.trim() || readStoredValue(RELAY_URL_KEY);
-      if (!relayUrl) {
-        setLobbyError('使用纯房间号联机请先在「中继服务器设置」填写中继地址，或输入局域网地址 IP:端口/房间号');
-        return;
-      }
-      if (!isRelayUrlValid(relayUrl)) {
+    if (target) {
+      const relayUrl = el.joinRelayUrl.value.trim();
+      if (relayUrl && !isRelayUrlValid(relayUrl)) {
         setLobbyError('请输入以 ws:// 或 wss:// 开头的中继地址');
         return;
       }
-      el.joinRelayUrl.value = relayUrl;
-      syncRelayUrl(el.joinRelayUrl);
-      conn = { wsUrl: relayUrl, roomCode: raw.toUpperCase(), viaRelay: true };
+      const { roomCode, port: targetPort } = target;
+      if (relayUrl) {
+        conn = { wsUrl: relayUrl, roomCode, targetPort, viaRelay: true };
+      } else {
+        const customPeers = el.joinP2pPeers.value.trim();
+        conn = { roomCode, p2p: { roomCode, targetPort, customPeers } };
+      }
     } else {
       const parsed = parseDirectInvite(raw);
       if (!parsed.ok) {
@@ -2830,14 +2925,16 @@
     state.welcome = null;
     state.view = null;
     state.lastTurnKey = null;
-    connectWs({
+    const joinConn = {
       ...conn,
       chooseSeat: true,
       nickname,
       avatar,
       playerToken: conn.playerToken || readStoredValue(tokenStorageKey(conn.roomCode)) ||
         readStoredValue(tokenStorageKey(conn.roomCode, nickname))
-    });
+    };
+    if (conn.p2p) connectP2p(joinConn);
+    else connectWs(joinConn);
   }
 
   function parseDirectInvite(raw) {
@@ -2863,6 +2960,7 @@
   async function leaveToLobby() {
     const wasHost = state.isHost;
     closeWs();
+    const tunnelStopped = stopP2p();
     closeTagModal();
     closeAddAiModal();
     dispose3D();
@@ -2880,6 +2978,7 @@
     state.coachTargetDetails.clear();
     state.lastTurnKey = null;
     renderShowdownBanner(null);
+    setJoinStatus('');
     setLobbyError('');
     showScreen('lobby');
 
@@ -2890,14 +2989,18 @@
         showToast(`停止本地房间失败：${err && err.message ? err.message : err}`);
       }
     }
+    await tunnelStopped;
   }
 
   // ------------------------------------------------------------------ bind DOM
   initLobbyControls();
-  for (const input of [el.createRelayUrl, el.joinRelayUrl]) {
-    input.value = readStoredValue(RELAY_URL_KEY);
-    input.addEventListener('input', () => syncRelayUrl(input));
-  }
+  bindNetworkSetting(RELAY_URL_KEY, el.createRelayUrl, el.joinRelayUrl);
+  bindNetworkSetting(P2P_PEERS_KEY, el.createP2pPeers, el.joinP2pPeers);
+  const unsubscribeP2pStatus = window.holdlab?.onP2pStatus?.((status) => {
+    state.p2pStatus = status;
+    if (state.mode === 'online') renderNetworkMode(state.view);
+  });
+  if (unsubscribeP2pStatus) window.addEventListener('unload', unsubscribeP2pStatus, { once: true });
   bindRaiseControls();
   bindAiSettings();
   el.btnCoachToggle.addEventListener('click', () => setCoachOpen(!state.coachOpen));
@@ -2937,8 +3040,9 @@
 
   if (el.btnReconnect) {
     el.btnReconnect.addEventListener('click', () => {
-      if (state.mode !== 'online' || !state.conn) return;
-      connectWs(state.conn);
+      if (state.mode !== 'online' || !state.conn || el.btnReconnect.hidden) return;
+      if (state.conn.p2p) connectP2p(state.conn, true);
+      else connectWs(state.conn);
     });
   }
 

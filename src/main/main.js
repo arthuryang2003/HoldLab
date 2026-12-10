@@ -3,7 +3,8 @@ const path = require('path');
 const { Worker } = require('worker_threads');
 const { app, BrowserWindow, ipcMain, clipboard, Menu, safeStorage } = require('electron');
 const { DeepSeekService } = require('./deepseekService');
-const { normalizeBlinds, normalizeTurnTimeLimit } = require('../shared/protocol');
+const { EasyTierManager } = require('./easytierManager');
+const { DEFAULT_PORT, formatRoomShareCode, normalizeBlinds, normalizeTurnTimeLimit } = require('../shared/protocol');
 
 const argv = process.argv.slice(1);
 const SMOKE = argv.includes('--smoke-test');
@@ -15,9 +16,17 @@ if (userDataArg) {
 
 let mainWindow = null;
 let room = null;
+let roomOperation = Promise.resolve();
+let quitting = false;
 let activeGtoWorker = null;
 let gtoSeq = 0;
 let deepSeekService = null;
+const easyTierManager = new EasyTierManager({
+  onStatus(status) {
+    const contents = mainWindow?.webContents;
+    if (contents && !contents.isDestroyed()) contents.send('holdlab:p2p-status', status);
+  }
+});
 
 function getDeepSeekService() {
   if (!deepSeekService) {
@@ -88,9 +97,10 @@ function solvePostflopInWorker(input) {
 }
 
 async function stopRoom() {
-  if (!room) return;
   const r = room;
   room = null;
+  await easyTierManager.stop();
+  if (!r) return;
   try {
     await r.stop();
   } catch (err) {
@@ -98,18 +108,26 @@ async function stopRoom() {
   }
 }
 
+function queueRoomOperation(operation) {
+  const result = roomOperation.then(operation);
+  roomOperation = result.catch(() => {});
+  return result;
+}
+
 function registerIpc() {
-  ipcMain.handle('holdlab:create-room', async (_e, opts) => {
+  ipcMain.handle('holdlab:create-room', (_e, opts) => queueRoomOperation(async () => {
     // Lazy require so the window (and smoke test) works even without the server module.
     const { RoomServer } = require('../server/roomServer');
     await stopRoom();
+    if (quitting) throw new Error('程序正在退出');
     const o = opts || {};
     const config = {
-      port: Number.isFinite(Number(o.port)) ? Number(o.port) : 37890,
+      port: Number.isFinite(Number(o.port)) ? Number(o.port) : DEFAULT_PORT,
       ...normalizeBlinds({ bigBlind: o.bigBlind, smallBlind: o.smallBlind }),
       turnTimeLimitSec: normalizeTurnTimeLimit(o.turnTimeLimitSec),
       startingStack: Number(o.startingStack) || 2000,
-      allowCoach: o.allowCoach !== false
+      allowCoach: o.allowCoach !== false,
+      enableP2p: Boolean(o.enableP2p)
     };
     if (o.maxSeats !== undefined) config.maxSeats = Number(o.maxSeats);
     if (o.aiCount !== undefined) config.aiCount = Number(o.aiCount);
@@ -121,13 +139,34 @@ function registerIpc() {
     if (typeof o.relayUrl === 'string') config.relayUrl = o.relayUrl;
     const r = new RoomServer(config);
     const info = await r.start();
+    if (quitting) {
+      await r.stop();
+      throw new Error('程序正在退出');
+    }
     room = r;
+    if (config.enableP2p) {
+      info.p2p = await easyTierManager.startHost({
+        roomCode: info.roomCode,
+        roomPort: info.port,
+        customPeers: o.p2pPeers
+      });
+      info.shareCode = formatRoomShareCode(info.roomCode, info.port);
+    }
     return info;
-  });
-  ipcMain.handle('holdlab:stop-room', async () => {
+  }));
+  ipcMain.handle('holdlab:stop-room', () => queueRoomOperation(async () => {
     await stopRoom();
     return true;
+  }));
+  ipcMain.handle('holdlab:p2p-connect-room', (_e, opts) => {
+    if (quitting) throw new Error('程序正在退出');
+    return easyTierManager.startClient(opts || {});
   });
+  ipcMain.handle('holdlab:p2p-stop', async () => {
+    await easyTierManager.stop();
+    return true;
+  });
+  ipcMain.handle('holdlab:p2p-status', () => easyTierManager.getStatus());
   ipcMain.handle('holdlab:copy-text', (_e, text) => {
     clipboard.writeText(String(text == null ? '' : text));
     return true;
@@ -258,10 +297,13 @@ registerIpc();
 app.whenReady().then(createWindow);
 
 app.on('window-all-closed', () => {
+  quitting = true;
   stopRoom().finally(() => app.quit());
 });
 
 app.on('before-quit', () => {
+  quitting = true;
+  easyTierManager.stopSync();
   stopActiveGtoWorker();
   if (room) {
     try {
@@ -271,3 +313,5 @@ app.on('before-quit', () => {
     }
   }
 });
+app.on('will-quit', () => easyTierManager.stopSync());
+process.on('exit', () => easyTierManager.stopSync());

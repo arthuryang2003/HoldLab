@@ -128,10 +128,19 @@
           <p id="create-blinds-hint" class="hint blinds-hint" aria-live="polite">小盲 10 / 大盲 20</p>
 
           <label class="allow-coach"><input id="create-allow-coach" type="checkbox" checked>允许开启策略辅助</label>
+          <label class="enable-p2p">
+            <input id="create-enable-p2p" type="checkbox" checked>
+            <span>开启跨网直连（内置 P2P，好友仅凭房间号加入）</span>
+          </label>
 
           <details class="relay-config">
-            <summary>跨网中继服务器（可选）</summary>
-            <input id="create-relay-url" aria-label="跨网中继服务器地址" placeholder="wss://你的中继地址，留空仅局域网" spellcheck="false">
+            <summary>高级网络设置（可选）</summary>
+            <label>自定义 P2P 公共节点（留空自动精选在线节点）
+              <input id="create-p2p-peers" placeholder="tcp://节点:11010，多个用逗号分隔" spellcheck="false">
+            </label>
+            <label>自定义中继地址（旧版中继兼容，可留空）
+              <input id="create-relay-url" placeholder="wss://你的中继地址" spellcheck="false">
+            </label>
           </details>
 
           <button type="submit" class="btn jade" id="btn-create">创建房间并入座</button>
@@ -144,18 +153,24 @@
             <p class="hint">也可粘贴局域网邀请地址或重连口令。</p>
           </div>
 
-          <label>房间号 / 邀请地址
-            <input id="join-invite" placeholder="输入房间号如 AB12CD（也兼容局域网地址）" required>
+          <label>房间号
+            <input id="join-invite" placeholder="输入 6 位房间号，如 AB12CD（也兼容局域网地址）" spellcheck="false" required>
           </label>
           <label>我的昵称（可自定义）<input id="join-nick" maxlength="20" placeholder="输入你的牌桌昵称"></label>
           <label>我的动物形象<select id="join-avatar"></select></label>
 
           <details class="relay-config">
-            <summary>中继服务器设置</summary>
-            <input id="join-relay-url" aria-label="中继服务器地址" placeholder="wss://你的中继地址（使用纯房间号时必填）" spellcheck="false">
+            <summary>高级网络设置（可选）</summary>
+            <label>自定义 P2P 节点
+              <input id="join-p2p-peers" placeholder="tcp://节点:11010，多个用逗号分隔" spellcheck="false">
+            </label>
+            <label>中继地址
+              <input id="join-relay-url" placeholder="wss://你的中继地址" spellcheck="false">
+            </label>
           </details>
 
           <button type="submit" class="btn gold-btn" id="btn-join">加入好友牌桌</button>
+          <p id="join-status" class="join-status" role="status" aria-live="polite" aria-atomic="true" hidden></p>
         </form>
       </div>
     </div>
@@ -259,7 +274,11 @@
     <aside id="sidebar" class="sidebar">
       <div class="panel" id="room-panel">
         <h3>房间信息</h3>
-        <div class="kv"><span>房间号</span><code id="room-code">—</code><button type="button" class="btn small" id="btn-copy-room-code">复制房间号</button></div>
+        <div class="room-code-row">
+          <span>房间号</span>
+          <code id="room-code">—</code>
+          <button type="button" class="btn small" id="btn-copy-room-code">复制房间号</button>
+        </div>
         <div class="kv"><span>联机模式</span><span id="network-mode">—</span></div>
         <div class="kv"><span>邀请地址</span><code id="invite-text">—</code><button type="button" class="btn small" id="btn-copy-invite">复制</button></div>
         <div class="kv"><span>盲注</span><span id="blinds-text">—</span></div>
