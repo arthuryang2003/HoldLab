@@ -108,7 +108,8 @@ function registerIpc() {
       host: '0.0.0.0',
       smallBlind: Number(o.smallBlind) || 10,
       bigBlind: Number(o.bigBlind) || 20,
-      startingStack: Number(o.startingStack) || 2000
+      startingStack: Number(o.startingStack) || 2000,
+      allowCoach: o.allowCoach !== false
     };
     if (o.maxSeats !== undefined) config.maxSeats = Number(o.maxSeats);
     if (o.aiCount !== undefined) config.aiCount = Number(o.aiCount);
@@ -117,6 +118,7 @@ function registerIpc() {
     if (o.autoStart !== undefined) config.autoStart = Boolean(o.autoStart);
     if (o.aiDelayMs !== undefined) config.aiDelayMs = Number(o.aiDelayMs);
     if (o.roomCode) config.roomCode = o.roomCode;
+    if (typeof o.relayUrl === 'string') config.relayUrl = o.relayUrl;
     const r = new RoomServer(config);
     const info = await r.start();
     room = r;

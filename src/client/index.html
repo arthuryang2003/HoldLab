@@ -64,6 +64,7 @@
           <label>初始筹码<input id="ai-stack" type="number" min="20" value="2000" required></label>
         </div>
 
+        <label class="allow-coach"><input id="ai-allow-coach" type="checkbox" checked>允许开启策略辅助</label>
         <button type="submit" class="btn champagne big" id="btn-ai-start">立即与 AI 开打</button>
       </form>
 
@@ -73,11 +74,11 @@
         <form id="form-create" class="card" autocomplete="off">
           <div class="card-head-sm">
             <h2>好友联机开桌</h2>
-            <p class="hint">创建局域网房间并生成邀请码，也可补充 AI 凑桌。</p>
+            <p class="hint">创建房间后可邀请好友，也可补充 AI 凑桌。</p>
           </div>
 
           <div class="row">
-            <label>房主昵称<input id="create-nick" maxlength="12" value="房主" required></label>
+            <label>房主身份 ID（昵称）<input id="create-nick" maxlength="20" value="房主" required></label>
             <label>我的动物形象<select id="create-avatar"></select></label>
           </div>
 
@@ -113,6 +114,13 @@
             <label>初始筹码<input id="create-stack" type="number" min="20" value="2000" required></label>
           </div>
 
+          <label class="allow-coach"><input id="create-allow-coach" type="checkbox" checked>允许开启策略辅助</label>
+
+          <details class="relay-config">
+            <summary>跨网中继服务器（可选）</summary>
+            <input id="create-relay-url" aria-label="跨网中继服务器地址" placeholder="wss://你的中继地址，留空仅局域网" spellcheck="false">
+          </details>
+
           <button type="submit" class="btn jade" id="btn-create">创建房间并入座</button>
         </form>
 
@@ -120,17 +128,19 @@
         <form id="form-join" class="card" autocomplete="off">
           <div class="card-head-sm">
             <h2>加入好友牌桌</h2>
-            <p class="hint">输入好友的邀请地址，或粘贴重连口令（末尾带 <code>#口令</code>）回到原座位。</p>
+            <p class="hint">也可粘贴局域网邀请地址或重连口令。</p>
           </div>
 
-          <div class="row">
-            <label>我的昵称<input id="join-nick" maxlength="12" value="好友" required></label>
-            <label>我的动物形象<select id="join-avatar"></select></label>
-          </div>
-
-          <label>邀请地址 / 重连口令
-            <input id="join-invite" placeholder="192.168.1.5:37890/AB12CD" required>
+          <label>房间号
+            <input id="join-invite" placeholder="输入房间号如 AB12CD（也兼容局域网地址）" required>
           </label>
+          <label>身份 ID<input id="join-nick" maxlength="20" placeholder="输入你的身份 ID，断线重连凭此恢复座位"></label>
+          <label>我的动物形象<select id="join-avatar"></select></label>
+
+          <details class="relay-config">
+            <summary>中继服务器设置</summary>
+            <input id="join-relay-url" aria-label="中继服务器地址" placeholder="wss://你的中继地址（使用纯房间号时必填）" spellcheck="false">
+          </details>
 
           <button type="submit" class="btn gold-btn" id="btn-join">加入好友牌桌</button>
         </form>
@@ -186,6 +196,11 @@
         <div id="waiting-cta" class="waiting-cta" hidden>
           <button type="button" class="btn champagne big" id="btn-start">开始一手</button>
         </div>
+        <div id="rebuy-cta" class="waiting-cta rebuy-cta" hidden>
+          <span>筹码已用完，请重新买入</span>
+          <input id="rebuy-amount" type="number" min="1" step="1" inputmode="numeric" aria-label="重新买入金额">
+          <button type="button" class="btn champagne" id="btn-rebuy">重新买入</button>
+        </div>
 
         <!-- 底部自己的座位 HUD -->
         <div id="my-seat" class="my-seat-layer"></div>
@@ -226,9 +241,12 @@
     <aside id="sidebar" class="sidebar">
       <div class="panel" id="room-panel">
         <h3>房间信息</h3>
+        <div class="kv"><span>房间号</span><code id="room-code">—</code><button type="button" class="btn small" id="btn-copy-room-code">复制房间号</button></div>
+        <div class="kv"><span>联机模式</span><span id="network-mode">—</span></div>
         <div class="kv"><span>邀请地址</span><code id="invite-text">—</code><button type="button" class="btn small" id="btn-copy-invite">复制</button></div>
         <div class="kv"><span>盲注</span><span id="blinds-text">—</span></div>
         <div class="kv"><span>手数</span><span id="hand-text">—</span></div>
+        <p id="coach-disabled" class="hint" hidden>策略辅助：已禁用</p>
         <button type="button" class="btn champagne" id="btn-start-sidebar" hidden>开始一手</button>
       </div>
 
@@ -241,6 +259,11 @@
       <div class="panel" id="settlement-panel" hidden>
         <h3>本手结算</h3>
         <div id="settlement"></div>
+      </div>
+
+      <div class="panel" id="ledger-panel">
+        <h3>买入与盈亏</h3>
+        <ul id="ledger-list" role="list"></ul>
       </div>
 
       <div class="panel log-panel">

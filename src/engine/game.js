@@ -94,6 +94,7 @@ class PokerEngine {
       smallBlind: config.smallBlind ?? protocol.DEFAULT_CONFIG.smallBlind,
       bigBlind: config.bigBlind ?? protocol.DEFAULT_CONFIG.bigBlind,
       startingStack: config.startingStack ?? protocol.DEFAULT_CONFIG.startingStack,
+      allowCoach: config.allowCoach !== false,
       maxSeats: normalizeMaxSeats(config.maxSeats ?? protocol.DEFAULT_CONFIG.maxSeats),
       dealerAvatar: normalizeDealerAvatar(config.dealerAvatar ?? protocol.DEFAULT_CONFIG.dealerAvatar)
     };
@@ -125,13 +126,14 @@ class PokerEngine {
 
   // ---------------------------------------------------------------- seating
 
-  addPlayer(seatIndex, { nickname, isHost = false, isAI = false, aiDifficulty = null, avatar = 'bear' } = {}) {
+  addPlayer(seatIndex, { nickname, playerId = null, isHost = false, isAI = false, aiDifficulty = null, avatar = 'bear' } = {}) {
     if (!Number.isInteger(seatIndex) || seatIndex < 0 || seatIndex >= this.seats.length) {
       throw new Error(`无效座位: ${seatIndex}`);
     }
     if (this.seats[seatIndex]) throw new Error(`座位 ${seatIndex} 已被占用`);
     this.seats[seatIndex] = {
       seatIndex,
+      playerId,
       nickname: nickname || `玩家${seatIndex + 1}`,
       isHost: !!isHost,
       isAI: !!isAI,
@@ -139,6 +141,8 @@ class PokerEngine {
       avatar: normalizeAvatar(avatar, 'bear'),
       connected: true,
       stack: this.config.startingStack,
+      totalBuyIn: this.config.startingStack,
+      rebuyCount: 0,
       streetBet: 0,
       totalCommitted: 0,
       folded: false,
@@ -203,8 +207,28 @@ class PokerEngine {
     return this.phase !== PHASES.WAITING && this.phase !== PHASES.HAND_OVER;
   }
 
+  rebuyPlayer(seatIndex, amount = this.config.startingStack) {
+    const p = this.seats[seatIndex];
+    if (this.isHandInProgress() || !p || p.stack > 0) {
+      return fail(ERROR_CODES.CANNOT_REBUY, '仅在筹码归零且本手结束后可重新买入');
+    }
+    const maxAmount = this.config.startingStack * 10;
+    if (!Number.isInteger(amount) || amount < this.config.bigBlind || amount > maxAmount) {
+      return fail(ERROR_CODES.BAD_AMOUNT, `买入金额必须为 ${this.config.bigBlind} 到 ${maxAmount} 之间的整数`);
+    }
+    p.stack += amount;
+    p.totalBuyIn += amount;
+    p.rebuyCount += 1;
+    this.log(seatIndex, `${p.nickname} 重新买入 ${amount}（第 ${p.rebuyCount + 1} 次买入，累计 ${p.totalBuyIn}）`);
+    return { ok: true, seatIndex, amount, stack: p.stack, totalBuyIn: p.totalBuyIn, rebuyCount: p.rebuyCount };
+  }
+
   canStartHand() {
-    return !this.isHandInProgress() && this.occupiedSeats().length >= 2;
+    return !this.isHandInProgress() && this.eligibleSeats().length >= 2;
+  }
+
+  eligibleSeats() {
+    return this.seats.filter((p) => p && (p.stack > 0 || p.isAI)).map((p) => p.seatIndex);
   }
 
   occupiedSeats() {
@@ -253,25 +277,20 @@ class PokerEngine {
     this.deck = deck.slice();
     this.deckPos = 0;
 
-    // Button rotation
-    if (this.buttonSeat === null || !this.seats[this.buttonSeat] && this.handId === 1) {
-      this.buttonSeat = this.seats[0] ? 0 : this.nextSeat(0, () => true);
-    } else {
-      this.buttonSeat = this.nextSeat(this.buttonSeat, () => true);
-    }
-
-    // Refill & reset players
+    this.handStartStacks = {};
     for (const p of this.seats) {
       if (!p) continue;
-      if (p.stack <= 0) {
-        p.stack = this.config.startingStack;
-        this.log(p.seatIndex, `${p.nickname} 补码 ${this.config.startingStack}`);
+      if (p.isAI && p.stack <= 0) {
+        p.stack += this.config.startingStack;
+        p.totalBuyIn += this.config.startingStack;
+        p.rebuyCount += 1;
+        this.log(p.seatIndex, `${p.nickname} 自动补码 ${this.config.startingStack}（累计 ${p.totalBuyIn}）`);
       }
       p.streetBet = 0;
       p.totalCommitted = 0;
       p.folded = false;
       p.allIn = false;
-      p.inHand = true;
+      p.inHand = p.stack > 0;
       p.holeCards = null;
       p.lastAction = null;
       p.lastActionType = null;
@@ -280,12 +299,15 @@ class PokerEngine {
       p.lastFullRaiseSeen = 0;
       p._handVpip = false;
       p._handPfr = false;
-      p.stats.handsPlayed += 1;
+      if (p.inHand) {
+        p.stats.handsPlayed += 1;
+        this.handStartStacks[p.seatIndex] = p.stack;
+      }
     }
-    this.handStartStacks = {};
-    for (const p of this.seats) if (p) this.handStartStacks[p.seatIndex] = p.stack;
 
-    const players = this.occupiedSeats();
+    // Advance clockwise from the old button, or start with the lowest active seat.
+    this.buttonSeat = this.nextSeat(this.buttonSeat ?? this.seats.length - 1, (p) => p.inHand);
+    const players = this.seats.filter((p) => p && p.inHand).map((p) => p.seatIndex);
     if (players.length === 2) {
       this.sbSeat = this.buttonSeat;
       this.bbSeat = this.nextSeat(this.buttonSeat, (p) => p.inHand);
@@ -793,6 +815,7 @@ class PokerEngine {
       }
       return {
         seatIndex: p.seatIndex,
+        playerId: p.playerId,
         nickname: p.nickname,
         isHost: p.isHost,
         isAI: !!p.isAI,
@@ -801,6 +824,11 @@ class PokerEngine {
         stats: { ...p.stats },
         connected: p.connected,
         stack: p.stack,
+        totalBuyIn: p.totalBuyIn,
+        rebuyCount: p.rebuyCount,
+        netProfit: p.stack - p.totalBuyIn,
+        needsRebuy: !p.isAI && p.stack <= 0,
+        inHand: !!p.inHand,
         streetBet: p.streetBet,
         totalCommitted: p.totalCommitted,
         folded: p.folded,
@@ -823,6 +851,7 @@ class PokerEngine {
       inviteText: meta.inviteText ?? null,
       ...meta,
       config: { ...this.config },
+      allowCoach: this.config.allowCoach,
       dealerAvatar: this.config.dealerAvatar,
       handId: this.handId,
       phase: this.phase,
@@ -842,7 +871,9 @@ class PokerEngine {
       actionLog: this.actionLog.slice(-VIEW_LOG).map((e) => ({ ...e })),
       handActions: this.handActions.map((e) => ({ ...e }))
     };
-    view.coach = coach.analyzeSeatView(view);
+    view.coach = this.config.allowCoach
+      ? coach.analyzeSeatView({ ...view, seats: seats.map((p) => p?.inHand ? p : null) })
+      : { available: false, disabledByHost: true };
     return view;
   }
 

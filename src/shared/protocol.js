@@ -40,6 +40,7 @@
     START_HAND: 'start_hand',
     ACTION: 'action',
     SET_DEALER: 'set_dealer',
+    REBUY: 'rebuy',
     PING: 'ping'
   });
 
@@ -47,6 +48,20 @@
     WELCOME: 'welcome',
     STATE: 'state',
     ERROR: 'error',
+    PONG: 'pong'
+  });
+
+  const RELAY_MSG = Object.freeze({
+    REGISTER_HOST: 'register_host',
+    HOST_REGISTERED: 'host_registered',
+    JOIN_ROOM: 'join_room',
+    RELAY_READY: 'relay_ready',
+    CLIENT_JOINED: 'client_joined',
+    CLIENT_LEFT: 'client_left',
+    FORWARD: 'forward',
+    CLOSE_CLIENT: 'close_client',
+    ERROR: 'error',
+    PING: 'ping',
     PONG: 'pong'
   });
 
@@ -61,7 +76,10 @@
     STALE_HAND: 'STALE_HAND',
     ILLEGAL_ACTION: 'ILLEGAL_ACTION',
     BAD_AMOUNT: 'BAD_AMOUNT',
-    NO_HAND: 'NO_HAND'
+    NO_HAND: 'NO_HAND',
+    PLAYER_ID_IN_USE: 'PLAYER_ID_IN_USE',
+    CANNOT_REBUY: 'CANNOT_REBUY',
+    COACH_DISABLED: 'COACH_DISABLED'
   });
 
   const SUIT_SYMBOLS = Object.freeze({ s: '♠', h: '♥', d: '♦', c: '♣' });
@@ -72,7 +90,8 @@
     bigBlind: 20,
     startingStack: 2000,
     maxSeats: 2,
-    dealerAvatar: 'miku'
+    dealerAvatar: 'miku',
+    allowCoach: true
   });
 
   const AVATARS = Object.freeze([
@@ -106,6 +125,10 @@
   ].map((item) => Object.freeze(item)));
 
   const DEFAULT_PORT = 37890;
+
+  function isRoomCodeOnly(raw) {
+    return typeof raw === 'string' && /^[a-z0-9]{4,12}$/i.test(raw.trim());
+  }
 
   function formatCard(card) {
     if (typeof card !== 'string' || card.length !== 2) {
@@ -247,6 +270,7 @@
     ACTION_TYPES,
     CLIENT_MSG,
     SERVER_MSG,
+    RELAY_MSG,
     ERROR_CODES,
     SUIT_SYMBOLS,
     SUIT_COLORS,
@@ -256,6 +280,7 @@
     DEALER_AVATARS,
     AI_DIFFICULTIES,
     PLAYER_TAGS,
+    isRoomCodeOnly,
     formatCard,
     computePotOdds,
     computeBetPreview,

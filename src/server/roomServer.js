@@ -4,6 +4,7 @@ const http = require('http');
 const { WebSocketServer, WebSocket } = require('ws');
 const protocol = require('../shared/protocol');
 const network = require('./network');
+const { HostRelayBridge } = require('./relayBridge');
 
 const { ERROR_CODES, CLIENT_MSG, SERVER_MSG, DEFAULT_CONFIG, DEFAULT_PORT, AVATARS, AI_DIFFICULTIES } = protocol;
 const PORT_RETRIES = 10;
@@ -14,6 +15,10 @@ const VALID_DIFFICULTY_IDS = new Set(AI_DIFFICULTIES.map((d) => d.id));
 function sanitizeNickname(raw, fallback) {
   const s = typeof raw === 'string' ? raw.trim().slice(0, MAX_NICKNAME) : '';
   return s || fallback;
+}
+
+function sanitizePlayerId(raw) {
+  return typeof raw === 'string' ? raw.trim().slice(0, 20) : '';
 }
 
 function sanitizeAvatar(raw, fallback = 'bear') {
@@ -52,11 +57,19 @@ class RoomServer {
       bigBlind: opts.bigBlind || DEFAULT_CONFIG.bigBlind,
       startingStack: opts.startingStack || DEFAULT_CONFIG.startingStack,
       maxSeats: effectiveMaxSeats,
-      dealerAvatar: opts.dealerAvatar || DEFAULT_CONFIG.dealerAvatar
+      dealerAvatar: opts.dealerAvatar || DEFAULT_CONFIG.dealerAvatar,
+      allowCoach: opts.allowCoach !== false
     };
     this.roomCode = (opts.roomCode ? String(opts.roomCode) : network.generateRoomCode()).toUpperCase();
     this.hostKey = opts.hostKey || network.generateHostKey();
     this.roomId = network.generateRoomId();
+    this.relayUrl = typeof opts.relayUrl === 'string' ? opts.relayUrl.trim() || null : null;
+    this.relayBridge = this.relayUrl ? new HostRelayBridge({
+      relayUrl: this.relayUrl,
+      roomCode: this.roomCode,
+      hostKey: this.hostKey,
+      roomServer: this
+    }) : null;
 
     // Lazy require so network helpers can be used without the engine.
     const { PokerEngine } = require('../engine/game');
@@ -66,7 +79,7 @@ class RoomServer {
     if (typeof opts.deckFactory === 'function') engineOpts.deckFactory = opts.deckFactory;
     this.engine = new PokerEngine({ ...this.config }, engineOpts);
 
-    /** seatIndex -> { seatIndex, playerToken, nickname, isHost, isAI, aiDifficulty, avatar, ws } */
+    /** seatIndex -> { seatIndex, playerToken, playerId, nickname, isHost, isAI, aiDifficulty, avatar, ws } */
     this.players = new Map();
     this.sockets = new Set();
     this.httpServer = null;
@@ -96,6 +109,7 @@ class RoomServer {
       this.players.set(seatIndex, {
         seatIndex,
         playerToken: null,
+        playerId: null,
         nickname,
         isHost: false,
         isAI: true,
@@ -143,6 +157,7 @@ class RoomServer {
       lanAddresses,
       localUrl: `ws://127.0.0.1:${this.port}`
     };
+    this.relayBridge?.start();
     return this.getInfo();
   }
 
@@ -169,12 +184,13 @@ class RoomServer {
   }
 
   getInfo() {
-    return this.info ? { ...this.info, lanAddresses: [...this.info.lanAddresses] } : null;
+    return this.info ? { ...this.info, lanAddresses: [...this.info.lanAddresses], ...this._relayInfo() } : null;
   }
 
   async stop() {
     this._stopped = true;
     this._clearAiTimer();
+    this.relayBridge?.stop();
     for (const ws of this.sockets) {
       try { ws.terminate(); } catch (_) { /* ignore */ }
     }
@@ -199,7 +215,17 @@ class RoomServer {
       roomId: this.roomId,
       roomCode: this.roomCode,
       inviteAddress: info.inviteAddress || null,
-      inviteText: info.inviteText || null
+      inviteText: info.inviteText || null,
+      ...this._relayInfo()
+    };
+  }
+
+  _relayInfo() {
+    const status = this.relayBridge?.getStatus();
+    return {
+      relayUrl: this.relayUrl,
+      relayConnected: status?.relayConnected ?? false,
+      relayError: status?.relayError ?? null
     };
   }
 
@@ -343,6 +369,9 @@ class RoomServer {
         case CLIENT_MSG.SET_DEALER:
           this._handleSetDealer(ws, msg);
           break;
+        case CLIENT_MSG.REBUY:
+          this._handleRebuy(ws, msg);
+          break;
         default:
           this._sendError(ws, ERROR_CODES.BAD_MESSAGE, `未知消息类型：${msg.type}`);
       }
@@ -351,7 +380,8 @@ class RoomServer {
     }
   }
 
-  _bind(ws, player, reconnected) {
+  _bind(ws, player, reconnected, avatar) {
+    if (avatar && this.engine.setPlayerAvatar(player.seatIndex, avatar)) player.avatar = avatar;
     const old = player.ws;
     player.ws = ws;
     ws.seatIndex = player.seatIndex;
@@ -367,7 +397,9 @@ class RoomServer {
       roomCode: this.roomCode,
       seatIndex: player.seatIndex,
       playerToken: player.playerToken,
+      playerId: player.playerId,
       isHost: player.isHost,
+      allowCoach: this.config.allowCoach,
       inviteAddress: info.inviteAddress || null,
       inviteText: info.inviteText || null,
       reconnected
@@ -385,31 +417,30 @@ class RoomServer {
     if (typeof msg.playerToken === 'string' && msg.playerToken) {
       for (const p of this.players.values()) {
         if (!p.isAI && p.playerToken === msg.playerToken) {
-          if (msg.avatar) {
-            if (this.engine.setPlayerAvatar(p.seatIndex, msg.avatar)) {
-              p.avatar = msg.avatar;
-            }
-          }
-          this._bind(ws, p, true);
+          this._bind(ws, p, true, msg.avatar);
           return;
         }
       }
     }
 
+    const playerId = sanitizePlayerId(msg.playerId);
+
     // 2. Host by hostKey -> seat 0.
     if (typeof msg.hostKey === 'string' && msg.hostKey && msg.hostKey === this.hostKey) {
       const existing = this.players.get(0);
       if (existing) {
-        if (msg.avatar && this.engine.setPlayerAvatar(0, msg.avatar)) {
-          existing.avatar = msg.avatar;
+        if (playerId) {
+          existing.playerId = playerId;
+          this.engine.seats[0].playerId = playerId;
         }
-        this._bind(ws, existing, true);
+        this._bind(ws, existing, true, msg.avatar);
         return;
       }
       const avatar = sanitizeAvatar(msg.avatar, 'bear');
       const player = {
         seatIndex: 0,
         playerToken: network.generateToken(),
+        playerId: playerId || null,
         nickname: sanitizeNickname(msg.nickname, '房主'),
         isHost: true,
         isAI: false,
@@ -417,19 +448,34 @@ class RoomServer {
         avatar,
         ws: null
       };
-      this.engine.addPlayer(0, { nickname: player.nickname, isHost: true, avatar });
+      this.engine.addPlayer(0, { nickname: player.nickname, playerId: player.playerId, isHost: true, avatar });
       this.players.set(0, player);
       this._bind(ws, player, false);
       this._maybeAutoStart();
       return;
     }
 
-    // 3. Friend by roomCode -> first empty non-host seat.
+    // 3. Reconnect by roomCode and explicit playerId.
     const code = typeof msg.roomCode === 'string' ? msg.roomCode.trim().toUpperCase() : '';
     if (!code || code !== this.roomCode) {
       this._sendError(ws, ERROR_CODES.BAD_ROOM_CODE, '房间码不正确');
       return;
     }
+    if (playerId) {
+      const matches = [...this.players.values()].filter((p) => !p.isAI && p.playerId === playerId);
+      if (matches.length > 0) {
+        const [existing] = matches;
+        // Legacy joins can share a fallback ID. A token disambiguates above.
+        if (matches.length !== 1 || existing.ws) {
+          this._sendError(ws, ERROR_CODES.PLAYER_ID_IN_USE, '玩家 ID 已被使用');
+          return;
+        }
+        this._bind(ws, existing, true, msg.avatar);
+        return;
+      }
+    }
+
+    // 4. New friend -> first empty non-host seat.
     let seat = null;
     for (let i = 1; i < this.config.maxSeats; i += 1) {
       if (!this.players.has(i)) { seat = i; break; }
@@ -439,17 +485,19 @@ class RoomServer {
       return;
     }
     const avatar = sanitizeAvatar(msg.avatar, AVATARS[seat % AVATARS.length].id);
+    const nickname = sanitizeNickname(msg.nickname, '好友');
     const player = {
       seatIndex: seat,
       playerToken: network.generateToken(),
-      nickname: sanitizeNickname(msg.nickname, '好友'),
+      playerId: playerId || nickname,
+      nickname,
       isHost: false,
       isAI: false,
       aiDifficulty: null,
       avatar,
       ws: null
     };
-    this.engine.addPlayer(seat, { nickname: player.nickname, isHost: false, avatar });
+    this.engine.addPlayer(seat, { nickname, playerId: player.playerId, isHost: false, avatar });
     this.players.set(seat, player);
     this._bind(ws, player, false);
     this._maybeAutoStart();
@@ -520,6 +568,20 @@ class RoomServer {
       return;
     }
     this.config.dealerAvatar = res.dealerAvatar;
+    this._broadcast();
+  }
+
+  _handleRebuy(ws, msg) {
+    const p = this._playerOf(ws);
+    if (!p) {
+      this._sendError(ws, ERROR_CODES.NOT_JOINED, '请先加入房间');
+      return;
+    }
+    const res = this.engine.rebuyPlayer(p.seatIndex, msg.amount);
+    if (!res.ok) {
+      this._sendError(ws, res.code, res.message);
+      return;
+    }
     this._broadcast();
   }
 

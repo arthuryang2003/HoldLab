@@ -186,6 +186,7 @@
     aiSb: $('ai-sb'),
     aiBb: $('ai-bb'),
     aiStack: $('ai-stack'),
+    aiAllowCoach: $('ai-allow-coach'),
     btnAiStart: $('btn-ai-start'),
 
     // Friend create form
@@ -199,6 +200,8 @@
     createBb: $('create-bb'),
     createStack: $('create-stack'),
     createPort: $('create-port'),
+    createAllowCoach: $('create-allow-coach'),
+    createRelayUrl: $('create-relay-url'),
     btnCreate: $('btn-create'),
 
     // Join form
@@ -206,6 +209,7 @@
     joinNick: $('join-nick'),
     joinAvatar: $('join-avatar'),
     joinInvite: $('join-invite'),
+    joinRelayUrl: $('join-relay-url'),
     btnJoin: $('btn-join'),
 
     // Table screen
@@ -252,6 +256,9 @@
     dealerSpeech: $('dealer-speech'),
     btnStart: $('btn-start'),
     waitingCta: $('waiting-cta'),
+    rebuyCta: $('rebuy-cta'),
+    rebuyAmount: $('rebuy-amount'),
+    btnRebuy: $('btn-rebuy'),
 
     // Action bar
     actionBar: $('action-bar'),
@@ -270,6 +277,10 @@
     // Sidebar
     sidebar: $('sidebar'),
     roomPanel: $('room-panel'),
+    roomCode: $('room-code'),
+    btnCopyRoomCode: $('btn-copy-room-code'),
+    networkMode: $('network-mode'),
+    coachDisabled: $('coach-disabled'),
     inviteText: $('invite-text'),
     btnCopyInvite: $('btn-copy-invite'),
     blindsText: $('blinds-text'),
@@ -277,6 +288,7 @@
     btnStartSidebar: $('btn-start-sidebar'),
     reconnectCode: $('reconnect-code'),
     btnCopyToken: $('btn-copy-token'),
+    ledgerList: $('ledger-list'),
     settlementPanel: $('settlement-panel'),
     settlement: $('settlement'),
     actionLog: $('action-log'),
@@ -298,6 +310,8 @@
   };
 
   const jarSlots = [];
+  const DEFAULT_COACH_CARD_OPEN = { potOdds: false, gto: false, local: false, ai: false, odds: false };
+  const RELAY_URL_KEY = 'holdlab_relay_url';
 
   // ------------------------------------------------------------------ state
   const state = {
@@ -306,7 +320,7 @@
     pingTimer: null,
     isHost: false,
     roomInfo: null,
-    conn: null, // { wsUrl, roomCode, nickname, avatar, hostKey, playerToken, inviteText }
+    conn: null,
     welcome: null,
     view: null,
     pending: false,
@@ -318,7 +332,7 @@
     coachOpen: false,
     coachView: undefined,
     coachCards: {},
-    coachCardOpen: { potOdds: true, gto: true, local: true, ai: true, odds: true },
+    coachCardOpen: { ...DEFAULT_COACH_CARD_OPEN },
     coachTargetDetails: new Set(),
     coachSpot: { view: undefined, key: null, handKey: null },
     postflopSolveSeq: 0,
@@ -629,8 +643,7 @@
     state.dealerSpeechFrame = requestAnimationFrame(updateDealerSpeechProjection);
   }
 
-  function layoutWaitingCta(width, height, edge, ownBounds) {
-    const cta = el.waitingCta;
+  function layoutWaitingCta(cta, width, height, edge, ownBounds) {
     if (cta.hidden) return;
     const overlapsSeat = ownBounds && width - edge - cta.offsetWidth < ownBounds.right + edge &&
       height - edge - cta.offsetHeight < ownBounds.bottom + edge;
@@ -689,7 +702,8 @@
     const handBounds = cards ? stageBounds(cards, stage) : ownBounds;
     const actionEdge = parseFloat(getComputedStyle(stageWrap).getPropertyValue('--overlay-edge')) || edge;
     layoutStageActions(width, height, actionEdge, rightSeatBounds, handBounds);
-    layoutWaitingCta(width, height, actionEdge, rightSeatBounds);
+    layoutWaitingCta(el.waitingCta, width, height, actionEdge, rightSeatBounds);
+    layoutWaitingCta(el.rebuyCta, width, height, actionEdge, rightSeatBounds);
     const slots = Array.from(el.opponents.children);
     const positions = logic.getOpponentArcPositions(slots.length);
     const area = { width, top, bottom: height - edge };
@@ -825,8 +839,38 @@
   }
 
   // ------------------------------------------------------------------ WebSocket helpers
+  function readStoredValue(key) {
+    try { return window.localStorage.getItem(key) || ''; } catch (_) { return ''; }
+  }
+
+  function storeValue(key, value) {
+    try { window.localStorage.setItem(key, value); } catch (_) { /* storage is optional */ }
+  }
+
+  function syncRelayUrl(source) {
+    const url = source.value.trim();
+    storeValue(RELAY_URL_KEY, url);
+    for (const input of [el.createRelayUrl, el.joinRelayUrl]) {
+      if (input !== source) input.value = url;
+    }
+    return url;
+  }
+
+  function isRelayUrlValid(value) {
+    try {
+      const url = new URL(value);
+      return (url.protocol === 'ws:' || url.protocol === 'wss:') && !url.hash;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function tokenStorageKey(roomCode, playerId) {
+    return `holdlab_token_${roomCode}_${playerId}`;
+  }
+
   function isWsOpen() {
-    return !!(state.ws && state.ws.readyState === WebSocket.OPEN);
+    return state.ws?.readyState === WebSocket.OPEN && (!state.conn?.viaRelay || state.conn.relayReady);
   }
 
   function stopPing() {
@@ -853,7 +897,8 @@
   function sendWs(payload) {
     if (!isWsOpen()) return false;
     try {
-      state.ws.send(JSON.stringify(payload));
+      const message = state.conn.viaRelay ? { type: protocol.RELAY_MSG.FORWARD, payload } : payload;
+      state.ws.send(JSON.stringify(message));
       return true;
     } catch (_) {
       return false;
@@ -868,6 +913,21 @@
     if (v && v.inviteText) return v.inviteText;
     if (v && v.inviteAddress && v.roomCode) return `${v.inviteAddress}/${v.roomCode}`;
     return '—';
+  }
+
+  function currentRoomCode() {
+    return state.view?.roomCode || state.welcome?.roomCode || state.conn?.roomCode || '—';
+  }
+
+  function networkMode(view) {
+    if (state.conn?.viaRelay) {
+      return isWsOpen() ? '跨网中继已连接' : '中继连接中或失败';
+    }
+    if (state.isHost && (view?.relayUrl || state.roomInfo?.relayUrl)) {
+      return (view?.relayConnected ?? state.roomInfo?.relayConnected)
+        ? '跨网中继已连接' : '中继连接中或失败';
+    }
+    return '局域网直连';
   }
 
   function currentReconnectCode() {
@@ -968,6 +1028,11 @@
 
     const nameLine = createEl('div', 'seat-name-line');
     nameLine.appendChild(createEl('span', 'seat-name', seat.nickname || `座位 ${seat.seatIndex + 1}`));
+    if (seat.rebuyCount > 0) {
+      const badge = createEl('span', 'seat-rebuy-badge', `买入×${seat.rebuyCount + 1}`);
+      badge.title = `累计买入 ${seat.totalBuyIn}`;
+      nameLine.appendChild(badge);
+    }
     if (seat.isButton) {
       const dealer = createEl('span', isMe ? 'tag button' : 'dealer-dot', isMe ? '庄' : 'D');
       dealer.setAttribute('aria-label', '庄家');
@@ -1510,25 +1575,18 @@
     }
   }
 
-  function createPotOddsBar() {
-    const bar = createEl('div', 'coach-pot-odds-bar');
-    const title = createEl('strong', 'coach-pot-odds-title', '底池赔率');
-    const value = createEl('span', 'coach-pot-odds-value');
-    bar.append(title, value);
-    el.coachContent.append(bar);
-    return { bar, value };
-  }
-
   function renderCoachPotOddsCard(view) {
-    const bar = state.coachCards.potOdds;
-    if (!bar) return;
+    const card = state.coachCards.potOdds;
     const odds = view?.coach?.potOdds;
+    const conclusion = odds?.ratioText ?? (view?.legalActions?.canCheck ? '可免费过牌' : '无需补注');
+    const body = updateCoachCard(card, '', conclusion);
     if (odds) {
-      bar.value.textContent = `总池 ${odds.potAfterCall} · 补 ${odds.callAmount} · ${odds.ratioText} · 需 ${odds.requiredEquityDisplay}`;
-      bar.value.classList.remove('is-muted');
+      addCoachText(body, '', `总底池：${odds.potAfterCall}`);
+      addCoachText(body, '', `需要补充下注：${odds.callAmount}`);
+      addCoachText(body, '', `赔率：${odds.ratioText}`);
+      addCoachText(body, '', `所需胜率：${odds.requiredEquityDisplay}`);
     } else {
-      bar.value.textContent = view?.legalActions?.canCheck ? '可免费过牌' : '无需补注';
-      bar.value.classList.add('is-muted');
+      addCoachText(body, '', '当前无需补注。');
     }
   }
 
@@ -1694,8 +1752,19 @@
         !state.aiRequestedSpots.has(state.coachSpot.key)) requestAiAnalysis();
   }
 
+  function coachDisabled(view) {
+    return (view?.allowCoach ?? state.welcome?.allowCoach) === false;
+  }
+
   function renderCoachPanel(view) {
     const spotChanged = syncCoachSpot(view);
+    const disabled = coachDisabled(view);
+    el.btnCoachToggle.hidden = disabled;
+    el.coachDisabled.hidden = !disabled;
+    if (disabled) {
+      if (state.coachOpen) setCoachOpen(false);
+      return;
+    }
     if (!state.coachOpen) {
       maybeAutoAnalyze(view);
       return;
@@ -1711,7 +1780,7 @@
         if (createCards) {
           clearChildren(el.coachContent);
           state.coachCards = {
-            potOdds: createPotOddsBar(),
+            potOdds: createCoachCard('potOdds', '底池赔率'),
             gto: createCoachCard('gto', 'GTO 基准'),
             local: createCoachCard('local', '本土实战'),
             ai: createCoachCard('ai', 'AI 教练'),
@@ -1730,8 +1799,12 @@
   }
 
   function setCoachOpen(open) {
+    open = open && !coachDisabled(state.view);
     state.coachOpen = open;
-    if (!open) {
+    if (open) {
+      state.coachCardOpen = { ...DEFAULT_COACH_CARD_OPEN };
+      state.coachCards = {};
+    } else {
       state.postflopSolveSeq++;
       state.postflopGtoPending = false;
       state.coachView = undefined;
@@ -1740,8 +1813,10 @@
     el.btnCoachToggle.classList.toggle('is-active', open);
     el.btnCoachToggle.setAttribute('aria-pressed', String(open));
     setOverlayOpen(el.coachPanel, open);
-    renderCoachPanel(state.view);
-    if (open) renderAiCoachCard();
+    if (open) {
+      renderCoachPanel(state.view);
+      renderAiCoachCard();
+    }
     syncStageAnchors();
   }
 
@@ -1972,6 +2047,36 @@
     renderDealerSpeech(winners);
   }
 
+  function renderRebuy(view, seat, betweenHands) {
+    const visible = betweenHands && !!seat?.needsRebuy;
+    if (visible && el.rebuyCta.hidden) {
+      el.rebuyAmount.value = view.config.startingStack;
+      el.rebuyAmount.min = view.config.bigBlind;
+      el.rebuyAmount.max = view.config.startingStack * 10;
+    }
+    el.rebuyCta.hidden = !visible;
+    el.btnRebuy.disabled = state.pending || !isWsOpen();
+    return visible;
+  }
+
+  function renderLedger(view) {
+    const rows = (view?.seats || []).filter(Boolean).map((seat) => {
+      const count = (seat.rebuyCount || 0) + 1;
+      const total = seat.totalBuyIn ?? view.config?.startingStack ?? seat.stack;
+      const profit = seat.netProfit ?? seat.stack - total;
+      const profitClass = profit > 0 ? 'pos' : profit < 0 ? 'neg' : 'zero';
+      const row = createEl('li', 'ledger-row');
+      row.append(
+        createEl('strong', 'ledger-name', seat.nickname || `座位 ${seat.seatIndex + 1}`),
+        createEl('span', 'ledger-buy-in', `买入 ${total}（×${count}）`),
+        createEl('span', 'ledger-stack', `筹码 ${seat.stack}`),
+        createEl('span', `ledger-profit ${profitClass}`, profit > 0 ? `+${profit}` : String(profit))
+      );
+      return row;
+    });
+    el.ledgerList.replaceChildren(...rows);
+  }
+
   function renderSettlementAndSidebar(view, derived) {
     const blindsStr = view && view.config ? `${view.config.smallBlind} / ${view.config.bigBlind}` : '—';
     const handStr = view && view.handId ? `第 ${view.handId} 手` : '未开始';
@@ -1979,15 +2084,19 @@
     if (el.hudBlindsBadge) el.hudBlindsBadge.textContent = `盲注 ${blindsStr}`;
     if (el.hudHandBadge) el.hudHandBadge.textContent = handStr;
     if (el.inviteText) el.inviteText.textContent = currentInviteText();
+    el.roomCode.textContent = currentRoomCode();
+    el.btnCopyRoomCode.disabled = el.roomCode.textContent === '—';
+    el.networkMode.textContent = networkMode(view);
     if (el.blindsText) el.blindsText.textContent = blindsStr;
     if (el.handText) el.handText.textContent = handStr;
     if (el.reconnectCode) el.reconnectCode.textContent = currentReconnectCode();
+    renderLedger(view);
 
     const amHost = state.mode === 'online' && (state.isHost || (derived.me && derived.me.isHost));
     const canStartPhase =
       !view || view.phase === protocol.PHASES.WAITING || view.phase === protocol.PHASES.HAND_OVER;
-    const seatedCount = view ? (view.seats || []).filter(Boolean).length : 0;
-    const startReady = amHost && canStartPhase && isWsOpen() && seatedCount >= 2;
+    const eligibleCount = (view?.seats || []).filter((seat) => seat && (seat.stack > 0 || seat.isAI)).length;
+    const startReady = amHost && canStartPhase && isWsOpen() && eligibleCount >= 2;
     const nextHandLabel = view && view.handId ? '再来一手' : '开始一手';
 
     // Sidebar start button
@@ -2005,7 +2114,8 @@
     }
 
     renderShowdownBanner(view);
-    el.waitingCta.hidden = !(amHost && canStartPhase);
+    const rebuyVisible = renderRebuy(view, derived.me, canStartPhase);
+    el.waitingCta.hidden = rebuyVisible || !(amHost && canStartPhase);
     el.btnStart.textContent = nextHandLabel;
     el.btnStart.disabled = !startReady;
 
@@ -2190,10 +2300,23 @@
     sendWs({ type: protocol.CLIENT_MSG.START_HAND });
   }
 
+  function submitRebuy() {
+    if (el.rebuyCta.hidden || state.pending || !isWsOpen()) return;
+    const amount = el.rebuyAmount.valueAsNumber;
+    if (!Number.isInteger(amount) || !el.rebuyAmount.reportValidity()) {
+      showToast(`请输入 ${el.rebuyAmount.min} 到 ${el.rebuyAmount.max} 之间的整数`);
+      return;
+    }
+    if (sendWs({ type: protocol.CLIENT_MSG.REBUY, amount })) {
+      state.pending = true;
+      el.btnRebuy.disabled = true;
+    }
+  }
+
   // ------------------------------------------------------------------ WS client
   function connectWs(conn) {
     closeWs();
-    state.conn = { ...conn };
+    state.conn = { ...conn, relayReady: false };
     state.closingIntentionally = false;
     state.mode = 'online';
     state.pending = true;
@@ -2203,6 +2326,7 @@
     try {
       ws = new WebSocket(conn.wsUrl);
     } catch (err) {
+      state.pending = false;
       if (!state.welcome) {
         state.mode = 'lobby';
         showScreen('lobby');
@@ -2215,15 +2339,32 @@
     }
 
     state.ws = ws;
+    const relay = protocol.RELAY_MSG;
+    function failRelay(message) {
+      closeWs();
+      state.pending = false;
+      if (!state.welcome) {
+        state.mode = 'lobby';
+        showScreen('lobby');
+        setLobbyError(message);
+      } else {
+        setConnectionStatus('中继连接失败', true, 'disconnected');
+        showToast(message);
+        renderTable();
+      }
+    }
+    const relayTimeout = conn.viaRelay ? setTimeout(() => {
+      if (state.ws === ws) failRelay('中继连接超时，请确认中继地址和房间号');
+    }, 12000) : null;
 
-    ws.addEventListener('open', () => {
-      if (state.ws !== ws) return;
+    function sendJoin() {
       const joinMsg = {
         type: protocol.CLIENT_MSG.JOIN,
         nickname: state.conn.nickname,
         roomCode: state.conn.roomCode
       };
       if (state.conn.avatar) joinMsg.avatar = state.conn.avatar;
+      if (state.conn.playerId && (conn.viaRelay || conn.hostKey)) joinMsg.playerId = state.conn.playerId;
       if (state.conn.playerToken) joinMsg.playerToken = state.conn.playerToken;
       if (state.conn.hostKey) joinMsg.hostKey = state.conn.hostKey;
       sendWs(joinMsg);
@@ -2232,6 +2373,15 @@
       state.pingTimer = setInterval(() => {
         if (isWsOpen()) sendWs({ type: protocol.CLIENT_MSG.PING });
       }, 20000);
+    }
+
+    ws.addEventListener('open', () => {
+      if (state.ws !== ws) return;
+      if (conn.viaRelay) {
+        ws.send(JSON.stringify({ type: relay.JOIN_ROOM, roomCode: conn.roomCode }));
+      } else {
+        sendJoin();
+      }
     });
 
     ws.addEventListener('message', (event) => {
@@ -2242,14 +2392,40 @@
       } catch (_) {
         return;
       }
+      if (conn.viaRelay) {
+        if (msg?.type === relay.PING) {
+          ws.send(JSON.stringify({ type: relay.PONG }));
+          return;
+        }
+        if (msg?.type === relay.ERROR) {
+          failRelay(msg.message || '中继连接失败');
+          return;
+        }
+        if (!state.conn.relayReady) {
+          if (msg?.type === relay.RELAY_READY) {
+            state.conn.relayReady = true;
+            sendJoin();
+          }
+          return;
+        }
+        if (msg?.type !== relay.FORWARD) return;
+        msg = msg.payload;
+      }
       if (!msg || typeof msg.type !== 'string') return;
 
       switch (msg.type) {
         case protocol.SERVER_MSG.WELCOME: {
+          clearTimeout(relayTimeout);
           state.welcome = msg;
           state.isHost = !!msg.isHost;
           state.conn.playerToken = msg.playerToken;
           state.conn.roomCode = msg.roomCode;
+          const playerId = conn.viaRelay || conn.hostKey
+            ? msg.playerId || conn.playerId
+            : conn.playerId || msg.playerId;
+          if (msg.roomCode && playerId && msg.playerToken) {
+            storeValue(tokenStorageKey(msg.roomCode, playerId), msg.playerToken);
+          }
           if (!state.conn.inviteText && msg.inviteText) {
             state.conn.inviteText = msg.inviteText;
           }
@@ -2291,6 +2467,7 @@
     });
 
     ws.addEventListener('close', () => {
+      clearTimeout(relayTimeout);
       if (state.ws !== ws) return;
       stopPing();
       state.ws = null;
@@ -2301,7 +2478,9 @@
       if (!state.welcome) {
         state.mode = 'lobby';
         showScreen('lobby');
-        setLobbyError('无法连接到房间，请确认邀请地址、端口和网络状态');
+        setLobbyError(conn.viaRelay
+          ? '无法通过中继连接，请确认中继地址、房间号和网络状态'
+          : '无法连接到房间，请确认邀请地址、端口和网络状态');
       } else {
         setConnectionStatus('连接已断开', true, 'disconnected');
         showToast('连接已断开，可点击「重新连接」恢复原座位');
@@ -2359,6 +2538,7 @@
         aiCount,
         aiDifficulty,
         dealerAvatar,
+        allowCoach: el.aiAllowCoach.checked,
         autoStart: true
       });
       state.isHost = true;
@@ -2374,6 +2554,7 @@
         wsUrl: info.localUrl || `ws://127.0.0.1:${info.port}`,
         roomCode: info.roomCode,
         nickname,
+        playerId: nickname,
         avatar,
         hostKey: info.hostKey,
         playerToken: null,
@@ -2390,7 +2571,7 @@
     event.preventDefault();
     setLobbyError('');
 
-    const nickname = (el.createNick ? el.createNick.value : '').trim() || '房主';
+    const nickname = el.createNick.value.trim().slice(0, 20) || '房主';
     const avatar = (el.createAvatar && el.createAvatar.value) || 'bear';
     const aiCount = Math.max(0, Math.min(6, Math.floor(Number(el.createAiCount ? el.createAiCount.value : 0))));
     const aiDifficulty = (el.createAiDifficulty && el.createAiDifficulty.value) || 'standard';
@@ -2399,6 +2580,7 @@
     const bigBlind = Math.floor(Number(el.createBb ? el.createBb.value : 20));
     const startingStack = Math.floor(Number(el.createStack ? el.createStack.value : 2000));
     const port = Math.floor(Number(el.createPort ? el.createPort.value : 37890));
+    const relayUrl = syncRelayUrl(el.createRelayUrl);
 
     const errMsg = validateBlindsAndStack(smallBlind, bigBlind, startingStack);
     if (errMsg) {
@@ -2407,6 +2589,10 @@
     }
     if (!(port >= 1 && port <= 65535)) {
       setLobbyError('端口应在 1 到 65535 之间');
+      return;
+    }
+    if (relayUrl && !isRelayUrlValid(relayUrl)) {
+      setLobbyError('请输入以 ws:// 或 wss:// 开头的中继地址');
       return;
     }
     if (!window.holdlab || typeof window.holdlab.createRoom !== 'function') {
@@ -2425,6 +2611,8 @@
         aiCount,
         aiDifficulty,
         dealerAvatar,
+        allowCoach: el.createAllowCoach.checked,
+        relayUrl: relayUrl || undefined,
         autoStart: false
       });
       state.isHost = true;
@@ -2440,6 +2628,7 @@
         wsUrl: info.localUrl || `ws://127.0.0.1:${info.port}`,
         roomCode: info.roomCode,
         nickname,
+        playerId: nickname,
         avatar,
         hostKey: info.hostKey,
         playerToken: null,
@@ -2456,13 +2645,35 @@
     event.preventDefault();
     setLobbyError('');
 
-    const nickname = (el.joinNick ? el.joinNick.value : '').trim() || '好友';
+    const playerId = el.joinNick.value.trim().slice(0, 20);
     const avatar = (el.joinAvatar && el.joinAvatar.value) || 'rabbit';
-    const raw = el.joinInvite ? el.joinInvite.value : '';
-    const parsed = logic.parseJoinInput(raw);
-    if (!parsed.ok) {
-      setLobbyError(parsed.error);
-      return;
+    const raw = el.joinInvite.value.trim();
+    const viaRelay = protocol.isRoomCodeOnly(raw);
+    let conn;
+    if (viaRelay) {
+      const relayUrl = el.joinRelayUrl.value.trim() || readStoredValue(RELAY_URL_KEY);
+      if (!relayUrl) {
+        setLobbyError('使用纯房间号联机请先在「中继服务器设置」填写中继地址，或输入局域网地址 IP:端口/房间号');
+        return;
+      }
+      if (!isRelayUrlValid(relayUrl)) {
+        setLobbyError('请输入以 ws:// 或 wss:// 开头的中继地址');
+        return;
+      }
+      if (!playerId) {
+        setLobbyError('请输入身份 ID，断线后可用同一个 ID 恢复座位');
+        return;
+      }
+      el.joinRelayUrl.value = relayUrl;
+      syncRelayUrl(el.joinRelayUrl);
+      conn = { wsUrl: relayUrl, roomCode: raw.toUpperCase(), viaRelay: true };
+    } else {
+      const parsed = logic.parseJoinInput(raw);
+      if (!parsed.ok) {
+        setLobbyError(parsed.error);
+        return;
+      }
+      conn = parsed;
     }
 
     state.isHost = false;
@@ -2471,13 +2682,11 @@
     state.view = null;
     state.lastTurnKey = null;
     connectWs({
-      wsUrl: parsed.wsUrl,
-      roomCode: parsed.roomCode,
-      nickname,
+      ...conn,
+      playerId,
+      nickname: playerId || '好友',
       avatar,
-      hostKey: null,
-      playerToken: parsed.playerToken,
-      inviteText: parsed.inviteText
+      playerToken: conn.playerToken || (playerId && readStoredValue(tokenStorageKey(conn.roomCode, playerId)))
     });
   }
 
@@ -2521,6 +2730,10 @@
 
   // ------------------------------------------------------------------ bind DOM
   initLobbyControls();
+  for (const input of [el.createRelayUrl, el.joinRelayUrl]) {
+    input.value = readStoredValue(RELAY_URL_KEY);
+    input.addEventListener('input', () => syncRelayUrl(input));
+  }
   bindRaiseControls();
   bindAiSettings();
   el.btnCoachToggle.addEventListener('click', () => setCoachOpen(!state.coachOpen));
@@ -2578,6 +2791,10 @@
 
   if (el.btnStart) el.btnStart.addEventListener('click', requestStartHand);
   if (el.btnStartSidebar) el.btnStartSidebar.addEventListener('click', requestStartHand);
+  el.btnRebuy.addEventListener('click', submitRebuy);
+  el.rebuyAmount.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') submitRebuy();
+  });
 
   if (el.btnFold) {
     el.btnFold.addEventListener('click', () => {
@@ -2597,6 +2814,7 @@
       copyToClipboard(currentInviteText(), '邀请地址');
     });
   }
+  el.btnCopyRoomCode.addEventListener('click', () => copyToClipboard(currentRoomCode(), '房间号'));
 
   if (el.btnCopyToken) {
     el.btnCopyToken.addEventListener('click', () => {
