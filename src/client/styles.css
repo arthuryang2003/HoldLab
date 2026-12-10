@@ -2441,7 +2441,7 @@ input[type="range"] {
   color-scheme: dark;
   width: min(460px, calc(100% - 36px));
   max-height: calc(100% - 36px);
-  padding: 18px clamp(12px, 4vw, 22px);
+  padding: 20px clamp(16px, 4vw, 24px);
   overflow-y: auto;
   overscroll-behavior: contain;
   border: 2px solid var(--gold-bright);
@@ -2457,16 +2457,22 @@ input[type="range"] {
   backdrop-filter: blur(4px);
 }
 
+#ai-settings-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
 #ai-settings-form h3 {
-  margin: 0 0 12px;
+  margin: 0;
   color: var(--gold-bright);
   font-size: 18px;
 }
 
 #ai-settings-fields,
-.ai-settings-field {
+#ai-settings-modal .ai-settings-field {
   display: grid;
-  gap: 5px;
+  gap: 6px;
   min-width: 0;
 }
 
@@ -2477,66 +2483,124 @@ input[type="range"] {
   border: 0;
 }
 
-.ai-settings-field input {
+#ai-settings-modal .ai-settings-field > label {
+  display: block;
+  text-align: left;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--hud-text);
+}
+
+#ai-settings-modal .ai-settings-field input {
   width: 100%;
   min-width: 0;
-  padding: 7px 9px;
+  padding: 8px 10px;
   border: 1px solid var(--gold-border);
   border-radius: var(--radius-md);
-  background: rgba(0, 0, 0, 0.24);
+  background: rgba(0, 0, 0, 0.28);
   color: inherit;
   font: inherit;
 }
 
-.ai-settings-check,
-.ai-settings-key {
+#ai-settings-modal .ai-settings-check {
   display: flex;
+  flex-direction: row;
   align-items: center;
-  gap: 6px 9px;
-}
-
-.ai-settings-check input {
-  flex: none;
-  margin: 0;
-  accent-color: var(--gold);
-}
-
-.ai-settings-key {
-  justify-content: space-between;
-  flex-wrap: wrap;
-}
-
-.ai-settings-mode {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 7px 18px;
-  min-width: 0;
-  margin: 0;
-  padding: 7px 10px 9px;
-  border: 1px solid var(--gold-border);
-  border-radius: var(--radius-md);
-}
-
-.ai-settings-mode small,
-#ai-key-hint {
-  color: var(--hud-muted);
-  font-size: 13px;
-}
-
-.ai-settings-advanced summary {
-  width: fit-content;
-  color: var(--gold-bright);
+  justify-content: flex-start;
+  gap: 10px;
+  text-align: left;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--hud-text);
   cursor: pointer;
 }
 
-.ai-settings-advanced .ai-settings-field {
+#ai-settings-modal .ai-settings-key {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+#ai-settings-modal .ai-settings-check input[type="checkbox"],
+#ai-settings-modal .ai-settings-check input[type="radio"] {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  margin: 0;
+  accent-color: var(--gold);
+  cursor: pointer;
+}
+
+#ai-settings-modal .ai-settings-mode {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--gold-border);
+  border-radius: var(--radius-md);
+  background: rgba(0, 0, 0, 0.16);
+}
+
+#ai-settings-modal .ai-settings-mode legend {
+  padding: 0 6px;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--gold-bright);
+}
+
+#ai-settings-modal .ai-settings-mode .ai-settings-check {
+  padding: 8px 10px;
+  border: 1px solid rgba(212, 175, 55, 0.22);
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+#ai-settings-modal .ai-settings-mode .ai-settings-check > span {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+#ai-settings-modal .ai-settings-mode small,
+#ai-key-hint {
+  color: var(--hud-muted);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+#ai-settings-modal .ai-settings-advanced summary {
+  width: fit-content;
+  color: var(--gold-bright);
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+#ai-settings-modal .ai-settings-advanced .ai-settings-field {
   margin-top: 8px;
 }
 
 #ai-settings-status {
-  margin: 8px 0;
+  margin: 2px 0 0;
+  font-size: 13.5px;
+  font-weight: 700;
   color: var(--gold-bright);
   overflow-wrap: anywhere;
+}
+
+#ai-settings-status.is-ok {
+  color: #6ee7b7;
+}
+
+#ai-settings-status.is-error {
+  color: #fda4af;
 }
 
 #ai-settings-status:empty {
@@ -2544,9 +2608,17 @@ input[type="range"] {
 }
 
 #ai-settings-form .modal-actions {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
   justify-content: flex-end;
+  gap: 8px;
   flex-wrap: wrap;
-  margin-top: 12px;
+  margin-top: 4px;
+}
+
+#btn-ai-test {
+  margin-right: auto;
 }
 
 /* ==================== Toast ==================== */

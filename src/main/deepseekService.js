@@ -116,7 +116,7 @@ function buildPrompts(spotPayload = {}) {
   const sections = [
     spotLines.join('\n'),
     formatStrategySection('【GTO 基准建议】', gto),
-    formatStrategySection('【《读懂本土牌桌》本土实战建议】', local)
+    formatStrategySection('【本土实战策略】', local)
   ];
 
   if (spotPayload.notes) {
@@ -432,10 +432,106 @@ class DeepSeekService {
       ok: true,
       model,
       mode: effective.mode,
+      result: {
+        ...analysis,
+        reasoningContent: reasoningContent || undefined
+      },
       analysis,
       reasoningContent: reasoningContent || undefined,
       usage: data && data.usage ? data.usage : undefined,
       rawText: content
+    };
+  }
+
+  async testConnection(overrides = {}) {
+    const o = overrides && typeof overrides === 'object' ? overrides : {};
+    const effective = {
+      ...this._config,
+      ...o
+    };
+    if (o.clearApiKey === true && !(typeof o.apiKey === 'string' && o.apiKey.trim())) {
+      effective.apiKey = '';
+    } else if (typeof o.apiKey !== 'string' || !o.apiKey.trim()) {
+      effective.apiKey = this._config.apiKey || '';
+    }
+    effective.mode = normalizeMode(effective.mode);
+    effective.baseUrl = normalizeBaseUrl(effective.baseUrl);
+    const apiKey = typeof effective.apiKey === 'string' ? effective.apiKey.trim() : '';
+
+    if (!apiKey) {
+      return {
+        ok: false,
+        code: 'NO_API_KEY',
+        error: '请先填入 DeepSeek API Key 再测试连接。'
+      };
+    }
+
+    if (typeof this.fetchImpl !== 'function') {
+      return {
+        ok: false,
+        code: 'FETCH_UNAVAILABLE',
+        error: '当前运行环境不支持网络请求。'
+      };
+    }
+
+    const model = resolveModel(effective);
+    const url = `${effective.baseUrl}/chat/completions`;
+    const body = {
+      model,
+      messages: [{ role: 'user', content: 'hi' }],
+      max_tokens: 8
+    };
+    if (!isReasonerModel(model)) body.temperature = 0;
+
+    const started = Date.now();
+    let response;
+    try {
+      response = await this.fetchImpl(url, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(15000)
+      });
+    } catch (err) {
+      const name = err && err.name ? String(err.name) : '';
+      const message = sanitizeSecret(err && err.message ? err.message : '', apiKey);
+      if (name === 'TimeoutError' || name === 'AbortError' || /timeout|aborted/i.test(message)) {
+        return {
+          ok: false,
+          code: 'TIMEOUT',
+          error: '连接超时，请检查网络或 Base URL 设置。'
+        };
+      }
+      return {
+        ok: false,
+        code: 'NETWORK_ERROR',
+        error: '无法连接 DeepSeek 服务，请检查网络或 Base URL。'
+      };
+    }
+
+    if (!response.ok) {
+      const status = response.status;
+      if (status === 401 || status === 403) {
+        return { ok: false, code: 'AUTH_ERROR', status, error: 'API Key 无效或无权限（认证失败）。' };
+      }
+      if (status === 429) {
+        return { ok: false, code: 'RATE_LIMIT', status, error: '请求过于频繁或额度不足（HTTP 429）。' };
+      }
+      if (status >= 500) {
+        return { ok: false, code: 'SERVER_ERROR', status, error: `DeepSeek 服务暂不可用（HTTP ${status}）。` };
+      }
+      return { ok: false, code: 'HTTP_ERROR', status, error: `连接失败（HTTP ${status}）。` };
+    }
+
+    const latencyMs = Date.now() - started;
+    return {
+      ok: true,
+      model,
+      latencyMs,
+      message: `连接成功（${model} · ${latencyMs}ms）`
     };
   }
 }

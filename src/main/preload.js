@@ -8,5 +8,6 @@ contextBridge.exposeInMainWorld('holdlab', {
   solvePostflopGto: (input) => ipcRenderer.invoke('holdlab:solve-postflop-gto', input),
   getAiConfig: () => ipcRenderer.invoke('holdlab:ai-get-config'),
   saveAiConfig: (patch) => ipcRenderer.invoke('holdlab:ai-save-config', patch),
-  analyzeWithAi: (spotPayload, overrides) => ipcRenderer.invoke('holdlab:ai-analyze', spotPayload, overrides)
+  analyzeWithAi: (spotPayload, overrides) => ipcRenderer.invoke('holdlab:ai-analyze', spotPayload, overrides),
+  testAiConnection: (overrides) => ipcRenderer.invoke('holdlab:ai-test-connection', overrides)
 });

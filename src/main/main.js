@@ -142,6 +142,9 @@ function registerIpc() {
   ipcMain.handle('holdlab:ai-analyze', async (_e, spotPayload, overrides) => {
     return getDeepSeekService().analyzeSpot(spotPayload, overrides);
   });
+  ipcMain.handle('holdlab:ai-test-connection', async (_e, overrides) => {
+    return getDeepSeekService().testConnection(overrides);
+  });
 }
 
 function runSmoke(win) {

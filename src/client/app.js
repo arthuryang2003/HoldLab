@@ -233,6 +233,7 @@
     aiCustomModel: $('ai-custom-model'),
     aiSettingsCancel: $('btn-ai-settings-cancel'),
     aiSettingsSave: $('btn-ai-settings-save'),
+    aiTest: $('btn-ai-test'),
     btnToggleSidebar: $('btn-toggle-sidebar'),
     btnLeave: $('btn-leave'),
     leaveConfirmModal: $('leave-confirm-modal'),
@@ -1416,10 +1417,8 @@
   function renderLocalStrategyCard(strategy) {
     const action = strategy?.primaryAction?.label;
     const card = state.coachCards.local;
-    const body = updateCoachCard(card, strategy?.ruleIds?.join(' · '), action || '暂无建议');
+    const body = updateCoachCard(card, '', action || '暂无建议');
     card.conclusion.classList.toggle('coach-action-pill', Boolean(action));
-    const rules = strategy?.ruleLabels?.map((label, index) => [label, strategy.sourcePages?.[index]].filter(Boolean).join(' '));
-    addCoachText(body, '命中规则', rules);
     addCoachText(body, '理由', strategy?.reason);
     addCoachText(body, '对手证据', strategy?.evidence);
     addCoachText(body, '适用条件', strategy?.conditions);
@@ -1638,7 +1637,16 @@
       reply = { ok: false, error: err?.message };
     }
     if (seq !== state.aiAnalyzeSeq || key !== state.coachSpot.key) return;
-    state.aiAnalysis = reply?.ok && reply.result ? { result: reply.result } : { error: reply?.error || 'AI 分析失败，请重试。' };
+    const payload = reply?.result || reply?.analysis;
+    if (reply?.ok && payload) {
+      state.aiAnalysis = {
+        result: reply.reasoningContent && !payload.reasoningContent
+          ? { ...payload, reasoningContent: reply.reasoningContent }
+          : payload
+      };
+    } else {
+      state.aiAnalysis = { error: reply?.error || 'AI 分析失败，请重试。' };
+    }
     renderAiCoachCard();
   }
 
@@ -1729,9 +1737,12 @@
     el.aiCustomModel.value = config.customModel || '';
   }
 
-  function setAiSettingsBusy(busy, status = '') {
+  function setAiSettingsBusy(busy, status = '', statusKind = '') {
     el.aiSettingsFields.disabled = busy;
     el.aiSettingsSave.disabled = busy;
+    if (el.aiTest) el.aiTest.disabled = busy;
+    el.aiSettingsStatus.classList.toggle('is-ok', statusKind === 'ok');
+    el.aiSettingsStatus.classList.toggle('is-error', statusKind === 'error');
     el.aiSettingsStatus.textContent = status;
   }
 
@@ -1785,10 +1796,36 @@
       showToast('AI 设置已保存');
     } catch (err) {
       const message = `保存 AI 设置失败${err?.message ? `：${err.message}` : ''}`;
-      if (el.aiSettingsModal.open) setAiSettingsBusy(false, message);
+      if (el.aiSettingsModal.open) setAiSettingsBusy(false, message, 'error');
       else showToast(message);
     } finally {
       state.aiSettingsSaving = false;
+    }
+  }
+
+  async function testAiConnection() {
+    if (state.aiSettingsSaving || typeof window.holdlab?.testAiConnection !== 'function') return;
+    const overrides = {
+      mode: el.aiSettingsForm.elements.namedItem('ai-mode').value,
+      baseUrl: el.aiBaseUrl.value.trim(),
+      customModel: el.aiCustomModel.value.trim(),
+      clearApiKey: state.aiClearKeyOnSave
+    };
+    const key = el.aiApiKey.value.trim();
+    if (key) overrides.apiKey = key;
+    setAiSettingsBusy(true, '正在测试连接…');
+    try {
+      const res = await window.holdlab.testAiConnection(overrides);
+      if (!el.aiSettingsModal.open) return;
+      if (res?.ok) {
+        setAiSettingsBusy(false, res.message || '连接成功', 'ok');
+      } else {
+        setAiSettingsBusy(false, res?.error || '连接测试失败', 'error');
+      }
+    } catch (err) {
+      if (el.aiSettingsModal.open) {
+        setAiSettingsBusy(false, `连接测试失败${err?.message ? `：${err.message}` : ''}`, 'error');
+      }
     }
   }
 
@@ -1796,6 +1833,7 @@
     const modal = el.aiSettingsModal;
     el.btnAiSettings.addEventListener('click', () => openAiSettings(el.btnAiSettings));
     el.aiSettingsCancel.addEventListener('click', () => modal.close());
+    if (el.aiTest) el.aiTest.addEventListener('click', testAiConnection);
     el.aiSettingsForm.addEventListener('submit', saveAiSettings);
     el.aiBaseUrl.addEventListener('invalid', () => {
       el.aiBaseUrl.closest('details').open = true;

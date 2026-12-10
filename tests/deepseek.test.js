@@ -246,7 +246,7 @@ test('完整调用流程：Prompt 包含 GTO 与本土策略，支持标准 JSON
 
     const userPrompt = req1.body.messages[1].content;
     assert.match(userPrompt, /GTO 基准建议/);
-    assert.match(userPrompt, /《读懂本土牌桌》本土实战建议/);
+    assert.match(userPrompt, /本土实战策略/);
     assert.match(userPrompt, /PF-04/);
     assert.match(userPrompt, /BTN/);
 
@@ -257,6 +257,8 @@ test('完整调用流程：Prompt 包含 GTO 与本土策略，支持标准 JSON
     assert.equal(resReasoner.ok, true);
     assert.equal(resReasoner.model, 'deepseek-reasoner');
     assert.equal(resReasoner.analysis.recommendedAction, '持续下注 60（半池）');
+    assert.equal(resReasoner.result.recommendedAction, '持续下注 60（半池）');
+    assert.equal(resReasoner.result.reasoningContent, '先评估 SPR 与对手弃牌率...');
     assert.equal(resReasoner.reasoningContent, '先评估 SPR 与对手弃牌率...');
 
     const req2 = capturedRequests[1];
@@ -309,6 +311,47 @@ test('401 认证错误与超时均返回中文报错且不泄露明文 Key', asy
     assert.equal(timeoutRes.code, 'TIMEOUT');
     assert.match(timeoutRes.error, /超时/);
     assert.equal(JSON.stringify(timeoutRes).includes(secretKey), false);
+  } finally {
+    await mock.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('testConnection 支持未保存的临时 Key 测试与 401 错误提示', async () => {
+  const dir = makeTempDir();
+  let mode = 'ok';
+  const mock = await startMockServer((_req, res) => {
+    if (mode === '401') {
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: { message: 'Unauthorized' } }));
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }));
+  });
+
+  try {
+    const service = new DeepSeekService({ userDataDir: dir });
+    const missing = await service.testConnection({ baseUrl: mock.baseUrl });
+    assert.equal(missing.ok, false);
+    assert.equal(missing.code, 'NO_API_KEY');
+
+    const okRes = await service.testConnection({
+      apiKey: 'sk-temp-unsaved-1234',
+      mode: 'fast',
+      baseUrl: mock.baseUrl
+    });
+    assert.equal(okRes.ok, true);
+    assert.equal(okRes.model, 'deepseek-chat');
+    assert.match(okRes.message, /连接成功/);
+
+    mode = '401';
+    const failRes = await service.testConnection({
+      apiKey: 'sk-bad-1234',
+      baseUrl: mock.baseUrl
+    });
+    assert.equal(failRes.ok, false);
+    assert.equal(failRes.code, 'AUTH_ERROR');
   } finally {
     await mock.close();
     fs.rmSync(dir, { recursive: true, force: true });
