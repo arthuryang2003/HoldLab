@@ -13,9 +13,10 @@
     <div class="lobby-backdrop-decor" aria-hidden="true"></div>
 
     <header class="brand">
-      <div class="brand-badge">HoldLab · 3D 私人扑克室</div>
-      <h1>HoldLab · 德州扑克</h1>
-      <p>私人扑克室 · AI 实战与策略教学</p>
+      <div>
+        <h1>HoldLab · 德州扑克</h1>
+        <p>私人扑克室 · AI 实战与策略教学</p>
+      </div>
       <div class="lobby-identity">
         <span id="lobby-client-uid" title="系统自动分配，用于断线恢复进度；昵称可随时自由修改" aria-describedby="lobby-client-uid-hint">玩家 ID：—</span>
         <span id="lobby-client-uid-hint" hidden>系统自动分配，用于断线恢复进度；昵称可随时自由修改</span>
@@ -27,7 +28,7 @@
       <form id="form-ai" class="card card-hero" autocomplete="off">
         <div class="card-head">
           <h2>AI 实战练习桌</h2>
-          <p class="hint">立即与 1–7 名 AI 动物牌友上桌发牌，支持无限续局与对手打牌风格打标。</p>
+          <p class="hint">与 1–7 名 AI 练习，支持连续对局和对手标签。</p>
         </div>
 
         <div class="field-group">
@@ -80,89 +81,86 @@
         <button type="submit" class="btn champagne big" id="btn-ai-start">立即与 AI 开打</button>
       </form>
 
-      <!-- 右侧辅助卡片列 -->
-      <div class="lobby-side-col">
-        <!-- 辅助卡片 1：好友联机开桌 -->
-        <form id="form-create" class="card" autocomplete="off">
-          <div class="card-head-sm">
-            <h2>好友联机开桌</h2>
-            <p class="hint">创建房间后可邀请好友，也可补充 AI 凑桌。</p>
-          </div>
+      <form id="form-create" class="card" autocomplete="off">
+        <div class="card-head">
+          <h2>好友联机开桌</h2>
+          <p class="hint">创建房间后可邀请好友，也可补充 AI 凑桌。</p>
+        </div>
 
-          <div class="row">
-            <label>房主昵称（可自定义）<input id="create-nick" maxlength="20" value="房主" required></label>
-            <label>我的动物形象<select id="create-avatar"></select></label>
-          </div>
+        <div class="row">
+          <label>房主昵称（可自定义）<input id="create-nick" maxlength="20" value="房主" required></label>
+          <label>我的动物形象<select id="create-avatar"></select></label>
+        </div>
 
-          <div class="row">
-            <label>牌桌人数
-              <select id="create-max-seats">
-                <option value="2">2 人桌</option>
-                <option value="3">3 人桌</option>
-                <option value="4">4 人桌</option>
-                <option value="5">5 人桌</option>
-                <option value="6" selected>6 人桌</option>
-                <option value="7">7 人桌</option>
-                <option value="8">8 人桌</option>
-              </select>
-            </label>
-            <label>行动时限
-              <select id="create-turn-limit">
-                <option value="0">不限时</option>
-                <option value="30" selected>30 秒</option>
-                <option value="45">45 秒</option>
-                <option value="60">60 秒</option>
-              </select>
-            </label>
-          </div>
-
-          <label>3D 荷官<select id="create-dealer"></select></label>
-
-          <div class="row">
-            <label>大盲注 (BB)<input id="create-bb" type="number" min="2" step="2" value="20" required aria-describedby="create-blinds-hint"></label>
-            <label>初始筹码<input id="create-stack" type="number" min="20" value="2000" required></label>
-          </div>
-          <p id="create-blinds-hint" class="hint blinds-hint" aria-live="polite">小盲 10 / 大盲 20</p>
-
-          <label class="allow-coach"><input id="create-allow-coach" type="checkbox" checked>允许开启策略辅助</label>
-          <label class="enable-p2p">
-            <input id="create-enable-p2p" type="checkbox" checked>
-            <span>开启跨网直连（内置 P2P，好友仅凭房间号加入）</span>
+        <div class="row">
+          <label>牌桌人数
+            <select id="create-max-seats">
+              <option value="2">2 人桌</option>
+              <option value="3">3 人桌</option>
+              <option value="4">4 人桌</option>
+              <option value="5">5 人桌</option>
+              <option value="6" selected>6 人桌</option>
+              <option value="7">7 人桌</option>
+              <option value="8">8 人桌</option>
+            </select>
           </label>
-
-          <details class="network-config">
-            <summary>高级网络设置（可选）</summary>
-            <label>自定义 P2P 节点
-              <input id="create-p2p-peers" placeholder="tcp://节点:11010，多个用逗号分隔" spellcheck="false">
-            </label>
-          </details>
-
-          <button type="submit" class="btn jade" id="btn-create">创建房间并入座</button>
-        </form>
-
-        <!-- 辅助卡片 2：加入好友牌桌 -->
-        <form id="form-join" class="card" autocomplete="off">
-          <div class="card-head-sm">
-            <h2>加入好友牌桌</h2>
-          </div>
-
-          <label>房间号
-            <input id="join-invite" placeholder="输入 6 位房间号，如 AB12CD" spellcheck="false" required>
+          <label>行动时限
+            <select id="create-turn-limit">
+              <option value="0">不限时</option>
+              <option value="30" selected>30 秒</option>
+              <option value="45">45 秒</option>
+              <option value="60">60 秒</option>
+            </select>
           </label>
-          <label>我的昵称（可自定义）<input id="join-nick" maxlength="20" placeholder="输入你的牌桌昵称"></label>
-          <label>我的动物形象<select id="join-avatar"></select></label>
+        </div>
 
-          <details class="network-config">
-            <summary>高级网络设置（可选）</summary>
-            <label>自定义 P2P 节点
-              <input id="join-p2p-peers" placeholder="tcp://节点:11010，多个用逗号分隔" spellcheck="false">
-            </label>
-          </details>
+        <label>3D 荷官<select id="create-dealer"></select></label>
 
-          <button type="submit" class="btn gold-btn" id="btn-join">加入好友牌桌</button>
-          <p id="join-status" class="join-status" role="status" aria-live="polite" aria-atomic="true" hidden></p>
-        </form>
-      </div>
+        <div class="row">
+          <label>大盲注 (BB)<input id="create-bb" type="number" min="2" step="2" value="20" required aria-describedby="create-blinds-hint"></label>
+          <label>初始筹码<input id="create-stack" type="number" min="20" value="2000" required></label>
+        </div>
+        <p id="create-blinds-hint" class="hint blinds-hint" aria-live="polite">小盲 10 / 大盲 20</p>
+
+        <label class="allow-coach"><input id="create-allow-coach" type="checkbox" checked>允许开启策略辅助</label>
+        <label class="enable-p2p">
+          <input id="create-enable-p2p" type="checkbox" checked>
+          <span>开启跨网直连（内置 P2P，好友仅凭房间号加入）</span>
+        </label>
+
+        <details class="network-config">
+          <summary>高级网络设置（可选）</summary>
+          <label>自定义 P2P 节点
+            <input id="create-p2p-peers" placeholder="tcp://节点:11010，多个用逗号分隔" spellcheck="false">
+          </label>
+        </details>
+
+        <button type="submit" class="btn jade" id="btn-create">创建房间并入座</button>
+      </form>
+
+      <form id="form-join" class="card" autocomplete="off">
+        <div class="card-head">
+          <h2>加入好友牌桌</h2>
+          <p class="hint">用好友分享的房间号入座。</p>
+        </div>
+
+        <label>房间号
+          <input id="join-invite" placeholder="输入 6 位房间号，如 AB12CD" spellcheck="false" required>
+        </label>
+        <label>我的昵称（可自定义）<input id="join-nick" maxlength="20" placeholder="输入你的牌桌昵称"></label>
+        <label>我的动物形象<select id="join-avatar"></select></label>
+
+        <details class="network-config">
+          <summary>高级网络设置（可选）</summary>
+          <label>自定义 P2P 节点
+            <input id="join-p2p-peers" placeholder="tcp://节点:11010，多个用逗号分隔" spellcheck="false">
+          </label>
+        </details>
+
+        <p class="join-tip hint">局域网邀请地址也可粘贴到房间号栏。<br>断线后，可用原邀请信息重新入座。</p>
+        <p id="join-status" class="join-status" role="status" aria-live="polite" aria-atomic="true" hidden></p>
+        <button type="submit" class="btn gold-btn" id="btn-join">加入好友牌桌</button>
+      </form>
     </div>
 
     <p id="lobby-error" class="lobby-error" role="alert"></p>

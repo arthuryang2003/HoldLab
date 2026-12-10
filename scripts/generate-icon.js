@@ -313,30 +313,64 @@ function makePng(size, pixels) {
   ]);
 }
 
+function makeDib(size, pixels) {
+  const header = Buffer.alloc(40);
+  header.writeUInt32LE(header.length, 0);
+  header.writeInt32LE(size, 4);
+  header.writeInt32LE(size * 2, 8); // ICO height includes both the image and the AND mask.
+  header.writeUInt16LE(1, 12);
+  header.writeUInt16LE(32, 14);
+
+  const bitmap = Buffer.alloc(pixels.length);
+  const maskStride = Math.ceil(size / 32) * 4;
+  const mask = Buffer.alloc(maskStride * size);
+  for (let y = 0; y < size; y++) {
+    const row = size - 1 - y;
+    for (let x = 0; x < size; x++) {
+      const source = (y * size + x) * 4;
+      const destination = (row * size + x) * 4;
+      bitmap[destination] = pixels[source + 2];
+      bitmap[destination + 1] = pixels[source + 1];
+      bitmap[destination + 2] = pixels[source];
+      const alpha = pixels[source + 3];
+      bitmap[destination + 3] = alpha;
+      if (alpha === 0) {
+        mask[row * maskStride + (x >> 3)] |= 0x80 >> (x & 7);
+      }
+    }
+  }
+
+  return Buffer.concat([header, bitmap, mask]);
+}
+
 function makeIco(frames) {
   const directory = Buffer.alloc(6 + frames.length * 16);
   directory.writeUInt16LE(1, 2);
   directory.writeUInt16LE(frames.length, 4);
 
   let dataOffset = directory.length;
-  frames.forEach(({ size, png }, index) => {
+  frames.forEach(({ size, data }, index) => {
     const entry = 6 + index * 16;
     directory[entry] = size === 256 ? 0 : size;
     directory[entry + 1] = directory[entry];
     directory.writeUInt16LE(1, entry + 4);
     directory.writeUInt16LE(32, entry + 6);
-    directory.writeUInt32LE(png.length, entry + 8);
+    directory.writeUInt32LE(data.length, entry + 8);
     directory.writeUInt32LE(dataOffset, entry + 12);
-    dataOffset += png.length;
+    dataOffset += data.length;
   });
 
-  return Buffer.concat([directory, ...frames.map(({ png }) => png)]);
+  return Buffer.concat([directory, ...frames.map(({ data }) => data)]);
 }
 
-const frames = frameSizes.map(size => ({ size, png: makePng(size, rasterize(size)) }));
+const png = makePng(canvasSize, rasterize(canvasSize));
+const frames = frameSizes.map(size => ({
+  size,
+  data: size === canvasSize ? png : makeDib(size, rasterize(size)),
+}));
 const output = path.resolve(__dirname, '..', 'build');
 fs.mkdirSync(output, { recursive: true });
 fs.writeFileSync(path.join(output, 'icon.svg'), writeSvg());
-fs.writeFileSync(path.join(output, 'icon.png'), frames[0].png);
+fs.writeFileSync(path.join(output, 'icon.png'), png);
 fs.writeFileSync(path.join(output, 'icon.ico'), makeIco(frames));
 console.log(`Generated build/icon.svg, build/icon.png and build/icon.ico (${frameSizes.join(', ')} px).`);

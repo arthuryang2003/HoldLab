@@ -966,7 +966,7 @@
     } else if (!state.welcome) {
       text = '连接中';
     } else if (state.conn?.p2p) {
-      text = '跨网直连（内置 P2P）';
+      text = '跨网直连';
     } else if (state.isHost && hostP2p) {
       const live = state.p2pStatus;
       const status = live?.role === 'host' && live.roomCode === state.roomInfo.roomCode ? live : hostP2p;
@@ -974,9 +974,9 @@
         text = '跨网直连异常';
         error = status.error || '';
       } else if (status.state === 'ready') {
-        text = '跨网直连已就绪（房间号可直接使用）';
+        text = '跨网直连已就绪';
       } else {
-        text = '跨网直连（正在打洞组网…）';
+        text = '跨网直连（组网中…）';
       }
     }
     el.networkMode.textContent = text;

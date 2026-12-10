@@ -1,38 +1,24 @@
 # 德州扑克好友教学桌 · 技术架构
 
-房主和朋友使用同一个 Windows EXE。选择「创建牌桌」时，程序在房主电脑上启动牌局服务，并让房主作为玩家入座。选择「加入牌桌」时，程序通过邀请地址连接已有房间。
+房主和朋友使用同一个 Windows 桌面程序（`HoldLab-Setup.exe` 安装版或 `HoldLab.exe` 便携版）。房主开桌时，程序在房主本机启动权威牌局服务，并默认通过内置 EasyTier（`--no-tun` 用户态模式）建立免配置跨网 P2P 通道；好友只需输入 6 位房间号即可跨网直连入座。
 
-[产品需求与牌例](./PROJECT.md) · [开发进度与交接](./PROGRESS.md)
+[项目说明与运行指南](./README.md) · [产品需求](./PROJECT.md) · [开发进度与交接](./PROGRESS.md)
 
-## 已确定的设计方向
+## 核心架构分层
 
-| 部分 | 职责与理由 |
-| --- | --- |
-| 房主电脑上的牌局服务 | 保存房主选定的玩法与本手规则，统一洗牌、发牌、校验行动和结算主池、边池。每个座位只收到自己的底牌和已经公开的信息。房主的玩家界面也遵循这项规则。 |
-| 桌面客户端 | 提交玩家选定的动作，收到确认后更新牌桌，在本机播放筹码、发牌和派奖动画。拖动滑杆时立即预览金额，确认后才提交，选额手感因此不依赖网络往返。 |
-| AI 玩家 | 由房主电脑运行，每个 AI 使用与同座位人类玩家相同的可见信息和合法动作。难度控制它如何选动作，下注和结算均由牌局服务校验。 |
-| 教学计算 | 根据本座位可见的底牌、公共牌和公开行动计算成牌概率、底池赔率及对手统计。教学层只读取局面，行动由玩家确认。概率保留精确计数，到显示时再取一位小数。 |
+| 模块 | 路径 | 职责 |
+| --- | --- | --- |
+| Electron 主进程 | `src/main/main.js`, `preload.js` | 窗口管理（含 `build/icon.ico` 图标、`contextIsolation: true`、`sandbox: true`、严格 CSP）、IPC 路由、`worker_threads` 翻后 GTO 后台求解、DeepSeek HTTPS 请求代理与 `safeStorage` 密钥加密、EasyTier 子进程生命周期管理与退出强制清理。 |
+| 内置跨网 P2P 组网 | `src/main/easytierManager.js`, `vendor/easytier/easytier-core.exe` | 基于 EasyTier `v2.6.4`（`--no-tun --use-smoltcp --rpc-portal 0 --disable-upnp`），免管理员权限、免虚拟网卡驱动。房主通过 `-n 127.0.0.1/32->10.144.145.1/32` 映射本地牌局服务；客户端通过 `--port-forward` 映射到本地随机空闲端口并探活就绪后建立标准 WebSocket。启动前自动拉取社区在线低延迟可中转节点并与多运营商兜底节点池合并容灾；由房间号 SHA-256 派生隔离网络名与密钥。 |
+| 房主牌局服务 | `src/server/roomServer.js`, `network.js` | Node.js + `ws` 权威房间服务器（默认端口 `37890`，占用自动顺延）。维护 `clientUid`（独立于可编辑昵称的唯一身份）、观战选座（`chooseSeat` / `take_seat`）、房主局间动态增删 AI（`add_ai` / `remove_ai`）、行动倒计时器（`30/45/60s` 或不限时，超时自动过牌/弃牌）、手动重新买入（`rebuy`）与房主策略辅助总开关（`allowCoach`）。 |
+| 德州规则与 AI 引擎 | `src/engine/game.js`, `deck.js`, `evaluator.js`, `ai.js` | 纯 JS 确定性实现 2–8 人桌盲注（强制 `SB = BB / 2`）、发牌顺序、合法动作范围、主/边池与平分底池结算、累计买入与净盈亏账本（破产真人坐出待重新买入、破产 AI 自动补码计入账本）、结构化行动记录 `handActions` 及分场景对手统计（VPIP/PFR/3-Bet/C-Bet/Turn Barrel）。 |
+| 策略教学与求解引擎 | `src/engine/coach.js`, `handOdds.js`, `gtoPreflopData.js`, `gtoPostflopSolver.js`, `gtoWorker.js`, `localBookStrategy.js` | 整合五大模块：① 底池赔率；② 2–8 人桌 169 起手牌翻前 GTO 数据库 + 2–8 人翻后纯 JS Discounted CFR+ 异步求解器；③ 本土实战规则引擎（含对手样本门槛校验）；④ 可选 DeepSeek AI 教练（`src/main/deepseekService.js`）；⑤ 全牌型降序成牌概率（要求底牌参与非公共牌纯对子，已成牌时汇总「到河牌变大」概率）与去重听牌补牌。 |
+| 3D 桌面客户端 | `src/client/index.html`, `styles.css`, `app.js`, `scene3d.js` | 大厅采用三栏等高布局（AI 实战练习桌 / 好友联机开桌 / 加入好友牌桌）；牌桌由本地 Three.js 渲染全席位 3D 椅子（空椅投影精准锚定 `+` / `+ 入座` 按钮）、3D 动物角色、3D 荷官、陆家嘴俯视夜景与 GLSL 江面实时倒影；策略面板默认 5 卡折叠，右侧决策统一胶囊样式。 |
+| 共享协议契约 | `src/shared/protocol.js` | 统一定义 `CLIENT_MSG` / `SERVER_MSG` / `ERROR_CODES`、`normalizeBlinds`、`normalizeTurnTimeLimit`、`generateClientUid`、`parseRoomCodeTarget`、`formatRoomShareCode`、`computeBetPreview`、`computeQuickBetTargets` 与 `computePotOdds`。 |
 
-例如玩家本轮已投 20，在界面选择「加注到 80」。客户端预览「再投入 60」。玩家确认后，服务端按当前局面校验加注额度、更新筹码与底池，再把结果同步给各座位。若玩家此时断线，重连后应恢复服务端记录的座位、筹码和行动轮次。
+## 打包与分发设计
 
-## 首版建议
-
-- **桌规随牌局执行。** 服务端保存每手生效的盲注级别、Ante 和 Straddle 配置，用于计算强制投入、翻前行动顺序和合法加注额。客户端和 AI 都从当前座位可执行的动作中选择。
-- **GTO 策略离线求解，对局中查表。** 首套针对无限注德州的常见翻前局面。查询时匹配底牌、人数、位置、有效筹码、前序行动、下注尺度及 Ante、Straddle 等条件，再返回动作、频率和来源。若该局面未收录，提示「暂无匹配策略」，牌局照常推进。初期教学计算可与牌局服务一起部署，策略查询单独返回，避免等待结果拖慢玩家行动。
-
-## 首版原型已落地的技术选择（里程碑 1）
-
-| 事项 | 当前实现 |
-| --- | --- |
-| 桌面框架与打包 | Electron（`contextIsolation: true`、`sandbox: true`、`nodeIntegration: false`，严格 CSP `default-src 'self'`），引入本地 `three`（Three.js）渲染 3D 牌桌、3D 动物角色与 3D 二次元荷官，通过 `electron-builder --win portable` 打出单一便携版 `dist/HoldLab.exe`。 |
-| 通信协议与房间服务 | 房主主进程通过 IPC 按需启动 `src/server/roomServer.js`（Node.js + `ws` WebSocket，默认端口 `37890`，占用时顺延），支持 2–8 人桌与 AI 补位（`aiCount`、`aiDifficulty`、`dealerAvatar`、`avatar`）。邀请地址格式为 `IP:PORT/ROOMCODE`，重连口令格式为 `IP:PORT/ROOMCODE#playerToken`。 |
-| 跨模块动作与视图契约 | `src/shared/protocol.js` 统一定义消息类型、`SeatView`（含 `isAI`、`aiDifficulty`、`avatar`、`stats` 与 `dealerAvatar`）、`computePotOdds`、`computeBetPreview` 与 `computeQuickBetTargets`。加注/下注统一提交本轮目标总额 `targetStreetBet` 并携带唯一 `actionId` 保证重连幂等；服务端按座位过滤下发 `SeatView`。 |
-| AI 决策与玩家标签 | `src/engine/ai.js` 实现入门/标准/进阶三档 AI 决策器（仅读取自身底牌、公共牌与合法动作，经由服务端带节拍延时自动提交）；客户端支持给任意座位打打牌类型标签（TAG/LAG/跟注站/岩石/疯狂）并持久化到 `localStorage`，同时展示服务端累计的 VPIP/PFR/面对下注弃牌统计。 |
-| 牌局引擎 | `src/engine/`（`deck.js`、`evaluator.js`、`game.js`）纯函数/确定性实现 2–8 人桌盲注与行动顺序、合法动作范围、弃牌收池、全下自动发牌、主/边池与平分底池结算。 |
-
-## 待定的技术选择
-
-| 事项 | 决定依据 |
-| --- | --- |
-| 异地连接 | 同一局域网已支持房主局域网地址 `IP:PORT/ROOMCODE`。异地直连需要可达的公网入口；房主网络无法直连时，可通过房主主动连接的中继转发。异地接入方式将在里程碑 2 确定。 |
-| 首批策略数据 | 以朋友最常开的桌为样例，先选人数、筹码深度、前注配置和翻前下注尺度，再定求解工具及数据来源。 |
+- `package.json` 配置 `electron-builder --win nsis portable`：
+  - `build/icon.ico`（含 16–128px 32 位 BGRA DIB + 256px PNG 六档分辨率，由 `scripts/generate-icon.js` 无依赖生成）同时注入 `HoldLab.exe`、`HoldLab-Setup.exe` 与运行窗口。
+  - `asarUnpack` 解压 `src/engine/**/*` 与 `src/shared/**/*`，保证 `worker_threads` 翻后 GTO 求解器在打包后正常运行。
+  - `extraResources` 随包内置单个 `easytier-core.exe`（不携带 `wintun.dll` / `WinDivert64.sys`），实现零外部依赖的一键安装与迁移。
