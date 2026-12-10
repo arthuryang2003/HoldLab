@@ -8,10 +8,12 @@
   "main": "src/main/main.js",
   "scripts": {
     "start": "electron .",
-    "relay": "node src/relay/relayServer.js",
     "test": "node --test \"tests/*.test.js\"",
     "fetch:easytier": "node scripts/ensure-easytier.js",
-    "build:win": "electron-builder --win portable"
+    "generate:icon": "node scripts/generate-icon.js",
+    "build:installer": "electron-builder --win nsis",
+    "build:portable": "electron-builder --win portable",
+    "build:win": "electron-builder --win nsis portable"
   },
   "dependencies": {
     "three": "^0.187.0",
@@ -32,16 +34,33 @@
       "package.json"
     ],
     "extraResources": [
-      { "from": "vendor/easytier/easytier-core.exe", "to": "easytier/easytier-core.exe" }
+      { "from": "vendor/easytier/easytier-core.exe", "to": "easytier/easytier-core.exe" },
+      { "from": "build/icon.ico", "to": "build/icon.ico" },
+      { "from": "build/icon.png", "to": "build/icon.png" }
     ],
     "asarUnpack": [
       "src/engine/**/*",
       "src/shared/**/*"
     ],
     "win": {
+      "icon": "build/icon.ico",
       "target": [
-        "portable"
+        { "target": "nsis", "arch": ["x64"] },
+        { "target": "portable", "arch": ["x64"] }
       ]
+    },
+    "nsis": {
+      "artifactName": "HoldLab-Setup.exe",
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "HoldLab",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "installerHeaderIcon": "build/icon.ico",
+      "language": "2052"
     },
     "portable": {
       "artifactName": "HoldLab.exe"

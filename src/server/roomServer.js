@@ -4,7 +4,6 @@ const http = require('http');
 const { WebSocketServer, WebSocket } = require('ws');
 const protocol = require('../shared/protocol');
 const network = require('./network');
-const { HostRelayBridge } = require('./relayBridge');
 
 const { ERROR_CODES, CLIENT_MSG, SERVER_MSG, DEFAULT_CONFIG, DEFAULT_PORT, AVATARS, AI_DIFFICULTIES } = protocol;
 const PORT_RETRIES = 10;
@@ -66,13 +65,6 @@ class RoomServer {
     this.roomCode = (opts.roomCode ? String(opts.roomCode) : network.generateRoomCode()).toUpperCase();
     this.hostKey = opts.hostKey || network.generateHostKey();
     this.roomId = network.generateRoomId();
-    this.relayUrl = typeof opts.relayUrl === 'string' ? opts.relayUrl.trim() || null : null;
-    this.relayBridge = this.relayUrl ? new HostRelayBridge({
-      relayUrl: this.relayUrl,
-      roomCode: this.roomCode,
-      hostKey: this.hostKey,
-      roomServer: this
-    }) : null;
 
     // Lazy require so network helpers can be used without the engine.
     const { PokerEngine } = require('../engine/game');
@@ -164,7 +156,6 @@ class RoomServer {
       lanAddresses,
       localUrl: `ws://127.0.0.1:${this.port}`
     };
-    this.relayBridge?.start();
     return this.getInfo();
   }
 
@@ -191,14 +182,13 @@ class RoomServer {
   }
 
   getInfo() {
-    return this.info ? { ...this.info, lanAddresses: [...this.info.lanAddresses], ...this._relayInfo() } : null;
+    return this.info ? { ...this.info, lanAddresses: [...this.info.lanAddresses] } : null;
   }
 
   async stop() {
     this._stopped = true;
     this._clearAiTimer();
     this._clearTurnTimer();
-    this.relayBridge?.stop();
     for (const ws of this.sockets) {
       try { ws.terminate(); } catch (_) { /* ignore */ }
     }
@@ -225,17 +215,7 @@ class RoomServer {
       roomCode: this.roomCode,
       inviteAddress: info.inviteAddress || null,
       inviteText: info.inviteText || null,
-      turnDeadlineMs: this.turnDeadlineMs,
-      ...this._relayInfo()
-    };
-  }
-
-  _relayInfo() {
-    const status = this.relayBridge?.getStatus();
-    return {
-      relayUrl: this.relayUrl,
-      relayConnected: status?.relayConnected ?? false,
-      relayError: status?.relayError ?? null
+      turnDeadlineMs: this.turnDeadlineMs
     };
   }
 

@@ -1823,6 +1823,7 @@ function createCharacterAssets() {
     polygonOffsetFactor: -1 });
   assets.resources.add(assets.contactGeo).add(assets.contactMat).add(contactMap);
   assets.chair = createCasinoChair(assets);
+  assets.chairCenter = new THREE.Box3().setFromObject(assets.chair).getCenter(new THREE.Vector3());
   collectObjectResources(assets.chair, true, assets.resources);
   return assets;
 }
@@ -2400,6 +2401,7 @@ function createSceneController() {
   let ambientMotes = null;
 
   // Dynamic entities
+  const seatChairs = new Map();
   const seatRecords = new Map();
   const seatAngles = new Map();
   const boardCardMeshes = [];
@@ -3513,8 +3515,11 @@ function createSceneController() {
       setDealer(view.dealerAvatar);
     }
 
-    const rawSeats = Array.isArray(view.seats) ? view.seats.filter(Boolean) : [];
-    const viewerSeat = Number.isFinite(view.viewerSeat) ? view.viewerSeat : 0;
+    const count = THREE.MathUtils.clamp(view.config?.maxSeats || view.seats?.length || 2, 2, 8);
+    const rawSeats = Array.isArray(view.seats) ? view.seats.filter(seat =>
+      Number.isInteger(seat?.seatIndex) && seat.seatIndex >= 0 && seat.seatIndex < count) : [];
+    const viewerSeat = Number.isInteger(view.viewerSeat) && view.viewerSeat >= 0 && view.viewerSeat < count
+      ? view.viewerSeat : 0;
 
     // Order occupied seats starting from viewerSeat clockwise so viewer is always at bottom center
     const sorted = [...rawSeats].sort((a, b) => a.seatIndex - b.seatIndex);
@@ -3523,8 +3528,7 @@ function createSceneController() {
       ? [...sorted.slice(viewerPos), ...sorted.slice(0, viewerPos)]
       : sorted;
 
-    const count = Math.min(8, view.config?.maxSeats ?? view.seats?.length ?? 0);
-    const angles = SEAT_ANGLE_TEMPLATES[Math.max(2, count)];
+    const angles = SEAT_ANGLE_TEMPLATES[count];
     seatAngles.clear();
     for (let offset = 0; offset < count; offset++) {
       seatAngles.set((viewerSeat + offset) % count, angles[offset]);
@@ -3575,13 +3579,34 @@ function createSceneController() {
     const activeSeatIds = new Set(ordered.map(seat => seat.seatIndex));
     for (const [seatIndex, rec] of seatRecords) {
       if (activeSeatIds.has(seatIndex)) continue;
-      seatsGroup.remove(rec.chair);
-      disposeObjects(rec.chair, false, new Set(), characterAssets.resources);
+      rec.chair.remove(rec.avatarObj.root);
+      disposeObjects(rec.avatarObj.root, false, new Set(), characterAssets.resources);
       clearSeatHoleCards(rec);
       cardsGroup.remove(rec.holeCardsGroup);
       betsGroup.remove(rec.betPile.betChipsGroup);
       stacksGroup.remove(rec.stackChipsGroup);
+      for (let i = flyingChips.length - 1; i >= 0; i--) {
+        if (flyingChips[i].tag !== rec.betPile) continue;
+        fxGroup.remove(flyingChips[i].mesh);
+        flyingChips.splice(i, 1);
+      }
       seatRecords.delete(seatIndex);
+    }
+
+    for (const [seatIndex, chair] of seatChairs) {
+      if (seatAngles.has(seatIndex)) continue;
+      seatsGroup.remove(chair);
+      seatChairs.delete(seatIndex);
+    }
+    for (const [seatIndex, angle] of seatAngles) {
+      let chair = seatChairs.get(seatIndex);
+      if (!chair) {
+        chair = characterAssets.chair.clone();
+        seatsGroup.add(chair);
+        seatChairs.set(seatIndex, chair);
+      }
+      chair.position.copy(seatAngleToPos(angle));
+      chair.rotation.y = Math.atan2(-chair.position.x, -chair.position.z);
     }
 
     dealerButtonMesh.visible = false;
@@ -3600,10 +3625,9 @@ function createSceneController() {
         ? seat.avatar : AVATAR_TYPES[seat.seatIndex % AVATAR_TYPES.length];
       let rec = seatRecords.get(seat.seatIndex);
       if (!rec) {
-        const chair = characterAssets.chair.clone();
+        const chair = seatChairs.get(seat.seatIndex);
         const holeCardsGroup = new THREE.Group();
         const stackChipsGroup = new THREE.Group();
-        seatsGroup.add(chair);
         cardsGroup.add(holeCardsGroup);
         stacksGroup.add(stackChipsGroup);
         rec = {
@@ -3639,8 +3663,6 @@ function createSceneController() {
       if (rec.revealedCards) rec.landedCards = 2;
       if (newSettlement) rec.payoutPending = pendingPayout.get(seat.seatIndex) ?? 0;
       const pos = seatAngleToPos(angle);
-      rec.chair.position.copy(pos);
-      rec.chair.rotation.y = Math.atan2(-pos.x, -pos.z);
       rec.holeCardsGroup.position.copy(rec.revealedCards ? seatAngleToShowdownPos(angle) : seatAngleToCardPos(angle));
       rec.holeCardsGroup.rotation.y = Math.atan2(pos.x, pos.z);
       const betPos = seatAngleToBetPos(angle);
@@ -3759,6 +3781,13 @@ function createSceneController() {
 
     const seats = {};
     for (const [seatIndex, angle] of seatAngles) {
+      if (!seatRecords.has(seatIndex)) {
+        const chair = seatChairs.get(seatIndex);
+        const center = chair.localToWorld(characterAssets.chairCenter.clone());
+        const { x, y } = projectToContainer(center);
+        seats[seatIndex] = { x, y, visible: true, isEmpty: true };
+        continue;
+      }
       const pos = seatAngleToPos(angle);
       pos.x += Math.cos(angle) * 0.48;
       pos.y = -0.18;
@@ -3846,6 +3875,7 @@ function createSceneController() {
       renderer = null;
     }
 
+    seatChairs.clear();
     seatRecords.clear();
     seatAngles.clear();
     boardCardMeshes.length = 0;

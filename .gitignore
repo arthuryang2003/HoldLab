@@ -5,3 +5,5 @@ dist/
 Thumbs.db
 vendor/easytier/*.exe
 vendor/easytier/*.zip
+HoldLab_Strategy_Knowledge.md
+*.pdf

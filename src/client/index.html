@@ -116,10 +116,7 @@
             </label>
           </div>
 
-          <div class="row">
-            <label>3D 荷官<select id="create-dealer"></select></label>
-            <label>端口<input id="create-port" type="number" min="1" max="65535" value="37890" required></label>
-          </div>
+          <label>3D 荷官<select id="create-dealer"></select></label>
 
           <div class="row">
             <label>大盲注 (BB)<input id="create-bb" type="number" min="2" step="2" value="20" required aria-describedby="create-blinds-hint"></label>
@@ -133,13 +130,10 @@
             <span>开启跨网直连（内置 P2P，好友仅凭房间号加入）</span>
           </label>
 
-          <details class="relay-config">
+          <details class="network-config">
             <summary>高级网络设置（可选）</summary>
-            <label>自定义 P2P 公共节点（留空自动精选在线节点）
+            <label>自定义 P2P 节点
               <input id="create-p2p-peers" placeholder="tcp://节点:11010，多个用逗号分隔" spellcheck="false">
-            </label>
-            <label>自定义中继地址（旧版中继兼容，可留空）
-              <input id="create-relay-url" placeholder="wss://你的中继地址" spellcheck="false">
             </label>
           </details>
 
@@ -150,22 +144,18 @@
         <form id="form-join" class="card" autocomplete="off">
           <div class="card-head-sm">
             <h2>加入好友牌桌</h2>
-            <p class="hint">也可粘贴局域网邀请地址或重连口令。</p>
           </div>
 
           <label>房间号
-            <input id="join-invite" placeholder="输入 6 位房间号，如 AB12CD（也兼容局域网地址）" spellcheck="false" required>
+            <input id="join-invite" placeholder="输入 6 位房间号，如 AB12CD" spellcheck="false" required>
           </label>
           <label>我的昵称（可自定义）<input id="join-nick" maxlength="20" placeholder="输入你的牌桌昵称"></label>
           <label>我的动物形象<select id="join-avatar"></select></label>
 
-          <details class="relay-config">
+          <details class="network-config">
             <summary>高级网络设置（可选）</summary>
             <label>自定义 P2P 节点
               <input id="join-p2p-peers" placeholder="tcp://节点:11010，多个用逗号分隔" spellcheck="false">
-            </label>
-            <label>中继地址
-              <input id="join-relay-url" placeholder="wss://你的中继地址" spellcheck="false">
             </label>
           </details>
 
@@ -276,21 +266,13 @@
         <h3>房间信息</h3>
         <div class="room-code-row">
           <span>房间号</span>
-          <code id="room-code">—</code>
+          <code id="room-code-text">—</code>
           <button type="button" class="btn small" id="btn-copy-room-code">复制房间号</button>
         </div>
-        <div class="kv"><span>联机模式</span><span id="network-mode">—</span></div>
-        <div class="kv"><span>邀请地址</span><code id="invite-text">—</code><button type="button" class="btn small" id="btn-copy-invite">复制</button></div>
+        <div class="kv"><span>联机状态</span><span id="network-mode">—</span></div>
         <div class="kv"><span>盲注</span><span id="blinds-text">—</span></div>
         <div class="kv"><span>手数</span><span id="hand-text">—</span></div>
-        <p id="coach-disabled" class="hint" hidden>策略辅助：已禁用</p>
-        <button type="button" class="btn champagne" id="btn-start-sidebar" hidden>开始一手</button>
-      </div>
-
-      <div class="panel">
-        <h3>重连口令</h3>
-        <div class="kv"><code id="reconnect-code" class="wrap">—</code><button type="button" class="btn small" id="btn-copy-token">复制</button></div>
-        <p class="hint">断线或重开窗口后，在「加入好友牌桌」粘贴此口令即可回到原座位。</p>
+        <div class="kv"><span>策略辅助</span><span id="coach-status">—</span></div>
       </div>
 
       <div class="panel" id="settlement-panel" hidden>

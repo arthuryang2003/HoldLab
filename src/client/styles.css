@@ -98,11 +98,6 @@ code {
   user-select: text;
 }
 
-.wrap {
-  word-break: break-all;
-  overflow-wrap: anywhere;
-}
-
 .spacer {
   flex: 1 1 auto;
 }
@@ -321,20 +316,20 @@ input[type="range"] {
   color: var(--jade-deep);
 }
 
-.relay-config {
+.network-config {
   padding: 6px 10px;
   border: 1px solid var(--gold-soft);
   border-radius: var(--radius-sm);
 }
 
-.relay-config > summary {
+.network-config > summary {
   color: var(--ink-soft);
   font-size: 12.5px;
   font-weight: 700;
   cursor: pointer;
 }
 
-.relay-config > label {
+.network-config > label {
   margin-top: 8px;
 }
 
@@ -775,8 +770,7 @@ input[type="range"] {
 }
 
 .seat-empty {
-  display: flex;
-  justify-content: center;
+  transform: translate(-50%, -50%);
 }
 
 .seat-empty-btn,
@@ -792,15 +786,21 @@ input[type="range"] {
 }
 
 .seat-empty-btn {
-  min-height: 36px;
-  padding: 4px 12px;
-  border-style: dashed;
+  display: grid;
+  place-items: center;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0 8px;
+  font-size: 18px;
+  line-height: 1;
 }
 
-.seat-empty-btn.is-seat-pick:enabled {
-  border-style: solid;
+.seat-empty-btn.is-seat-pick {
   border-color: var(--gold-bright);
-  min-width: 78px;
+  padding-inline: 12px;
+  box-shadow: 0 0 12px rgba(240, 201, 112, 0.42);
+  font-size: 13px;
+  white-space: nowrap;
 }
 
 .seat-remove-ai {
@@ -821,7 +821,6 @@ input[type="range"] {
   outline-offset: 2px;
 }
 
-.seat-empty-btn:disabled,
 .seat-remove-ai:disabled {
   color: var(--hud-muted);
   cursor: default;
@@ -2481,7 +2480,7 @@ input[type="range"] {
   font-weight: 700;
 }
 
-#room-code {
+#room-code-text {
   padding: 0;
   border: 0;
   background: transparent;

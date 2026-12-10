@@ -202,11 +202,9 @@
     createBb: $('create-bb'),
     createBlindsHint: $('create-blinds-hint'),
     createStack: $('create-stack'),
-    createPort: $('create-port'),
     createAllowCoach: $('create-allow-coach'),
     createEnableP2p: $('create-enable-p2p'),
     createP2pPeers: $('create-p2p-peers'),
-    createRelayUrl: $('create-relay-url'),
     btnCreate: $('btn-create'),
 
     // Join form
@@ -215,7 +213,6 @@
     joinAvatar: $('join-avatar'),
     joinInvite: $('join-invite'),
     joinP2pPeers: $('join-p2p-peers'),
-    joinRelayUrl: $('join-relay-url'),
     btnJoin: $('btn-join'),
 
     // Table screen
@@ -285,17 +282,12 @@
     // Sidebar
     sidebar: $('sidebar'),
     roomPanel: $('room-panel'),
-    roomCode: $('room-code'),
+    roomCode: $('room-code-text'),
     btnCopyRoomCode: $('btn-copy-room-code'),
     networkMode: $('network-mode'),
-    coachDisabled: $('coach-disabled'),
-    inviteText: $('invite-text'),
-    btnCopyInvite: $('btn-copy-invite'),
+    coachStatus: $('coach-status'),
     blindsText: $('blinds-text'),
     handText: $('hand-text'),
-    btnStartSidebar: $('btn-start-sidebar'),
-    reconnectCode: $('reconnect-code'),
-    btnCopyToken: $('btn-copy-token'),
     ledgerList: $('ledger-list'),
     settlementPanel: $('settlement-panel'),
     settlement: $('settlement'),
@@ -326,7 +318,6 @@
 
   const jarSlots = [];
   const DEFAULT_COACH_CARD_OPEN = { potOdds: false, gto: false, local: false, ai: false, odds: false };
-  const RELAY_URL_KEY = 'holdlab_relay_url';
   const P2P_PEERS_KEY = 'holdlab_p2p_peers';
   const P2P_CONNECTING = '正在通过内置 P2P 打洞组网（首次约需 2–6 秒）…';
   const P2P_JOINING = '直连通道已就绪，正在入座…';
@@ -737,7 +728,7 @@
     layoutStageActions(width, height, actionEdge, rightSeatBounds, handBounds);
     layoutWaitingCta(el.waitingCta, width, height, actionEdge, rightSeatBounds);
     layoutWaitingCta(el.rebuyCta, width, height, actionEdge, rightSeatBounds);
-    const count = state.view?.config?.maxSeats ?? state.view?.seats?.length ?? 0;
+    const count = state.view?.config?.maxSeats || state.view?.seats?.length || 2;
     const slots = count > 0 ? Array.from(el.opponents.children) : [];
     const positions = [{ left: 50, top: 85 }, ...logic.getOpponentArcPositions(count - 1)];
     const origin = state.view?.viewerSeat ?? 0;
@@ -746,7 +737,14 @@
       const seatIndex = Number(slot.dataset.seatIndex);
       const anchor = anchors?.seats?.[seatIndex];
       const position = positions[(seatIndex - origin + count) % count];
-      const useHeadAnchor = !slot.classList.contains('seat-empty') && visibleAnchor(anchor) &&
+      if (slot.classList.contains('seat-empty')) {
+        const x = visibleAnchor(anchor) ? anchor.x : width * position.left / 100;
+        const y = visibleAnchor(anchor) ? anchor.y : height * position.top / 100;
+        slot.style.setProperty('--seat-x', `${x}px`);
+        slot.style.setProperty('--seat-y', `${y}px`);
+        return stageBounds(slot, stage);
+      }
+      const useHeadAnchor = visibleAnchor(anchor) &&
         Number.isFinite(anchor.headX) && Number.isFinite(anchor.headY);
       const targetX = useHeadAnchor
         ? anchor.headX
@@ -907,21 +905,12 @@
     }
   }
 
-  function isRelayUrlValid(value) {
-    try {
-      const url = new URL(value);
-      return (url.protocol === 'ws:' || url.protocol === 'wss:') && !url.hash;
-    } catch (_) {
-      return false;
-    }
-  }
-
   function tokenStorageKey(roomCode, uid = clientUid) {
     return `holdlab_token_${roomCode}_${uid}`;
   }
 
   function isWsOpen() {
-    return state.ws?.readyState === WebSocket.OPEN && (!state.conn?.viaRelay || state.conn.relayReady);
+    return state.ws?.readyState === WebSocket.OPEN;
   }
 
   function stopPing() {
@@ -949,69 +938,49 @@
   function sendWs(payload) {
     if (!isWsOpen()) return false;
     try {
-      const message = state.conn.viaRelay ? { type: protocol.RELAY_MSG.FORWARD, payload } : payload;
-      state.ws.send(JSON.stringify(message));
+      state.ws.send(JSON.stringify(payload));
       return true;
     } catch (_) {
       return false;
     }
   }
 
-  function currentInviteText() {
-    if (state.roomInfo && state.roomInfo.inviteText) return state.roomInfo.inviteText;
-    if (state.welcome && state.welcome.inviteText) return state.welcome.inviteText;
-    if (state.conn && state.conn.inviteText) return state.conn.inviteText;
-    const v = state.view;
-    if (v && v.inviteText) return v.inviteText;
-    if (v && v.inviteAddress && v.roomCode) return `${v.inviteAddress}/${v.roomCode}`;
-    return '—';
-  }
-
   function currentRoomCode() {
     const roomCode = state.view?.roomCode || state.welcome?.roomCode || state.conn?.roomCode;
     if (!roomCode) return '—';
     if (state.roomInfo?.shareCode) return state.roomInfo.shareCode;
-    let port = state.roomInfo?.port ?? state.conn?.p2p?.targetPort ?? state.conn?.targetPort;
-    if (port == null && !state.conn?.viaRelay && URL.canParse(state.conn?.wsUrl)) {
+    let port = state.roomInfo?.port ?? state.conn?.p2p?.targetPort;
+    if (port == null && URL.canParse(state.conn?.wsUrl)) {
       const url = new URL(state.conn.wsUrl);
       port = Number(url.port || (url.protocol === 'wss:' ? 443 : 80));
     }
     return protocol.formatRoomShareCode(roomCode, port);
   }
 
-  function renderNetworkMode(view) {
+  function renderNetworkMode() {
     let text = '局域网直连';
     let error = '';
     const hostP2p = state.roomInfo?.p2p;
-    if (state.conn?.viaRelay) {
-      text = isWsOpen() ? '跨网中继已连接' : '中继连接中或失败';
+    if (!isWsOpen() && state.welcome) {
+      text = '连接已断开';
+    } else if (!state.welcome) {
+      text = '连接中';
     } else if (state.conn?.p2p) {
       text = '跨网直连（内置 P2P）';
     } else if (state.isHost && hostP2p) {
       const live = state.p2pStatus;
       const status = live?.role === 'host' && live.roomCode === state.roomInfo.roomCode ? live : hostP2p;
       if (status.state === 'error' || status.ok === false) {
-        text = '跨网直连异常（仍支持局域网地址）';
+        text = '跨网直连异常';
         error = status.error || '';
       } else if (status.state === 'ready') {
         text = '跨网直连已就绪（房间号可直接使用）';
       } else {
         text = '跨网直连（正在打洞组网…）';
       }
-    } else if (state.isHost && (view?.relayUrl || state.roomInfo?.relayUrl)) {
-      text = (view?.relayConnected ?? state.roomInfo?.relayConnected)
-        ? '跨网中继已连接' : '中继连接中或失败';
     }
     el.networkMode.textContent = text;
     el.networkMode.title = error;
-  }
-
-  function currentReconnectCode() {
-    if (state.conn?.choosingSeat) return '—';
-    const token = (state.conn && state.conn.playerToken) || (state.welcome && state.welcome.playerToken);
-    const invite = (state.conn && state.conn.inviteText) || currentInviteText();
-    if (!token || !invite || invite === '—') return '—';
-    return logic.buildReconnectCode(invite, token) || '—';
   }
 
   function turnKeyOf(view) {
@@ -1898,7 +1867,6 @@
     const spotChanged = syncCoachSpot(view);
     const disabled = coachDisabled(view);
     el.btnCoachToggle.hidden = disabled;
-    el.coachDisabled.hidden = !disabled;
     if (disabled) {
       if (state.coachOpen) setCoachOpen(false);
       return;
@@ -2221,28 +2189,15 @@
 
     if (el.hudBlindsBadge) el.hudBlindsBadge.textContent = `盲注 ${blindsStr}`;
     if (el.hudHandBadge) el.hudHandBadge.textContent = handStr;
-    if (el.inviteText) el.inviteText.textContent = currentInviteText();
     el.roomCode.textContent = currentRoomCode();
     el.btnCopyRoomCode.disabled = el.roomCode.textContent === '—';
-    renderNetworkMode(view);
+    renderNetworkMode();
     if (el.blindsText) el.blindsText.textContent = blindsStr;
     if (el.handText) el.handText.textContent = handStr;
-    if (el.reconnectCode) el.reconnectCode.textContent = currentReconnectCode();
+    el.coachStatus.textContent = view || state.welcome
+      ? (coachDisabled(view) ? '已禁用' : '可用')
+      : '—';
     renderLedger(view);
-
-    const amHost = state.mode === 'online' && (state.isHost || (derived.me && derived.me.isHost));
-    const canStartPhase =
-      !view || view.phase === protocol.PHASES.WAITING || view.phase === protocol.PHASES.HAND_OVER;
-    const eligibleCount = (view?.seats || []).filter((seat) => seat && (seat.stack > 0 || seat.isAI)).length;
-    const startReady = amHost && canStartPhase && isWsOpen() && eligibleCount >= 2;
-    const nextHandLabel = view && view.handId ? '再来一手' : '开始一手';
-
-    // Sidebar start button
-    if (el.btnStartSidebar) {
-      el.btnStartSidebar.hidden = !(amHost && canStartPhase);
-      el.btnStartSidebar.textContent = nextHandLabel;
-      el.btnStartSidebar.disabled = !startReady;
-    }
 
     const settlement = logic.describeSettlement(view);
     el.settlementPanel.hidden = !settlement;
@@ -2252,10 +2207,13 @@
     }
 
     renderShowdownBanner(view);
+    const amHost = state.mode === 'online' && (state.isHost || derived.me?.isHost);
+    const canStartPhase = !view || betweenHands(view);
+    const eligibleCount = (view?.seats || []).filter(seat => seat && (seat.stack > 0 || seat.isAI)).length;
     const rebuyVisible = renderRebuy(view, derived.me, canStartPhase);
     el.waitingCta.hidden = rebuyVisible || !(amHost && canStartPhase);
-    el.btnStart.textContent = nextHandLabel;
-    el.btnStart.disabled = !startReady;
+    el.btnStart.textContent = view?.handId ? '再来一手' : '开始一手';
+    el.btnStart.disabled = !(amHost && canStartPhase && isWsOpen() && eligibleCount >= 2);
 
     // Action log
     clearChildren(el.actionLog);
@@ -2296,11 +2254,14 @@
 
     state.seatCountdown = null;
     clearChildren(el.opponents);
-    for (const [seatIndex, seat] of (view?.seats ?? []).entries()) {
+    const count = view ? (view.config?.maxSeats || view.seats?.length || 2) : 0;
+    for (let seatIndex = 0; seatIndex < count; seatIndex++) {
       if (seatIndex === view.viewerSeat) continue;
+      const seat = view.seats?.[seatIndex];
       const slot = createEl('div', seat ? 'opponent-slot' : 'opponent-slot seat-empty');
       slot.dataset.seatIndex = seatIndex;
-      slot.appendChild(seat ? renderSeatCard(seat, view, false) : renderEmptySeat(view, seatIndex, choosingSeat));
+      const content = seat ? renderSeatCard(seat, view, false) : renderEmptySeat(view, seatIndex, choosingSeat);
+      if (content) slot.appendChild(content);
       el.opponents.appendChild(slot);
     }
 
@@ -2323,15 +2284,16 @@
   }
 
   function renderEmptySeat(view, seatIndex, choosingSeat) {
-    const canAddAi = canManageSeats(view);
-    const label = choosingSeat ? '+ 入座' : canAddAi ? '+ 添加 AI' : '+ 空位';
+    if (choosingSeat ? !betweenHands(view) || !isWsOpen() : !canManageSeats(view)) return null;
+    const label = choosingSeat ? '+ 入座' : '+';
     const button = createEl('button', choosingSeat ? 'seat-empty-btn is-seat-pick' : 'seat-empty-btn', label);
     button.type = 'button';
-    button.disabled = !canAddAi && !(choosingSeat && betweenHands(view) && isWsOpen());
-    button.setAttribute('aria-label', `座位 ${seatIndex + 1} ${label}`);
+    const action = choosingSeat ? '入座' : '点击添加 AI';
+    button.title = action;
+    button.setAttribute('aria-label', `座位 ${seatIndex + 1} ${action}`);
     if (choosingSeat) {
       button.addEventListener('click', () => sendWs({ type: protocol.CLIENT_MSG.TAKE_SEAT, seatIndex }));
-    } else if (canAddAi) {
+    } else {
       button.addEventListener('click', () => openAddAiModal(seatIndex));
     }
     return button;
@@ -2547,7 +2509,7 @@
 
   function connectWs(conn) {
     closeWs();
-    state.conn = { ...conn, relayReady: false };
+    state.conn = { ...conn };
     state.closingIntentionally = false;
     state.mode = 'online';
     state.pending = true;
@@ -2572,25 +2534,11 @@
     }
 
     state.ws = ws;
-    const relay = protocol.RELAY_MSG;
     let awaitingP2pWelcome = Boolean(conn.p2p);
-    function failRelay(message) {
-      closeWs();
-      state.pending = false;
-      if (!state.welcome) {
-        state.mode = 'lobby';
-        showScreen('lobby');
-        setLobbyError(message);
-      } else {
-        setConnectionStatus('中继连接失败', true, 'disconnected');
-        showToast(message);
-        renderTable();
+    const joinTimeout = conn.p2p ? setTimeout(() => {
+      if (state.ws === ws && awaitingP2pWelcome) {
+        failP2pConnection('进入房间超时，请确认房主仍在开桌');
       }
-    }
-    const joinTimeout = conn.viaRelay || conn.p2p ? setTimeout(() => {
-      if (state.ws !== ws) return;
-      if (awaitingP2pWelcome) failP2pConnection('进入房间超时，请确认房主仍在开桌');
-      else failRelay('中继连接超时，请确认中继地址和房间号');
     }, 12000) : null;
 
     function sendJoin() {
@@ -2614,11 +2562,7 @@
 
     ws.addEventListener('open', () => {
       if (state.ws !== ws) return;
-      if (conn.viaRelay) {
-        ws.send(JSON.stringify({ type: relay.JOIN_ROOM, roomCode: conn.roomCode }));
-      } else {
-        sendJoin();
-      }
+      sendJoin();
     });
 
     ws.addEventListener('message', (event) => {
@@ -2628,25 +2572,6 @@
         msg = JSON.parse(String(event.data));
       } catch (_) {
         return;
-      }
-      if (conn.viaRelay) {
-        if (msg?.type === relay.PING) {
-          ws.send(JSON.stringify({ type: relay.PONG }));
-          return;
-        }
-        if (msg?.type === relay.ERROR) {
-          failRelay(msg.message || '中继连接失败');
-          return;
-        }
-        if (!state.conn.relayReady) {
-          if (msg?.type === relay.RELAY_READY) {
-            state.conn.relayReady = true;
-            sendJoin();
-          }
-          return;
-        }
-        if (msg?.type !== relay.FORWARD) return;
-        msg = msg.payload;
       }
       if (!msg || typeof msg.type !== 'string') return;
 
@@ -2662,9 +2587,6 @@
           state.conn.choosingSeat = msg.seatIndex === null && msg.choosingSeat === true;
           if (msg.roomCode && msg.seatIndex != null && msg.playerToken) {
             storeValue(tokenStorageKey(msg.roomCode), msg.playerToken);
-          }
-          if (!state.conn.inviteText && msg.inviteText) {
-            state.conn.inviteText = msg.inviteText;
           }
           setConnectionStatus(msg.reconnected ? '已重连' : '已连接', false, 'online');
           setLobbyError('');
@@ -2720,9 +2642,7 @@
       } else if (!state.welcome) {
         state.mode = 'lobby';
         showScreen('lobby');
-        setLobbyError(conn.viaRelay
-          ? '无法通过中继连接，请确认中继地址、房间号和网络状态'
-          : '无法连接到房间，请确认邀请地址、端口和网络状态');
+        setLobbyError('无法连接到房间，请确认房间信息和网络状态');
       } else {
         setConnectionStatus('连接已断开', true, 'disconnected');
         showToast('连接已断开，可点击「重新连接」恢复原座位');
@@ -2804,9 +2724,7 @@
         roomCode: info.roomCode,
         nickname,
         avatar,
-        hostKey: info.hostKey,
-        playerToken: null,
-        inviteText: info.inviteText
+        hostKey: info.hostKey
       });
     } catch (err) {
       setLobbyError(`启动 AI 练习桌失败：${err && err.message ? err.message : err}`);
@@ -2828,19 +2746,9 @@
     const blinds = updateBlinds(el.createBb, el.createBlindsHint, true);
     if (!el.formCreate.reportValidity()) return;
     const startingStack = Math.floor(Number(el.createStack ? el.createStack.value : 2000));
-    const port = Math.floor(Number(el.createPort ? el.createPort.value : 37890));
-    const relayUrl = el.createRelayUrl.value.trim();
 
     if (startingStack < blinds.bigBlind) {
       setLobbyError('初始筹码不能小于大盲');
-      return;
-    }
-    if (!(port >= 1 && port <= 65535)) {
-      setLobbyError('端口应在 1 到 65535 之间');
-      return;
-    }
-    if (relayUrl && !isRelayUrlValid(relayUrl)) {
-      setLobbyError('请输入以 ws:// 或 wss:// 开头的中继地址');
       return;
     }
     if (!window.holdlab || typeof window.holdlab.createRoom !== 'function') {
@@ -2854,13 +2762,11 @@
         ...blinds,
         turnTimeLimitSec,
         startingStack,
-        port,
         maxSeats,
         dealerAvatar,
         allowCoach: el.createAllowCoach.checked,
         enableP2p: el.createEnableP2p.checked,
         p2pPeers: el.createP2pPeers.value.trim(),
-        relayUrl: relayUrl || undefined,
         autoStart: false
       });
       state.isHost = true;
@@ -2877,9 +2783,7 @@
         roomCode: info.roomCode,
         nickname,
         avatar,
-        hostKey: info.hostKey,
-        playerToken: null,
-        inviteText: info.inviteText
+        hostKey: info.hostKey
       });
     } catch (err) {
       setLobbyError(`创建牌桌失败：${err && err.message ? err.message : err}`);
@@ -2899,22 +2803,13 @@
     const target = protocol.parseRoomCodeTarget(raw);
     let conn;
     if (target) {
-      const relayUrl = el.joinRelayUrl.value.trim();
-      if (relayUrl && !isRelayUrlValid(relayUrl)) {
-        setLobbyError('请输入以 ws:// 或 wss:// 开头的中继地址');
-        return;
-      }
       const { roomCode, port: targetPort } = target;
-      if (relayUrl) {
-        conn = { wsUrl: relayUrl, roomCode, targetPort, viaRelay: true };
-      } else {
-        const customPeers = el.joinP2pPeers.value.trim();
-        conn = { roomCode, p2p: { roomCode, targetPort, customPeers } };
-      }
+      const customPeers = el.joinP2pPeers.value.trim();
+      conn = { roomCode, p2p: { roomCode, targetPort, customPeers } };
     } else {
       const parsed = parseDirectInvite(raw);
       if (!parsed.ok) {
-        setLobbyError(parsed.error);
+        setLobbyError('请输入有效的房间号');
         return;
       }
       conn = parsed;
@@ -2947,7 +2842,7 @@
     const wsUrl = `${scheme}${host}:${port}`;
     try { new URL(wsUrl); } catch (_) { return { ok: false, error: 'IPv6 邀请地址无效' }; }
     const roomCode = code.toUpperCase();
-    return { ok: true, wsUrl, roomCode, playerToken: token?.trim(), inviteText: `${host}:${port}/${roomCode}` };
+    return { ok: true, wsUrl, roomCode, playerToken: token?.trim() };
   }
 
   function setLeaveConfirmOpen(open, restoreFocus = false) {
@@ -2994,11 +2889,10 @@
 
   // ------------------------------------------------------------------ bind DOM
   initLobbyControls();
-  bindNetworkSetting(RELAY_URL_KEY, el.createRelayUrl, el.joinRelayUrl);
   bindNetworkSetting(P2P_PEERS_KEY, el.createP2pPeers, el.joinP2pPeers);
   const unsubscribeP2pStatus = window.holdlab?.onP2pStatus?.((status) => {
     state.p2pStatus = status;
-    if (state.mode === 'online') renderNetworkMode(state.view);
+    if (state.mode === 'online') renderNetworkMode();
   });
   if (unsubscribeP2pStatus) window.addEventListener('unload', unsubscribeP2pStatus, { once: true });
   bindRaiseControls();
@@ -3073,7 +2967,6 @@
   }
 
   if (el.btnStart) el.btnStart.addEventListener('click', requestStartHand);
-  if (el.btnStartSidebar) el.btnStartSidebar.addEventListener('click', requestStartHand);
   el.btnRebuy.addEventListener('click', submitRebuy);
   el.rebuyAmount.addEventListener('keydown', (event) => {
     if (event.key === 'Enter') submitRebuy();
@@ -3092,18 +2985,7 @@
     });
   }
 
-  if (el.btnCopyInvite) {
-    el.btnCopyInvite.addEventListener('click', () => {
-      copyToClipboard(currentInviteText(), '邀请地址');
-    });
-  }
   el.btnCopyRoomCode.addEventListener('click', () => copyToClipboard(currentRoomCode(), '房间号'));
-
-  if (el.btnCopyToken) {
-    el.btnCopyToken.addEventListener('click', () => {
-      copyToClipboard(currentReconnectCode(), '重连口令');
-    });
-  }
 
   // Player Tag Modal bindings
   if (el.tagModalClose) el.tagModalClose.addEventListener('click', closeTagModal);

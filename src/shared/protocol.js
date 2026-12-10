@@ -54,20 +54,6 @@
     PONG: 'pong'
   });
 
-  const RELAY_MSG = Object.freeze({
-    REGISTER_HOST: 'register_host',
-    HOST_REGISTERED: 'host_registered',
-    JOIN_ROOM: 'join_room',
-    RELAY_READY: 'relay_ready',
-    CLIENT_JOINED: 'client_joined',
-    CLIENT_LEFT: 'client_left',
-    FORWARD: 'forward',
-    CLOSE_CLIENT: 'close_client',
-    ERROR: 'error',
-    PING: 'ping',
-    PONG: 'pong'
-  });
-
   const ERROR_CODES = Object.freeze({
     BAD_MESSAGE: 'BAD_MESSAGE',
     ROOM_FULL: 'ROOM_FULL',
@@ -328,7 +314,6 @@
     ACTION_TYPES,
     CLIENT_MSG,
     SERVER_MSG,
-    RELAY_MSG,
     ERROR_CODES,
     SUIT_SYMBOLS,
     SUIT_COLORS,

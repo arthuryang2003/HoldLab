@@ -1,4 +1,5 @@
 'use strict';
+const { existsSync } = require('node:fs');
 const path = require('path');
 const { Worker } = require('worker_threads');
 const { app, BrowserWindow, ipcMain, clipboard, Menu, safeStorage } = require('electron');
@@ -136,7 +137,6 @@ function registerIpc() {
     if (o.autoStart !== undefined) config.autoStart = Boolean(o.autoStart);
     if (o.aiDelayMs !== undefined) config.aiDelayMs = Number(o.aiDelayMs);
     if (o.roomCode) config.roomCode = o.roomCode;
-    if (typeof o.relayUrl === 'string') config.relayUrl = o.relayUrl;
     const r = new RoomServer(config);
     const info = await r.start();
     if (quitting) {
@@ -265,6 +265,21 @@ function runSmoke(win) {
   });
 }
 
+function resolveWindowIcon() {
+  const assetDirs = [
+    path.join(process.resourcesPath, 'build'),
+    path.join(app.getAppPath(), 'build'),
+    path.join(__dirname, '..', '..', 'build')
+  ];
+  for (const fileName of ['icon.ico', 'icon.png']) {
+    for (const dir of assetDirs) {
+      const iconPath = path.join(dir, fileName);
+      if (existsSync(iconPath)) return iconPath;
+    }
+  }
+  return undefined;
+}
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1280,
@@ -272,6 +287,7 @@ function createWindow() {
     minWidth: 1024,
     minHeight: 700,
     title: 'HoldLab 德州教学桌',
+    icon: resolveWindowIcon(),
     backgroundColor: '#0f1a14',
     autoHideMenuBar: true,
     show: !SMOKE,
