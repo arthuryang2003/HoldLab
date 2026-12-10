@@ -272,6 +272,7 @@
     showdownBanner: $('showdown-banner'),
     dealerSpeech: $('dealer-speech'),
     btnStart: $('btn-start'),
+    btnStartSidebar: $('btn-start-sidebar'),
     waitingCta: $('waiting-cta'),
     rebuyCta: $('rebuy-cta'),
     rebuyAmount: $('rebuy-amount'),
@@ -353,6 +354,7 @@
     p2pStatus: null,
     conn: null,
     roomLookup: null,
+    hostHandoff: null,
     welcome: null,
     view: null,
     pending: false,
@@ -380,6 +382,7 @@
     aiAnalysis: null,
     toastTimer: null,
     closingIntentionally: false,
+    leaving: false,
 
     dealerAvatar: DEALER_LIST[0].id,
     scene3dReady: false,
@@ -1189,8 +1192,12 @@
     return view?.phase === protocol.PHASES.WAITING || view?.phase === protocol.PHASES.HAND_OVER;
   }
 
+  function amRoomHost(view = state.view) {
+    return Boolean(view?.seats?.[view.viewerSeat]?.isHost || state.isHost);
+  }
+
   function canManageSeats(view) {
-    return state.isHost && betweenHands(view) && isWsOpen();
+    return amRoomHost(view) && !state.hostHandoff && betweenHands(view) && isWsOpen();
   }
 
   // ------------------------------------------------------------------ rendering
@@ -2355,13 +2362,18 @@
     }
 
     renderShowdownBanner(view);
-    const amHost = state.mode === 'online' && (state.isHost || derived.me?.isHost);
+    const amHost = state.mode === 'online' && amRoomHost(view);
     const canStartPhase = !view || betweenHands(view);
     const eligibleCount = (view?.seats || []).filter(seat => seat && (seat.stack > 0 || seat.isAI)).length;
     const rebuyVisible = renderRebuy(view, derived.me, canStartPhase);
     el.waitingCta.hidden = rebuyVisible || !(amHost && canStartPhase);
-    el.btnStart.textContent = view?.handId ? '再来一手' : '开始一手';
-    el.btnStart.disabled = !(amHost && canStartPhase && isWsOpen() && eligibleCount >= 2);
+    const hostControlsEnabled = amHost && !state.hostHandoff && isWsOpen();
+    for (const button of [el.btnStart, el.btnStartSidebar]) {
+      if (!button) continue;
+      button.textContent = view?.handId ? '再来一手' : '开始一手';
+      button.disabled = !(hostControlsEnabled && canStartPhase && eligibleCount >= 2);
+    }
+    if (el.dealerSelect) el.dealerSelect.disabled = !hostControlsEnabled;
 
     // Action log
     clearChildren(el.actionLog);
@@ -2599,7 +2611,7 @@
   }
 
   function requestStartHand() {
-    if (state.mode !== 'online' || !isWsOpen()) return;
+    if (state.mode !== 'online' || !amRoomHost() || state.hostHandoff || !isWsOpen()) return;
     sendWs({ type: protocol.CLIENT_MSG.START_HAND });
   }
 
@@ -2679,7 +2691,95 @@
     }
   }
 
-  function connectWs(conn) {
+  function reconnectIdentity(roomCode) {
+    const { nickname, avatar, playerToken, chooseSeat } = state.conn;
+    return {
+      roomCode, nickname, avatar, chooseSeat,
+      playerToken: state.welcome?.playerToken || playerToken || readStoredValue(tokenStorageKey(roomCode))
+    };
+  }
+
+  async function acceptHostHandoff(ws, msg) {
+    if (state.hostHandoff || !msg.snapshot) return;
+    const identity = reconnectIdentity(msg.roomCode);
+    const enableP2p = Boolean(msg.snapshot.enableP2p);
+    state.hostHandoff = ws;
+    el.btnLeave.disabled = true;
+    showToast('原房主已离开，你已成为新房主，正在接管房间…');
+    renderTable();
+    let info;
+    try {
+      info = await window.holdlab.promoteToHost({ snapshot: msg.snapshot, enableP2p: false, startP2pLater: true });
+      if (!info?.ok) throw new Error(info?.error || '无法启动接管房间');
+      if (state.ws !== ws || !sendWs({
+        type: protocol.CLIENT_MSG.HOST_HANDOFF_ACK,
+        lanUrl: info.lanInviteUrl,
+        shareCode: info.shareCode
+      })) throw new Error('与原房主的连接已断开');
+
+      // Give the ACK time to cross the old tunnel before switching EasyTier roles.
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      const p2p = enableP2p ? window.holdlab.startHostP2p({
+        roomCode: info.roomCode, roomPort: info.port, customPeers: msg.snapshot.p2pPeers
+      }).catch((err) => ({ ok: false, error: err?.message || '无法启动跨网直连' })) : null;
+      if (!enableP2p) stopP2p();
+      const roomInfo = { ...info, enableP2p, p2p: enableP2p ? { state: 'starting' } : null };
+      state.isHost = true;
+      state.roomInfo = roomInfo;
+      connectWs({ ...identity, wsUrl: info.localUrl, hostKey: info.hostKey });
+      if (p2p) {
+        void p2p.then((status) => {
+          if (state.roomInfo !== roomInfo) return;
+          roomInfo.p2p = status;
+          renderNetworkMode();
+        });
+      }
+    } catch (err) {
+      if (info?.ok) await window.holdlab.stopRoom().catch(() => {});
+      if (!isWsOpen()) setConnectionStatus('连接已断开', true, 'disconnected');
+      showToast(`接管房间失败：${err?.message || err}`);
+    } finally {
+      state.hostHandoff = null;
+      el.btnLeave.disabled = false;
+      if (state.mode === 'online') renderTable();
+    }
+  }
+
+  function reconnectAfterMigration(msg) {
+    const roomCode = msg.roomCode;
+    const target = protocol.parseRoomCodeTarget(msg.shareCode || roomCode);
+    const conn = {
+      ...reconnectIdentity(roomCode),
+      p2p: { roomCode, targetPort: target?.port ?? protocol.DEFAULT_PORT, customPeers: state.conn.p2p?.customPeers }
+    };
+    const oldRoomClosesAt = Date.now() + 300;
+    closeWs();
+    state.isHost = false;
+    state.roomInfo = null;
+    state.conn = conn;
+    state.pending = true;
+    setConnectionStatus('正在重新连接…', false, '');
+    showToast(`房主已变更为 ${msg.newHostName}，正在无缝重连…`);
+    renderTable();
+
+    function discoverNewHost() {
+      closeWs();
+      state.conn = conn;
+      // The original server briefly remains discoverable under the same room code.
+      setTimeout(() => {
+        if (state.conn === conn) connectP2p(conn, true);
+      }, Math.max(0, oldRoomClosesAt - Date.now()));
+    }
+
+    const lanUrl = typeof msg.lanUrl === 'string' && URL.canParse(msg.lanUrl) ? new URL(msg.lanUrl) : null;
+    if (lanUrl && (lanUrl.protocol === 'ws:' || lanUrl.protocol === 'wss:')) {
+      connectWs({ ...conn, wsUrl: lanUrl.href, transportMode: 'lan' }, { onJoinFailure: discoverNewHost });
+    } else {
+      discoverNewHost();
+    }
+  }
+
+  function connectWs(conn, { onJoinFailure } = {}) {
     closeWs();
     state.conn = { ...conn };
     state.closingIntentionally = false;
@@ -2693,7 +2793,9 @@
       ws = new WebSocket(conn.wsUrl);
     } catch (err) {
       state.pending = false;
-      if (conn.p2p) {
+      if (onJoinFailure) {
+        onJoinFailure();
+      } else if (conn.p2p) {
         failP2pConnection('无法建立房间连接，请重试');
       } else if (!state.welcome) {
         state.mode = 'lobby';
@@ -2707,12 +2809,12 @@
     }
 
     state.ws = ws;
-    let awaitingP2pWelcome = Boolean(conn.p2p);
-    const joinTimeout = conn.p2p ? setTimeout(() => {
-      if (state.ws === ws && awaitingP2pWelcome) {
-        failP2pConnection('进入房间超时，请确认房主仍在开桌');
-      }
-    }, 12000) : null;
+    let awaitingWelcome = true;
+    const joinTimeout = conn.p2p || onJoinFailure ? setTimeout(() => {
+      if (state.ws !== ws || !awaitingWelcome) return;
+      if (onJoinFailure) onJoinFailure();
+      else failP2pConnection('进入房间超时，请确认房主仍在开桌');
+    }, onJoinFailure ? 1500 : 12000) : null;
 
     function sendJoin() {
       const joinMsg = {
@@ -2750,9 +2852,15 @@
 
       switch (msg.type) {
         case protocol.SERVER_MSG.WELCOME: {
+          if (awaitingWelcome && onJoinFailure &&
+              (msg.roomId !== state.welcome?.roomId || msg.seatIndex !== state.welcome?.seatIndex)) {
+            onJoinFailure();
+            break;
+          }
           clearTimeout(joinTimeout);
-          if (awaitingP2pWelcome && !state.welcome) setJoinStatus('');
-          awaitingP2pWelcome = false;
+          if (awaitingWelcome && conn.p2p && !state.welcome) setJoinStatus('');
+          if (awaitingWelcome && onJoinFailure) stopP2p();
+          awaitingWelcome = false;
           state.welcome = msg;
           state.isHost = !!msg.isHost;
           state.conn.playerToken = msg.playerToken;
@@ -2773,14 +2881,28 @@
         case protocol.SERVER_MSG.STATE: {
           state.pending = false;
           state.view = msg.view;
+          state.isHost = Boolean(state.view?.seats?.[state.view.viewerSeat]?.isHost);
           showScreen('table');
           renderTable();
           break;
         }
+        case protocol.SERVER_MSG.HOST_HANDOFF:
+          acceptHostHandoff(ws, msg);
+          break;
+        case protocol.SERVER_MSG.HOST_MIGRATED:
+          reconnectAfterMigration(msg);
+          break;
+        case protocol.SERVER_MSG.ROOM_CLOSED:
+          returnToLobby();
+          stopP2p();
+          showToast('房间已关闭');
+          break;
         case protocol.SERVER_MSG.ERROR: {
           state.pending = false;
           const errText = msg.message || msg.code || '操作失败';
-          if (awaitingP2pWelcome) {
+          if (awaitingWelcome && onJoinFailure) {
+            onJoinFailure();
+          } else if (awaitingWelcome && conn.p2p) {
             failP2pConnection(errText);
           } else if (!state.welcome) {
             closeWs();
@@ -2809,8 +2931,11 @@
       state.pending = false;
 
       if (state.closingIntentionally || state.mode !== 'online') return;
+      if (state.hostHandoff === ws) return;
 
-      if (awaitingP2pWelcome) {
+      if (awaitingWelcome && onJoinFailure) {
+        onJoinFailure();
+      } else if (awaitingWelcome && conn.p2p) {
         failP2pConnection('房间连接已断开，请确认房主仍在开桌');
       } else if (!state.welcome) {
         state.mode = 'lobby';
@@ -3026,15 +3151,15 @@
     else if (restoreFocus) el.btnLeave.focus();
   }
 
-  async function leaveToLobby() {
-    const wasHost = state.isHost;
+  function returnToLobby() {
     closeWs();
-    const tunnelStopped = stopP2p();
+    if (!el.leaveConfirmModal.hidden) setLeaveConfirmOpen(false);
     closeTagModal();
     closeAddAiModal();
     dispose3D();
 
     state.mode = 'lobby';
+    state.leaving = false;
     state.isHost = false;
     state.roomInfo = null;
     state.conn = null;
@@ -3051,15 +3176,33 @@
     setJoinStatus('');
     setLobbyError('');
     showScreen('lobby');
+  }
 
-    if (wasHost && window.holdlab && typeof window.holdlab.stopRoom === 'function') {
-      try {
-        await window.holdlab.stopRoom();
-      } catch (err) {
+  async function leaveTable() {
+    if (state.hostHandoff || state.leaving) return;
+    const view = state.view;
+    const otherHumansOnline = view?.seats?.some((seat) =>
+      seat && !seat.isAI && seat.connected && seat.seatIndex !== view.viewerSeat);
+    const localRoom = Boolean(state.roomInfo);
+    const sent = sendWs({ type: protocol.CLIENT_MSG.LEAVE_ROOM });
+    state.leaving = true;
+    state.closingIntentionally = true;
+
+    if (localRoom && amRoomHost() && !otherHumansOnline) {
+      const stopped = window.holdlab?.stopRoom?.();
+      returnToLobby();
+      await stopped?.catch((err) => {
         showToast(`停止本地房间失败：${err && err.message ? err.message : err}`);
-      }
+      });
+      return;
     }
-    await tunnelStopped;
+
+    closeWs();
+    if (!localRoom) {
+      if (sent) await new Promise((resolve) => setTimeout(resolve, 50));
+      stopP2p();
+    }
+    returnToLobby();
   }
 
   // ------------------------------------------------------------------ bind DOM
@@ -3098,7 +3241,7 @@
   el.btnLeaveCancel.addEventListener('click', () => setLeaveConfirmOpen(false, true));
   el.btnLeaveConfirm.addEventListener('click', () => {
     setLeaveConfirmOpen(false);
-    leaveToLobby();
+    leaveTable();
   });
   el.leaveConfirmModal.addEventListener('click', (event) => {
     if (event.target === el.leaveConfirmModal) setLeaveConfirmOpen(false, true);
@@ -3119,15 +3262,14 @@
 
   if (el.dealerSelect) {
     el.dealerSelect.addEventListener('change', () => {
+      if (!amRoomHost() || state.hostHandoff || !isWsOpen()) return;
       const dealerAvatar = el.dealerSelect.value;
       set3DDealer(dealerAvatar);
       if (!el.dealerSpeech.hidden) {
         renderDealerSpeech(logic.describeSettlementWinners(state.view));
         syncStageAnchors();
       }
-      if (isWsOpen()) {
-        sendWs({ type: MSG_SET_DEALER, dealerAvatar });
-      }
+      sendWs({ type: MSG_SET_DEALER, dealerAvatar });
       const dl = DEALER_MAP.get(dealerAvatar);
       showToast(`已切换荷官：${dl ? dl.name : '荷官'}`);
     });
@@ -3144,6 +3286,7 @@
   }
 
   if (el.btnStart) el.btnStart.addEventListener('click', requestStartHand);
+  if (el.btnStartSidebar) el.btnStartSidebar.addEventListener('click', requestStartHand);
   el.btnRebuy.addEventListener('click', submitRebuy);
   el.rebuyAmount.addEventListener('keydown', (event) => {
     if (event.key === 'Enter') submitRebuy();

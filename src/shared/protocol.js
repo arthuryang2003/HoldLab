@@ -44,12 +44,17 @@
     ADD_AI: 'add_ai',
     REMOVE_AI: 'remove_ai',
     TAKE_SEAT: 'take_seat',
+    LEAVE_ROOM: 'leave_room',
+    HOST_HANDOFF_ACK: 'host_handoff_ack',
     PING: 'ping'
   });
 
   const SERVER_MSG = Object.freeze({
     WELCOME: 'welcome',
     STATE: 'state',
+    HOST_HANDOFF: 'host_handoff',
+    HOST_MIGRATED: 'host_migrated',
+    ROOM_CLOSED: 'room_closed',
     ERROR: 'error',
     PONG: 'pong'
   });

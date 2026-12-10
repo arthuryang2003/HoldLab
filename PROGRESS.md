@@ -2,10 +2,13 @@
 
 更新于 2026-12-11。项目启动说明见 [README.md](README.md)，产品需求见 [PROJECT.md](PROJECT.md)，技术架构见 [ARCHITECTURE.md](ARCHITECTURE.md)。
 
-## 当前进度（v0.23.0）
+## 当前进度（v0.24.0）
 
-已完成 **v0.23.0** 全部开发、104 项自动化测试、Electron 冒烟测试、带「一对 A」图标的 Windows 安装包与便携版构建，并同步推送至 GitHub（`arthuryang2003/HoldLab`）：
+已完成 **v0.24.0** 全部开发、111 项自动化测试、Electron 冒烟测试、带「一对 A」图标的 Windows 安装包与便携版构建，并同步推送至 GitHub（`arthuryang2003/HoldLab`）：
 
+- **v0.24.0（房主随机转移与主机无缝迁移、最后一位真人离桌自动关房、加注数字放大）**：
+  - **房主退出随机转移与完整状态迁移**（`src/engine/game.js`, `src/server/roomServer.js`, `src/main/main.js`, `src/client/app.js`）：房主点击返回大厅且桌上仍有其他在线真人玩家时，服务端随机选出一名在线真人继承房主并下发完整房间快照（筹码、买入账本、AI 座位、牌局进度）；新房主本地接管房间服务并保持同一房间号，其余玩家自动无缝重连；手牌进行中离桌自动弃牌不卡局；直到最后一位真人玩家离开后房间才自动关闭。
+  - **加注数字输入框放大**（`src/client/styles.css`）：将 `#bet-input` 字号放大至 `22px` 加粗等宽数字（高度 `48px`），输入与阅读更醒目。
 - **v0.23.0（局域网零配置秒连、跨网节点一致性修复、GitHub 在线更新与全屏居中）**：
   - **修复房间号连接超时**：新增局域网 UDP 自动发现（`src/server/lanDiscovery.js`，好友输入 6 位房间号时先 0.8s 探测同网/本机房主实现毫秒级直连，即使关闭跨网直连也能凭房间号加入）；同步修复 EasyTier 公共节点池不对称问题（始终优先保留 6 个共享锚点节点 + 扩展至 9 节点 + 30s 超时与客户端实时接入节点数提示）。
   - **GitHub Releases 在线检查与一键更新**（`src/main/updateService.js`）：大厅顶部展示版本号与「检查更新」按钮，支持检查 `arthuryang2003/HoldLab` 最新 Release、展示更新日志、带进度条下载新版 `HoldLab-Setup.exe` 并一键启动安装更新。

@@ -122,6 +122,7 @@ class PokerEngine {
     this.logSeq = 0;
     this.processedActionIds = new Set();
     this.handStartStacks = {};
+    if (options.snapshot) this.importSnapshot(options.snapshot);
   }
 
   // ---------------------------------------------------------------- seating
@@ -143,6 +144,7 @@ class PokerEngine {
       aiDifficulty: isAI ? normalizeDifficulty(aiDifficulty, 'standard') : null,
       avatar: normalizeAvatar(avatar, 'bear'),
       connected: true,
+      leftTable: false,
       stack: this.config.startingStack,
       totalBuyIn: this.config.startingStack,
       rebuyCount: 0,
@@ -206,6 +208,37 @@ class PokerEngine {
   removePlayer(seatIndex) {
     if (this.isHandInProgress()) throw new Error('手牌进行中，不能移除玩家');
     this.seats[seatIndex] = null;
+  }
+
+  setPlayerHost(seatIndex, isHost) {
+    const p = this.seats[seatIndex];
+    if (!p) return false;
+    p.isHost = !!isHost;
+    return true;
+  }
+
+  leavePlayer(seatIndex) {
+    const p = this.seats[seatIndex];
+    if (!p) return { ok: false };
+    if (!this.isHandInProgress()) {
+      this.removePlayer(seatIndex);
+      this.log(seatIndex, `${p.nickname} 离开了房间`);
+      return { ok: true, removed: true };
+    }
+
+    p.leftTable = true;
+    p.connected = false;
+    p.isHost = false;
+    if (this.actingSeat === seatIndex) {
+      this.applyAction(seatIndex, { handId: this.handId, actionType: ACTION_TYPES.FOLD });
+    } else if (p.inHand && !p.folded) {
+      p.folded = true;
+      p.lastAction = '离桌弃牌';
+      p.lastActionType = ACTION_TYPES.FOLD;
+      this.log(seatIndex, `${p.nickname} 离桌自动弃牌`);
+      this.advanceIfRoundComplete();
+    }
+    return { ok: true, removed: !this.seats[seatIndex] };
   }
 
   setPlayerConnected(seatIndex, connected) {
@@ -493,6 +526,9 @@ class PokerEngine {
   }
 
   potTotal() {
+    if (this.phase === PHASES.HAND_OVER && this.settlement) {
+      return this.settlement.pots.reduce((sum, pot) => sum + pot.amount, 0);
+    }
     return this.seats.reduce((sum, p) => sum + (p && p.inHand ? p.totalCommitted : 0), 0);
   }
 
@@ -602,6 +638,9 @@ class PokerEngine {
     this.settlement = { handId: this.handId, reason, pots, payouts, netChange, showdown };
     this.phase = PHASES.HAND_OVER;
     this.actingSeat = null;
+    for (const p of this.seats) {
+      if (p?.leftTable) this.removePlayer(p.seatIndex);
+    }
   }
 
   // ---------------------------------------------------------------- actions
@@ -907,6 +946,34 @@ class PokerEngine {
       actionLog: this.actionLog,
       processedActionIds: [...this.processedActionIds]
     });
+  }
+
+  exportSnapshot() {
+    return {
+      ...this.getState(),
+      ...clone({
+        deckPos: this.deckPos,
+        streetRaiseCount: this.streetRaiseCount,
+        handActions: this.handActions,
+        preflopAggressorSeat: this.preflopAggressorSeat,
+        flopCbetSeat: this.flopCbetSeat,
+        logSeq: this.logSeq,
+        handStartStacks: this.handStartStacks
+      })
+    };
+  }
+
+  importSnapshot(snapshot) {
+    const state = clone(snapshot);
+    const { processedActionIds, ...fields } = state;
+    for (const p of fields.seats) {
+      if (p) p.connected = !!p.isAI;
+    }
+    const actionIds = new Set(processedActionIds);
+    for (const key of Object.keys(this.exportSnapshot())) {
+      if (key !== 'processedActionIds') this[key] = fields[key];
+    }
+    this.processedActionIds = actionIds;
   }
 }
 

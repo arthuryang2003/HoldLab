@@ -7,6 +7,7 @@ const { DeepSeekService } = require('./deepseekService');
 const { EasyTierManager } = require('./easytierManager');
 const { UpdateService, DEFAULT_REPO } = require('./updateService');
 const { discoverRoomOnLan } = require('../server/lanDiscovery');
+const { formatInviteAddress } = require('../server/network');
 const { DEFAULT_PORT, formatRoomShareCode, normalizeBlinds, normalizeTurnTimeLimit } = require('../shared/protocol');
 
 const argv = process.argv.slice(1);
@@ -19,6 +20,7 @@ if (userDataArg) {
 
 let mainWindow = null;
 let room = null;
+let pendingHostP2pRoom = null;
 let roomOperation = Promise.resolve();
 let connectionAttempt = 0;
 let quitting = false;
@@ -119,11 +121,12 @@ function solvePostflopInWorker(input) {
   });
 }
 
-async function stopRoom() {
+async function stopRoom({ preserveTunnel = false } = {}) {
   ++connectionAttempt;
   const r = room;
   room = null;
-  await easyTierManager.stop();
+  pendingHostP2pRoom = null;
+  if (!preserveTunnel) await easyTierManager.stop();
   if (!r) return;
   try {
     await r.stop();
@@ -138,12 +141,42 @@ function queueRoomOperation(operation) {
   return result;
 }
 
+async function startRoom(config, { startP2pLater = false } = {}) {
+  // Lazy require so the window can open without loading the room server.
+  const { RoomServer } = require('../server/roomServer');
+  await stopRoom({ preserveTunnel: startP2pLater });
+  if (quitting) throw new Error('程序正在退出');
+  const r = new RoomServer({
+    ...config,
+    onRoomEmpty() {
+      return queueRoomOperation(async () => {
+        if (room === r) await stopRoom();
+      });
+    }
+  });
+  room = r;
+  try {
+    const info = await r.start();
+    if (quitting) throw new Error('程序正在退出');
+    if (startP2pLater) {
+      if (config.enableP2p) pendingHostP2pRoom = r;
+    } else if (config.enableP2p) {
+      info.p2p = await easyTierManager.startHost({
+        roomCode: info.roomCode,
+        roomPort: info.port,
+        customPeers: config.p2pPeers
+      });
+      info.shareCode = formatRoomShareCode(info.roomCode, info.port);
+    }
+    return info;
+  } catch (err) {
+    if (room === r) await stopRoom({ preserveTunnel: startP2pLater });
+    throw err;
+  }
+}
+
 function registerIpc() {
   ipcMain.handle('holdlab:create-room', (_e, opts) => queueRoomOperation(async () => {
-    // Lazy require so the window (and smoke test) works even without the server module.
-    const { RoomServer } = require('../server/roomServer');
-    await stopRoom();
-    if (quitting) throw new Error('程序正在退出');
     const o = opts || {};
     const config = {
       port: Number.isFinite(Number(o.port)) ? Number(o.port) : DEFAULT_PORT,
@@ -151,7 +184,8 @@ function registerIpc() {
       turnTimeLimitSec: normalizeTurnTimeLimit(o.turnTimeLimitSec),
       startingStack: Number(o.startingStack) || 2000,
       allowCoach: o.allowCoach !== false,
-      enableP2p: Boolean(o.enableP2p)
+      enableP2p: Boolean(o.enableP2p),
+      p2pPeers: o.p2pPeers
     };
     if (o.maxSeats !== undefined) config.maxSeats = Number(o.maxSeats);
     if (o.aiCount !== undefined) config.aiCount = Number(o.aiCount);
@@ -160,22 +194,43 @@ function registerIpc() {
     if (o.autoStart !== undefined) config.autoStart = Boolean(o.autoStart);
     if (o.aiDelayMs !== undefined) config.aiDelayMs = Number(o.aiDelayMs);
     if (o.roomCode) config.roomCode = o.roomCode;
-    const r = new RoomServer(config);
-    const info = await r.start();
-    if (quitting) {
-      await r.stop();
-      throw new Error('程序正在退出');
+    return startRoom(config);
+  }));
+  ipcMain.handle('holdlab:promote-to-host', (_e, opts) => queueRoomOperation(async () => {
+    const { snapshot, enableP2p, p2pPeers, startP2pLater } = opts || {};
+    if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) {
+      throw new Error('缺少有效的房间接管快照');
     }
-    room = r;
-    if (config.enableP2p) {
-      info.p2p = await easyTierManager.startHost({
-        roomCode: info.roomCode,
-        roomPort: info.port,
-        customPeers: o.p2pPeers
-      });
-      info.shareCode = formatRoomShareCode(info.roomCode, info.port);
+    const deferred = startP2pLater === true;
+    const info = await startRoom({
+      snapshot,
+      enableP2p: Boolean(deferred ? snapshot.enableP2p : enableP2p ?? snapshot.enableP2p),
+      p2pPeers: deferred ? snapshot.p2pPeers : p2pPeers ?? snapshot.p2pPeers
+    }, { startP2pLater: deferred });
+    const lanAddress = info.lanAddresses?.[0];
+    return {
+      ok: true,
+      ...info,
+      shareCode: formatRoomShareCode(info.roomCode, info.port),
+      lanUrl: info.localUrl,
+      lanInviteUrl: lanAddress ? `ws://${formatInviteAddress(lanAddress, info.port)}` : info.localUrl
+    };
+  }));
+  ipcMain.handle('holdlab:start-host-p2p', (_e, opts) => queueRoomOperation(async () => {
+    const { roomCode, roomPort, customPeers } = opts || {};
+    const current = pendingHostP2pRoom;
+    const info = current?.getInfo();
+    if (quitting || !info || current !== room || roomCode !== info.roomCode || roomPort !== info.port) {
+      return { ok: false, error: '待启动跨网直连的房间已变更' };
     }
-    return info;
+    ++connectionAttempt;
+    const result = await easyTierManager.startHost({
+      roomCode,
+      roomPort,
+      customPeers: customPeers ?? current.p2pPeers
+    });
+    if (result.ok) pendingHostP2pRoom = null;
+    return result;
   }));
   ipcMain.handle('holdlab:stop-room', () => queueRoomOperation(async () => {
     await stopRoom();

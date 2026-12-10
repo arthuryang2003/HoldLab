@@ -3,6 +3,8 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('holdlab', {
   createRoom: (opts) => ipcRenderer.invoke('holdlab:create-room', opts),
+  promoteToHost: (opts) => ipcRenderer.invoke('holdlab:promote-to-host', opts),
+  startHostP2p: (opts) => ipcRenderer.invoke('holdlab:start-host-p2p', opts),
   stopRoom: () => ipcRenderer.invoke('holdlab:stop-room'),
   p2pConnectRoom: (opts) => ipcRenderer.invoke('holdlab:p2p-connect-room', opts),
   p2pStop: () => ipcRenderer.invoke('holdlab:p2p-stop'),
