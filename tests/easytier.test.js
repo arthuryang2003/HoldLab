@@ -53,6 +53,61 @@ test('offline peer discovery prioritizes custom peers and deduplicates defaults'
   assert.deepEqual(await discoverPublicPeers({ ...options, exclusiveCustom: true }), [customPeer, defaultPeer]);
 });
 
+test('empty custom peers fall back to the default and live public peers', async (t) => {
+  const livePeer = 'tcp://live.example.invalid:11010';
+  t.mock.method(globalThis, 'fetch', async (url) => ({
+    ok: true,
+    json: async () => url.includes('/heartbeat/')
+      ? { heartbeatList: { 1: [{ status: 1, ping: 10 }] } }
+      : { publicGroupList: [{ monitorList: [{ id: 1, name: livePeer }] }] }
+  }));
+
+  for (const customPeers of ['', []]) {
+    assert.deepEqual(
+      await discoverPublicPeers({ customPeers, exclusiveCustom: true }),
+      [...DEFAULT_PUBLIC_PEERS, livePeer]
+    );
+  }
+});
+
+test('host retries an EasyTier startup exit during handover and becomes ready', { timeout: 5000 }, async (t) => {
+  const statuses = [];
+  const { promise: ready, resolve: resolveReady } = Promise.withResolvers();
+  const manager = new EasyTierManager({
+    binaryPath: process.execPath,
+    onStatus(status) {
+      statuses.push(status);
+      if (status.state === 'ready') resolveReady(status);
+    }
+  });
+  t.after(() => manager.stop());
+
+  const hostArgs = [];
+  const launch = manager.launch.bind(manager);
+  t.mock.method(manager, 'launch', (args, ...options) => {
+    hostArgs.push(args);
+    // Use ordinary Node processes to exercise the same spawn, exit, and log handlers.
+    const script = hostArgs.length === 1
+      ? 'process.exit(1)'
+      : 'console.log("new peer connection added dst_peer_id=42"); setInterval(() => {}, 1000)';
+    return launch(['-e', script], ...options);
+  });
+
+  const result = await manager.startHost({
+    roomCode: 'AB12CD', roomPort: 37895, customPeers: '', skipRemoteFetch: true, retryDelayMs: 5
+  });
+  assert.equal(result.ok, true, result.error);
+  assert.equal(result.state, 'starting');
+  assert.equal(result.shareCode, 'AB12CD-37895');
+  assert.deepEqual(result.peers, DEFAULT_PUBLIC_PEERS);
+
+  const status = await ready;
+  assert.equal(status.connectedPeers, 1);
+  assert.equal(hostArgs.length, 2);
+  assert.deepEqual(hostArgs[1], hostArgs[0]);
+  assert.ok(statuses.every(({ state, error }) => state !== 'error' && error === null));
+});
+
 async function getFreePort(host) {
   const listener = net.createServer();
   await new Promise((resolve, reject) => {

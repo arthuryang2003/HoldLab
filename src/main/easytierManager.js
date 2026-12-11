@@ -6,6 +6,7 @@ const { existsSync } = require('node:fs');
 const http = require('node:http');
 const net = require('node:net');
 const path = require('node:path');
+const { setTimeout: delay } = require('node:timers/promises');
 const { DEFAULT_PORT, formatRoomShareCode } = require('../shared/protocol');
 
 const HOST_VIRTUAL_IP = '10.144.144.1';
@@ -22,6 +23,7 @@ const PEER_STATUS_ORIGIN = 'https://info.qtet.cn/uptime/api/status-page';
 const CACHE_DURATION_MS = 5 * 60 * 1000;
 const MAX_PUBLIC_PEERS = 9;
 const DEFAULT_LISTENER = 'udp://0.0.0.0:0';
+const HOST_STARTUP_GRACE_MS = 5000;
 const MISSING_BINARY = '未找到内置 EasyTier 组件';
 const NO_PEERS_TIMEOUT = '无法连接公共组网节点，请检查本机网络或允许防火墙放行';
 const NO_HOST_TIMEOUT = '已接入组网节点但未找到房主，请确认房主已开启跨网直连且房间号正确';
@@ -274,25 +276,29 @@ class EasyTierManager {
     return { ok: false, error };
   }
 
-  launch(args, signal, onPeer) {
+  launch(args, signal, onPeer, onUnexpectedExit = (error) => this.fail(error)) {
     const proc = spawn(this.binaryPath, args, {
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe']
     });
     this.proc = proc;
+    let spawnedAt;
     const exited = new Promise((resolve) => {
-      const onExit = (error) => {
-        if (this.proc === proc) this.proc = null;
-        if (!signal.aborted && (onPeer || this.status.state === 'ready')) {
-          this.fail(error);
+      const onExit = (error, uptime) => {
+        if (this.proc === proc) {
+          this.proc = null;
+          if (!signal.aborted) onUnexpectedExit(error, uptime);
         }
         resolve();
       };
       proc.once('error', (error) => onExit(`EasyTier 启动失败：${error.message}`));
-      proc.once('exit', (code) => onExit(`EasyTier 已退出（${code ?? '已终止'}）`));
+      proc.once('exit', (code) => onExit(`EasyTier 已退出（${code ?? '已终止'}）`, performance.now() - spawnedAt));
     });
     const spawned = new Promise((resolve) => {
-      proc.once('spawn', () => resolve(true));
+      proc.once('spawn', () => {
+        spawnedAt = performance.now();
+        resolve(true);
+      });
       proc.once('error', () => resolve(false));
     });
     for (const stream of [proc.stdout, proc.stderr]) {
@@ -300,7 +306,7 @@ class EasyTierManager {
       let pending = '';
       stream.setEncoding('utf8');
       stream.on('data', (chunk) => {
-        if (!onPeer || signal.aborted) return;
+        if (!onPeer || signal.aborted || this.proc !== proc) return;
         const lines = (pending + chunk).split(/\r?\n/);
         pending = lines.pop().slice(-4096);
         for (const line of lines) {
@@ -315,7 +321,9 @@ class EasyTierManager {
     return { spawned, exited };
   }
 
-  async startHost({ roomCode, roomPort = DEFAULT_PORT, listeners, ...peerOptions } = {}) {
+  async startHost({
+    roomCode, roomPort = DEFAULT_PORT, listeners, maxStartupRetries = 2, retryDelayMs = 1200, ...peerOptions
+  } = {}) {
     const code = normalizeRoomCode(roomCode);
     const setup = await this.prepare('host', code, peerOptions);
     if (!setup.ok) return setup;
@@ -323,22 +331,40 @@ class EasyTierManager {
     if (signal.aborted) return { ok: false, error: CANCELLED };
     this.updateStatus({ shareCode: formatRoomShareCode(code, roomPort) });
     if (signal.aborted) return { ok: false, error: CANCELLED };
-    const connected = new Set();
-    let spawned;
-    try {
-      ({ spawned } = this.launch([
-        ...commonArgs(code, Array.isArray(listeners) ? listeners : [DEFAULT_LISTENER], peers),
-        '-i', HOST_VIRTUAL_IP,
-        '-n', `127.0.0.1/32->${HOST_MAPPED_IP}/32`
-      ], signal, (peerId) => {
+    const args = [
+      ...commonArgs(code, Array.isArray(listeners) ? listeners : [DEFAULT_LISTENER], peers),
+      '-i', HOST_VIRTUAL_IP,
+      '-n', `127.0.0.1/32->${HOST_MAPPED_IP}/32`
+    ];
+    const launchHost = (retriesLeft) => {
+      if (signal.aborted) return false;
+      const connected = new Set();
+      const onPeer = (peerId) => {
         if (peerId && connected.has(peerId)) return;
         if (peerId) connected.add(peerId);
         this.updateStatus({ state: 'ready', connectedPeers: this.status.connectedPeers + 1 });
-      }));
-    } catch (error) {
-      return this.fail(`EasyTier 启动失败：${error.message}`);
-    }
-    const started = await spawned;
+      };
+      const onUnexpectedExit = (error, uptime) => {
+        const canRetry = uptime !== undefined && retriesLeft > 0
+          && (this.status.state !== 'ready' || uptime < HOST_STARTUP_GRACE_MS);
+        if (!canRetry) {
+          this.fail(error);
+          return;
+        }
+        this.updateStatus({ state: 'starting', connectedPeers: 0 });
+        void delay(retryDelayMs, undefined, { signal }).then(
+          () => launchHost(retriesLeft - 1),
+          () => {} // Cancellation ends the retry delay.
+        );
+      };
+      try {
+        return this.launch(args, signal, onPeer, onUnexpectedExit).spawned;
+      } catch (error) {
+        this.fail(`EasyTier 启动失败：${error.message}`);
+        return false;
+      }
+    };
+    const started = await launchHost(maxStartupRetries);
     if (signal.aborted) return { ok: false, error: CANCELLED };
     if (!started || this.status.state === 'error') return { ok: false, error: this.status.error };
     return { ok: true, ...this.getStatus() };

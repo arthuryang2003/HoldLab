@@ -20,7 +20,6 @@ if (userDataArg) {
 
 let mainWindow = null;
 let room = null;
-let pendingHostP2pRoom = null;
 let roomOperation = Promise.resolve();
 let connectionAttempt = 0;
 let quitting = false;
@@ -125,8 +124,9 @@ async function stopRoom({ preserveTunnel = false } = {}) {
   ++connectionAttempt;
   const r = room;
   room = null;
-  pendingHostP2pRoom = null;
-  if (!preserveTunnel) await easyTierManager.stop();
+  if (!preserveTunnel || easyTierManager.getStatus().state === 'error') {
+    await easyTierManager.stop();
+  }
   if (!r) return;
   try {
     await r.stop();
@@ -158,9 +158,7 @@ async function startRoom(config, { startP2pLater = false } = {}) {
   try {
     const info = await r.start();
     if (quitting) throw new Error('程序正在退出');
-    if (startP2pLater) {
-      if (config.enableP2p) pendingHostP2pRoom = r;
-    } else if (config.enableP2p) {
+    if (!startP2pLater && r.enableP2p) {
       info.p2p = await easyTierManager.startHost({
         roomCode: info.roomCode,
         roomPort: info.port,
@@ -204,7 +202,7 @@ function registerIpc() {
     const deferred = startP2pLater === true;
     const info = await startRoom({
       snapshot,
-      enableP2p: Boolean(deferred ? snapshot.enableP2p : enableP2p ?? snapshot.enableP2p),
+      enableP2p: deferred ? snapshot.enableP2p : enableP2p ?? snapshot.enableP2p,
       p2pPeers: deferred ? snapshot.p2pPeers : p2pPeers ?? snapshot.p2pPeers
     }, { startP2pLater: deferred });
     const lanAddress = info.lanAddresses?.[0];
@@ -218,19 +216,17 @@ function registerIpc() {
   }));
   ipcMain.handle('holdlab:start-host-p2p', (_e, opts) => queueRoomOperation(async () => {
     const { roomCode, roomPort, customPeers } = opts || {};
-    const current = pendingHostP2pRoom;
+    const current = room;
     const info = current?.getInfo();
-    if (quitting || !info || current !== room || roomCode !== info.roomCode || roomPort !== info.port) {
+    if (quitting || !info || !current.enableP2p || roomCode !== info.roomCode || roomPort !== info.port) {
       return { ok: false, error: '待启动跨网直连的房间已变更' };
     }
     ++connectionAttempt;
-    const result = await easyTierManager.startHost({
+    return easyTierManager.startHost({
       roomCode,
       roomPort,
       customPeers: customPeers ?? current.p2pPeers
     });
-    if (result.ok) pendingHostP2pRoom = null;
-    return result;
   }));
   ipcMain.handle('holdlab:stop-room', () => queueRoomOperation(async () => {
     await stopRoom();
