@@ -1,9 +1,12 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const childProcess = require('node:child_process');
+const { EventEmitter } = require('node:events');
 const { existsSync } = require('node:fs');
 const net = require('node:net');
 const path = require('node:path');
+const { PassThrough } = require('node:stream');
 const test = require('node:test');
 const WebSocket = require('ws');
 const {
@@ -67,6 +70,36 @@ test('empty custom peers fall back to the default and live public peers', async 
       await discoverPublicPeers({ customPeers, exclusiveCustom: true }),
       [...DEFAULT_PUBLIC_PEERS, livePeer]
     );
+  }
+});
+
+test('EasyTier reports a missing Packet.dll or the last stderr line on exit', async (t) => {
+  const missingDll = 'EasyTier 缺少系统依赖组件（Packet.dll），请重新安装最新版 HoldLab';
+  const cases = [
+    { code: 3221225781, stderr: 'loader error', error: missingDll },
+    { code: -1073741515, stderr: '', error: missingDll },
+    { code: 1, stderr: 'denied  \r\n  \r\n', error: 'EasyTier 已退出（1）：Permission denied' },
+    { code: 2, stderr: 'x'.repeat(200), error: `EasyTier 已退出（2）：Permission ${'x'.repeat(149)}` },
+    { code: null, stderr: '', error: 'EasyTier 已退出（已终止）' }
+  ];
+
+  const spawn = t.mock.method(childProcess, 'spawn');
+  for (const { code, stderr, error } of cases) {
+    const proc = new EventEmitter();
+    proc.stdout = new PassThrough();
+    proc.stderr = new PassThrough();
+    spawn.mock.mockImplementation(() => proc);
+    const manager = new EasyTierManager({ binaryPath: corePath });
+    const { spawned, exited } = manager.launch([], new AbortController().signal);
+    proc.emit('spawn');
+    assert.equal(await spawned, true);
+    proc.stdout.end('stdout is not an exit diagnostic\n');
+    if (code === 1 || code === 2) proc.stderr.write('older error\r\n  Permission ');
+    proc.emit('exit', code);
+    proc.stderr.end(stderr);
+    await exited;
+    assert.equal(manager.getStatus().state, 'error');
+    assert.equal(manager.getStatus().error, error);
   }
 });
 

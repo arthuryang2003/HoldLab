@@ -2,10 +2,13 @@
 
 更新于 2026-12-11。项目启动说明见 [README.md](README.md)，产品需求见 [PROJECT.md](PROJECT.md)，技术架构见 [ARCHITECTURE.md](ARCHITECTURE.md)。
 
-## 当前进度（v0.26.0）
+## 当前进度（v0.26.1）
 
-已完成 **v0.26.0** 全部开发、122 项自动化测试、Electron 冒烟测试、带「一对 A」图标的 Windows 安装包与便携版构建，并同步推送至 GitHub（`arthuryang2003/HoldLab`）：
+已完成 **v0.26.1** 热修、123 项自动化测试、Electron 冒烟测试、带「一对 A」图标的 Windows 安装包与便携版构建，并同步推送至 GitHub（`arthuryang2003/HoldLab`）：
 
+- **v0.26.1（修复新电脑跨网直连 EasyTier 启动即退出）**：
+  - **内置 EasyTier 静态依赖 `Packet.dll`**（`package.json`, `scripts/ensure-easytier.js`, `.gitignore`）：将 EasyTier v2.6.4 官方包自带的 `Packet.dll`（220 KB）随 `extraResources` 与 `easytier-core.exe` 同目录打包，解决未安装 Npcap/WinPcap 的全新 Windows 机器加载时因缺少 `Packet.dll`（`0xC0000135`）直接退出的问题。
+  - **EasyTier 退出诊断增强**（`src/main/easytierManager.js`, `tests/easytier.test.js`）：捕获子进程末行 `stderr` 并对 `0xC0000135` 给出明确中文修复提示。
 - **v0.26.0（弃牌 3D/2D 特效、ALL-IN 胜率文案、荷官精简与权限隐藏、牌桌内换形象与重进偏好、房主迁移 P2P 容错修复）**：
   - **弃牌特效**（`src/client/scene3d.js`, `src/client/app.js`, `src/client/styles.css`）：玩家或对手弃牌时触发 420ms 3D 盖牌滑向荷官淡出动画与 650ms 2D「弃牌」印章涟漪特效。
   - **ALL-IN 胜率显示**（`src/client/app.js`）：全下实时徽章文案改为「胜率 XX.X%」（不再显示「权益」）。

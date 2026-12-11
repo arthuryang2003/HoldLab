@@ -1,6 +1,6 @@
 {
   "name": "holdlab",
-  "version": "0.26.0",
+  "version": "0.26.1",
   "description": "HoldLab - 德州扑克好友教学桌首版联机原型",
   "author": "arthuryang2003",
   "license": "UNLICENSED",
@@ -35,6 +35,7 @@
     ],
     "extraResources": [
       { "from": "vendor/easytier/easytier-core.exe", "to": "easytier/easytier-core.exe" },
+      { "from": "vendor/easytier/Packet.dll", "to": "easytier/Packet.dll" },
       { "from": "build/icon.ico", "to": "build/icon.ico" },
       { "from": "build/icon.png", "to": "build/icon.png" }
     ],

@@ -1,6 +1,6 @@
 'use strict';
 
-const { spawn, spawnSync } = require('node:child_process');
+const childProcess = require('node:child_process');
 const { createHash } = require('node:crypto');
 const { existsSync } = require('node:fs');
 const http = require('node:http');
@@ -198,7 +198,7 @@ function terminate(proc) {
       fallback();
       return;
     }
-    const kill = spawn('taskkill.exe', killTreeArgs(proc.pid), { windowsHide: true, stdio: 'ignore' });
+    const kill = childProcess.spawn('taskkill.exe', killTreeArgs(proc.pid), { windowsHide: true, stdio: 'ignore' });
     kill.once('error', fallback);
     kill.once('exit', (code) => {
       if (code !== 0) fallback();
@@ -252,7 +252,7 @@ class EasyTierManager {
     const proc = this.reset();
     if (proc?.pid && proc.exitCode === null && proc.signalCode === null) {
       const stopped = process.platform === 'win32'
-        && spawnSync('taskkill.exe', killTreeArgs(proc.pid), { windowsHide: true, stdio: 'ignore' }).status === 0;
+        && childProcess.spawnSync('taskkill.exe', killTreeArgs(proc.pid), { windowsHide: true, stdio: 'ignore' }).status === 0;
       if (!stopped) proc.kill();
     }
     this.updateStatus({});
@@ -277,12 +277,14 @@ class EasyTierManager {
   }
 
   launch(args, signal, onPeer, onUnexpectedExit = (error) => this.fail(error)) {
-    const proc = spawn(this.binaryPath, args, {
+    const proc = childProcess.spawn(this.binaryPath, args, {
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe']
     });
     this.proc = proc;
     let spawnedAt;
+    let lastStderr = '';
+    let pendingStderr = '';
     const exited = new Promise((resolve) => {
       const onExit = (error, uptime) => {
         if (this.proc === proc) {
@@ -292,7 +294,21 @@ class EasyTierManager {
         resolve();
       };
       proc.once('error', (error) => onExit(`EasyTier 启动失败：${error.message}`));
-      proc.once('exit', (code) => onExit(`EasyTier 已退出（${code ?? '已终止'}）`, performance.now() - spawnedAt));
+      proc.once('exit', (code) => {
+        const uptime = performance.now() - spawnedAt;
+        if (code === 3221225781 || code === -1073741515) {
+          onExit('EasyTier 缺少系统依赖组件（Packet.dll），请重新安装最新版 HoldLab', uptime);
+          return;
+        }
+        const reportExit = () => {
+          const detail = pendingStderr.trim().slice(0, 160) || lastStderr;
+          const message = `EasyTier 已退出（${code ?? '已终止'}）`;
+          onExit(detail ? `${message}：${detail}` : message, uptime);
+        };
+        // The exit event can arrive before the last stderr chunk.
+        if (proc.stderr.readableEnded || proc.stderr.closed) reportExit();
+        else proc.stderr.once('close', reportExit);
+      });
     });
     const spawned = new Promise((resolve) => {
       proc.once('spawn', () => {
@@ -302,16 +318,22 @@ class EasyTierManager {
       proc.once('error', () => resolve(false));
     });
     for (const stream of [proc.stdout, proc.stderr]) {
+      const isStderr = stream === proc.stderr;
       // EasyTier can split one event across multiple chunks.
       let pending = '';
       stream.setEncoding('utf8');
       stream.on('data', (chunk) => {
-        if (!onPeer || signal.aborted || this.proc !== proc) return;
+        if (signal.aborted || this.proc !== proc) return;
         const lines = (pending + chunk).split(/\r?\n/);
         pending = lines.pop().slice(-4096);
+        if (isStderr) pendingStderr = pending;
         for (const line of lines) {
           if (signal.aborted) break;
-          if (/new peer (?:connection )?added/i.test(line)) {
+          if (isStderr) {
+            const detail = line.trim();
+            if (detail) lastStderr = detail.slice(0, 160);
+          }
+          if (onPeer && /new peer (?:connection )?added/i.test(line)) {
             onPeer(line.match(/\b(?:dst_)?peer_id=(\d+)/i)?.[1]
               || line.match(/\bdst_peer_id:\s*(\d+)/i)?.[1]);
           }

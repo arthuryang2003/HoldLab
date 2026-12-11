@@ -4,6 +4,7 @@ dist/
 .DS_Store
 Thumbs.db
 vendor/easytier/*.exe
+vendor/easytier/*.dll
 vendor/easytier/*.zip
 HoldLab_Strategy_Knowledge.md
 *.pdf

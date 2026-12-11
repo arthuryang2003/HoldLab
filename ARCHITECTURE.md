@@ -22,4 +22,4 @@
 - `package.json` 配置 `electron-builder --win nsis portable`：
   - `build/icon.ico`（含 16–128px 32 位 BGRA DIB + 256px PNG 六档分辨率，由 `scripts/generate-icon.js` 无依赖生成）同时注入 `HoldLab.exe`、`HoldLab-Setup.exe` 与运行窗口。
   - `asarUnpack` 解压 `src/engine/**/*` 与 `src/shared/**/*`，保证 `worker_threads` 翻后 GTO 求解器在打包后正常运行。
-  - `extraResources` 随包内置单个 `easytier-core.exe`（不携带 `wintun.dll` / `WinDivert64.sys`），实现零外部依赖的一键安装与迁移。
+  - `extraResources` 随包内置 `easytier-core.exe` 与其静态依赖 `Packet.dll`（不携带内核驱动 `wintun.dll` / `WinDivert64.sys`），保证全新 Windows 电脑零驱动、免管理员权限一键运行。
