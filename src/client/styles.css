@@ -684,7 +684,8 @@ input[type="range"] {
   padding: 2px 8px;
 }
 
-#btn-coach-toggle[aria-pressed="true"] {
+#btn-coach-toggle[aria-pressed="true"],
+#btn-pause-toggle.is-paused {
   border-color: var(--gold);
   background: var(--gold-soft);
   color: var(--gold-bright);
@@ -738,7 +739,8 @@ input[type="range"] {
   font-variant-numeric: tabular-nums;
 }
 
-.dealer-toolbar-picker {
+.dealer-toolbar-picker,
+.turn-limit-picker {
   display: inline-flex;
   flex-direction: row;
   align-items: center;
@@ -746,9 +748,11 @@ input[type="range"] {
   font-size: 12px;
   font-weight: 700;
   color: var(--gold-bright);
+  white-space: nowrap;
 }
 
-.dealer-toolbar-picker select {
+.dealer-toolbar-picker select,
+.turn-limit-picker select {
   width: auto;
   min-height: 24px;
   max-width: 142px;
@@ -1306,7 +1310,8 @@ input[type="range"] {
 
 .webgl-active .opponent-slot .action-bubble,
 .webgl-active .opponent-slot .seat-bet-pill,
-.webgl-active .seat-card.me .action-bubble {
+.webgl-active .seat-card.me .action-bubble,
+.is-opponent:has(.showdown-head-cards) .action-bubble {
   display: none;
 }
 
@@ -1385,6 +1390,27 @@ input[type="range"] {
   color: #e2e8f0;
 }
 
+.seat-equity-badge {
+  align-self: center;
+  margin-top: 4px;
+  padding: 3px 8px;
+  border: 1px solid #7593b2;
+  border-radius: var(--radius-pill);
+  background: #172b40;
+  color: #eff6ff;
+  font-size: 13px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.seat-equity-badge.is-leading {
+  border-color: #f1c968;
+  background: #114538;
+  color: #ffe69b;
+  box-shadow: 0 0 8px rgba(241, 201, 104, 0.28);
+}
+
 .webgl-active .phase-pill,
 .webgl-active .turn-text {
   padding: 6px 14px;
@@ -1422,6 +1448,16 @@ input[type="range"] {
 
 .turn-text:empty {
   display: none;
+}
+
+.paused-status {
+  padding: 5px 12px;
+  border: 1px solid #f2bb62;
+  border-radius: var(--radius-pill);
+  background: #432e15;
+  color: #ffdf9f;
+  font-size: 14px;
+  font-weight: 800;
 }
 
 .seat-pick-banner {
@@ -1691,7 +1727,7 @@ input[type="range"] {
 .opponent-slot .showdown-head-cards {
   position: absolute;
   left: 50%;
-  bottom: var(--head-cards-bottom, calc(100% + 8px));
+  bottom: calc(100% + 8px);
   transform: translateX(-50%);
   display: inline-flex;
   gap: 4px;

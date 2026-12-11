@@ -20,7 +20,7 @@
       <div class="lobby-identity">
         <span id="lobby-client-uid" title="系统自动分配，用于断线恢复进度；昵称可随时自由修改" aria-describedby="lobby-client-uid-hint">玩家 ID：—</span>
         <span id="lobby-client-uid-hint" hidden>系统自动分配，用于断线恢复进度；昵称可随时自由修改</span>
-        <span id="app-version-pill">v0.23.0</span>
+        <span id="app-version-pill">v0.25.0</span>
         <button type="button" class="btn small ghost" id="btn-check-update" aria-haspopup="dialog" aria-controls="update-modal">检查更新</button>
       </div>
     </header>
@@ -177,9 +177,8 @@
       <span id="update-progress-text"></span>
     </div>
     <div class="modal-actions">
-      <button type="button" class="btn ghost" id="btn-update-github">前往 GitHub</button>
       <button type="button" class="btn ghost" id="btn-update-close" autofocus>关闭</button>
-      <button type="button" class="btn gold-btn" id="btn-update-download" hidden>下载更新</button>
+      <button type="button" class="btn gold-btn" id="btn-update-download" hidden>一键更新</button>
       <button type="button" class="btn gold-btn" id="btn-update-install" hidden>立即安装并重启</button>
     </div>
   </dialog>
@@ -198,6 +197,17 @@
         </div>
 
         <span class="spacer"></span>
+
+        <button type="button" class="btn small ghost" id="btn-pause-toggle" hidden>暂停</button>
+        <label id="turn-limit-wrap" class="turn-limit-picker" for="turn-limit-select" hidden>
+          <span>行动时限</span>
+          <select id="turn-limit-select">
+            <option value="0">不限时</option>
+            <option value="30">30 秒</option>
+            <option value="45">45 秒</option>
+            <option value="60">60 秒</option>
+          </select>
+        </label>
 
         <label class="dealer-toolbar-picker" for="dealer-select">
           <span>3D 荷官</span>
@@ -220,6 +230,7 @@
         <div class="phase-line">
           <span id="phase-label" class="phase-pill"></span>
           <span id="turn-text" class="turn-text"></span>
+          <span id="paused-status" class="paused-status" role="status" hidden>牌局已暂停</span>
           <div id="turn-countdown" class="turn-countdown" hidden>
             <span class="turn-countdown-label"></span>
             <span class="turn-countdown-progress" aria-hidden="true"></span>
@@ -236,8 +247,8 @@
           <button type="button" class="btn champagne big" id="btn-start">开始一手</button>
         </div>
         <div id="rebuy-cta" class="waiting-cta rebuy-cta" hidden>
-          <span>筹码已用完，请重新买入</span>
-          <input id="rebuy-amount" type="number" min="1" step="1" inputmode="numeric" aria-label="重新买入金额">
+          <span id="rebuy-prompt">筹码已用完，请重新买入</span>
+          <input id="rebuy-amount" type="number" min="1" step="1" inputmode="numeric" aria-label="重新买入金额" aria-describedby="rebuy-prompt">
           <button type="button" class="btn champagne" id="btn-rebuy">重新买入</button>
         </div>
 

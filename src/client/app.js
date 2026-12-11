@@ -184,7 +184,6 @@
     updateProgressText: $('update-progress-text'),
     btnUpdateDownload: $('btn-update-download'),
     btnUpdateInstall: $('btn-update-install'),
-    btnUpdateGitHub: $('btn-update-github'),
     btnUpdateClose: $('btn-update-close'),
 
     // AI quick start form
@@ -232,6 +231,9 @@
     connBar: $('conn-bar'),
     connText: $('conn-text'),
     btnReconnect: $('btn-reconnect'),
+    btnPauseToggle: $('btn-pause-toggle'),
+    turnLimitWrap: $('turn-limit-wrap'),
+    turnLimitSelect: $('turn-limit-select'),
     hudHandBadge: $('hud-hand-badge'),
     hudBlindsBadge: $('hud-blinds-badge'),
     dealerSelect: $('dealer-select'),
@@ -263,6 +265,7 @@
     opponents: $('opponents'),
     phaseLabel: $('phase-label'),
     turnText: $('turn-text'),
+    pausedStatus: $('paused-status'),
     turnCountdown: $('turn-countdown'),
     seatPickBanner: $('seat-pick-banner'),
     board: $('board'),
@@ -275,6 +278,7 @@
     btnStartSidebar: $('btn-start-sidebar'),
     waitingCta: $('waiting-cta'),
     rebuyCta: $('rebuy-cta'),
+    rebuyPrompt: $('rebuy-prompt'),
     rebuyAmount: $('rebuy-amount'),
     btnRebuy: $('btn-rebuy'),
 
@@ -335,7 +339,6 @@
   const LAN_SEARCHING = '正在搜索局域网房间…';
   const LAN_JOINING = '已发现局域网房间，正在入座…';
   const P2P_JOINING = '直连通道已就绪，正在入座…';
-  const RELEASES_URL = 'https://github.com/arthuryang2003/HoldLab/releases';
   const CLIENT_UID_KEY = 'holdlab_client_uid';
   const clientUid = loadClientUid();
   const BETTING_PHASES = new Set([
@@ -433,7 +436,7 @@
 
   function displayVersion(value) {
     const version = typeof value === 'string' ? value.trim() : '';
-    return version ? `v${version.replace(/^v/i, '')}` : 'v0.23.0';
+    return version ? `v${version.replace(/^v/i, '')}` : 'v0.25.0';
   }
 
   function bindUpdateControls() {
@@ -441,7 +444,6 @@
     let operation = null;
     let asset = null;
     let downloaded = null;
-    let releaseUrl = RELEASES_URL;
 
     async function loadVersion() {
       try {
@@ -459,7 +461,7 @@
       const readyToInstall = Boolean(isDownloaded());
       el.btnUpdateDownload.hidden = !asset || readyToInstall;
       el.btnUpdateDownload.disabled = Boolean(operation) || !bridge?.downloadUpdate;
-      el.btnUpdateInstall.hidden = !readyToInstall;
+      el.btnUpdateInstall.hidden = !readyToInstall || operation === 'install';
       el.btnUpdateInstall.disabled = Boolean(operation) || !bridge?.installUpdate;
       el.updateProgressWrap.hidden = operation !== 'download' && !readyToInstall;
     }
@@ -481,7 +483,6 @@
       if (operation) return;
       operation = 'check';
       asset = null;
-      releaseUrl = RELEASES_URL;
       el.updateStatus.textContent = '正在从 GitHub 检查最新版本…';
       el.updateNotes.textContent = '';
       el.updateNotes.hidden = true;
@@ -489,7 +490,6 @@
       try {
         if (!bridge?.checkUpdate) throw new Error('请在桌面客户端中检查更新');
         const result = await bridge.checkUpdate();
-        releaseUrl = result?.htmlUrl || result?.releasesUrl || RELEASES_URL;
         if (!result?.ok) throw new Error(result?.error || '检查更新失败');
         if (!result.hasUpdate) {
           el.updateStatus.textContent = '当前已是最新版本';
@@ -498,7 +498,8 @@
         const release = result.asset;
         const downloadUrl = release?.downloadUrl || release?.browser_download_url;
         if (downloadUrl) asset = { downloadUrl, fileName: release.fileName || release.name || 'HoldLab-Setup.exe' };
-        el.updateStatus.textContent = `发现新版本 ${displayVersion(result.latestVersion)}`;
+        const version = displayVersion(result.latestVersion);
+        el.updateStatus.textContent = asset ? `发现新版本 ${version}` : `新版本 ${version} 暂无可下载的更新文件`;
         const notes = typeof result.notes === 'string' ? result.notes.trim() : '';
         el.updateNotes.textContent = notes;
         el.updateNotes.hidden = !notes;
@@ -512,7 +513,7 @@
     });
 
     el.btnUpdateDownload.addEventListener('click', async () => {
-      if (operation || !asset || !bridge?.downloadUpdate) return;
+      if (operation || !asset || isDownloaded() || !bridge?.downloadUpdate) return;
       operation = 'download';
       el.updateStatus.textContent = '正在下载更新…';
       renderProgress({ received: 0 });
@@ -522,17 +523,16 @@
         if (!result?.ok || !result.filePath) throw new Error(result?.error || '下载更新失败');
         downloaded = { ...asset, filePath: result.filePath };
         renderProgress({ percent: 100 });
-        el.updateStatus.textContent = '更新已下载，可以安装';
       } catch (error) {
         el.updateStatus.textContent = error?.message || '下载更新失败';
-      } finally {
         operation = null;
         renderActions();
+        return;
       }
+      await installDownloadedUpdate();
     });
 
-    el.btnUpdateInstall.addEventListener('click', async () => {
-      if (operation || !isDownloaded() || !bridge?.installUpdate) return;
+    async function installDownloadedUpdate() {
       operation = 'install';
       el.updateStatus.textContent = '正在启动安装程序…';
       renderActions();
@@ -544,15 +544,10 @@
         operation = null;
         renderActions();
       }
-    });
+    }
 
-    el.btnUpdateGitHub.disabled = !bridge?.openExternal;
-    el.btnUpdateGitHub.addEventListener('click', async () => {
-      try {
-        if (await bridge.openExternal(releaseUrl) === false) throw new Error('无法打开 GitHub 发布页');
-      } catch (error) {
-        el.updateStatus.textContent = error?.message || '无法打开 GitHub 发布页';
-      }
+    el.btnUpdateInstall.addEventListener('click', () => {
+      if (!operation && isDownloaded() && bridge?.installUpdate) installDownloadedUpdate();
     });
     el.btnUpdateClose.addEventListener('click', () => el.updateModal.close());
     const unsubscribe = bridge?.onUpdateProgress?.((progress) => {
@@ -901,12 +896,9 @@
       const targetY = useHeadAnchor
         ? anchor.headY - (slot.offsetHeight || 34) - 6
         : visibleAnchor(anchor) ? anchor.y : height * position.top / 100;
-      const box = placeOpponentAtAnchor(slot, targetX, targetY, area);
       const headCards = slot.querySelector('.showdown-head-cards');
-      if (headCards) {
-        headCards.style.removeProperty('--head-cards-bottom');
-      }
-      return box;
+      const seatArea = headCards ? { ...area, top: top + headCards.offsetHeight + edge } : area;
+      return placeOpponentAtAnchor(slot, targetX, targetY, seatArea);
     });
     if (el.tableBadges) {
       el.tableBadges.hidden = !webgl;
@@ -1148,8 +1140,12 @@
     ].join(':');
   }
 
+  function turnTimeLimit(view) {
+    return view?.turnTimeLimitSec ?? view?.config?.turnTimeLimitSec ?? 0;
+  }
+
   function hasTurnCountdown(view) {
-    return isWsOpen() && view?.turnTimeLimitSec > 0 && Number.isFinite(view.turnDeadlineMs) &&
+    return isWsOpen() && !view?.paused && turnTimeLimit(view) > 0 && Number.isFinite(view.turnDeadlineMs) &&
       view.turnDeadlineMs > 0 && view.actingSeat != null && BETTING_PHASES.has(view.phase);
   }
 
@@ -1167,7 +1163,7 @@
       return;
     }
     const remaining = Math.max(0, view.turnDeadlineMs - Date.now());
-    const progress = Math.min(100, remaining / (view.turnTimeLimitSec * 10));
+    const progress = Math.min(100, remaining / (turnTimeLimit(view) * 10));
     const label = `⏱ ${Math.ceil(remaining / 1000)}s`;
     el.turnCountdown.hidden = view.viewerSeat !== view.actingSeat;
     for (const badge of [state.seatCountdown, el.turnCountdown]) {
@@ -1257,7 +1253,17 @@
     return null;
   }
 
-  function renderSeatCard(seat, view, isMe) {
+  function renderEquityBadge(container, seat, view, leadingEquity) {
+    if (!view.allInRunout || !seat.inHand || seat.folded) return;
+    const equity = view.allInEquities?.[seat.seatIndex];
+    if (!Number.isFinite(equity?.equityPct)) return;
+    const badge = createEl('span', 'seat-equity-badge', `权益 ${equity.equityPct.toFixed(1)}%`);
+    badge.classList.toggle('is-leading', equity.equityPct === leadingEquity);
+    badge.title = `胜率 ${equity.winPct.toFixed(1)}% · 平局 ${equity.tiePct.toFixed(1)}%`;
+    container.appendChild(badge);
+  }
+
+  function renderSeatCard(seat, view, isMe, leadingEquity) {
     const classes = ['seat-card'];
     if (isMe) classes.push('me');
     else classes.push('clickable', 'is-opponent');
@@ -1323,6 +1329,7 @@
       plaque.appendChild(topRow);
       if (metaRow.childNodes.length) plaque.appendChild(metaRow);
       renderSeatCountdown(plaque, seat, view);
+      renderEquityBadge(plaque, seat, view, leadingEquity);
       card.appendChild(plaque);
     } else {
       const key = playerTagKey(seat);
@@ -1354,13 +1361,14 @@
       }
       card.appendChild(topRow);
       renderSeatCountdown(card, seat, view);
+      renderEquityBadge(card, seat, view, leadingEquity);
     }
 
     // Cards wrap
     const isShowdown = view?.phase === protocol.PHASES.HAND_OVER && view.settlement?.reason === 'showdown';
-    const revealed = isShowdown && !isMe && !seat.folded;
+    const revealed = !isMe && !seat.folded && (isShowdown || (view.allInRunout && seat.inHand));
     let holeCards = seat.holeCards;
-    if (revealed && !holeCards?.length) {
+    if (revealed && isShowdown && !holeCards?.length) {
       holeCards = view.settlement.showdown?.find((hand) => hand.seatIndex === seat.seatIndex)?.holeCards;
     }
 
@@ -1423,17 +1431,18 @@
   }
 
   function syncRaiseButton(legalActions = state.view?.legalActions, preview = null) {
+    const disabled = state.view?.paused || state.pending || !isWsOpen();
     if (state.raiseOpen) {
       const currentPreview = preview || (legalActions ? protocol.computeBetPreview(legalActions, state.betRaw) : null);
       el.btnOpenRaise.textContent = (currentPreview && currentPreview.valid && currentPreview.isAllIn)
         ? '确认全下'
         : '确认下注';
       el.btnOpenRaise.classList.add('is-confirm-raise');
-      el.btnOpenRaise.disabled = !currentPreview?.valid || state.pending || !isWsOpen();
+      el.btnOpenRaise.disabled = !currentPreview?.valid || disabled;
     } else {
       el.btnOpenRaise.textContent = legalActions?.canRaise ? '加注' : '下注';
       el.btnOpenRaise.classList.remove('is-confirm-raise');
-      el.btnOpenRaise.disabled = state.pending || !isWsOpen();
+      el.btnOpenRaise.disabled = disabled;
     }
   }
 
@@ -2310,10 +2319,12 @@
 
   function renderRebuy(view, seat, betweenHands) {
     const visible = betweenHands && !!seat?.needsRebuy;
-    if (visible && el.rebuyCta.hidden) {
-      el.rebuyAmount.value = view.config.startingStack;
-      el.rebuyAmount.min = view.config.bigBlind;
-      el.rebuyAmount.max = view.config.startingStack * 10;
+    if (visible) {
+      const { startingStack, bigBlind } = view.config;
+      if (el.rebuyCta.hidden) el.rebuyAmount.value = startingStack;
+      el.rebuyAmount.min = bigBlind;
+      el.rebuyAmount.max = startingStack;
+      el.rebuyPrompt.textContent = `筹码已用完，请重新买入（最高 ${startingStack}）`;
     }
     el.rebuyCta.hidden = !visible;
     el.btnRebuy.disabled = state.pending || !isWsOpen();
@@ -2368,10 +2379,16 @@
     const rebuyVisible = renderRebuy(view, derived.me, canStartPhase);
     el.waitingCta.hidden = rebuyVisible || !(amHost && canStartPhase);
     const hostControlsEnabled = amHost && !state.hostHandoff && isWsOpen();
+    const seatedHost = Boolean(view?.seats?.[view.viewerSeat]?.isHost);
+    el.btnPauseToggle.hidden = el.turnLimitWrap.hidden = !seatedHost;
+    el.btnPauseToggle.disabled = el.turnLimitSelect.disabled = !seatedHost || !hostControlsEnabled;
+    el.btnPauseToggle.textContent = view?.paused ? '继续牌局' : '暂停';
+    el.btnPauseToggle.classList.toggle('is-paused', view?.paused === true);
+    el.turnLimitSelect.value = String(turnTimeLimit(view));
     for (const button of [el.btnStart, el.btnStartSidebar]) {
       if (!button) continue;
       button.textContent = view?.handId ? '再来一手' : '开始一手';
-      button.disabled = !(hostControlsEnabled && canStartPhase && eligibleCount >= 2);
+      button.disabled = !(hostControlsEnabled && canStartPhase && eligibleCount >= 2) || view?.paused === true;
     }
     if (el.dealerSelect) el.dealerSelect.disabled = !hostControlsEnabled;
 
@@ -2394,11 +2411,12 @@
     }
 
     const derived = logic.deriveTableState(view, {
-      pending: state.pending || !isWsOpen()
+      pending: state.pending || view?.paused === true || !isWsOpen()
     });
 
     if (el.phaseLabel) el.phaseLabel.textContent = derived.phaseLabel;
-    if (el.turnText) el.turnText.textContent = derived.turnText;
+    el.turnText.textContent = view?.allInRunout ? '全下摊牌 · 逐街发牌' : view?.paused ? '' : derived.turnText;
+    el.pausedStatus.hidden = view?.paused !== true;
     if (el.pot) el.pot.textContent = derived.potText;
 
     renderBoard(view);
@@ -2415,19 +2433,21 @@
     state.seatCountdown = null;
     clearChildren(el.opponents);
     const count = view ? (view.config?.maxSeats || view.seats?.length || 2) : 0;
+    const leadingEquity = view?.allInRunout ? Math.max(...Object.values(view.allInEquities || {})
+      .map(({ equityPct }) => equityPct)) : null;
     for (let seatIndex = 0; seatIndex < count; seatIndex++) {
       if (seatIndex === view.viewerSeat) continue;
       const seat = view.seats?.[seatIndex];
       const slot = createEl('div', seat ? 'opponent-slot' : 'opponent-slot seat-empty');
       slot.dataset.seatIndex = seatIndex;
-      const content = seat ? renderSeatCard(seat, view, false) : renderEmptySeat(view, seatIndex, choosingSeat);
+      const content = seat ? renderSeatCard(seat, view, false, leadingEquity) : renderEmptySeat(view, seatIndex, choosingSeat);
       if (content) slot.appendChild(content);
       el.opponents.appendChild(slot);
     }
 
     clearChildren(el.mySeat);
     if (derived.me) {
-      el.mySeat.appendChild(renderSeatCard(derived.me, view, true));
+      el.mySeat.appendChild(renderSeatCard(derived.me, view, true, leadingEquity));
     }
 
     updateTurnCountdown();
@@ -2592,7 +2612,7 @@
   // ------------------------------------------------------------------ actions
   function submitAction(actionType, targetStreetBet) {
     const view = state.view;
-    if (!view || state.pending) return;
+    if (!view || view.paused || state.pending) return;
 
     if (!isWsOpen()) {
       showToast('连接已断开，请先重新连接');
@@ -2611,15 +2631,17 @@
   }
 
   function requestStartHand() {
-    if (state.mode !== 'online' || !amRoomHost() || state.hostHandoff || !isWsOpen()) return;
+    if (state.mode !== 'online' || state.view?.paused || !amRoomHost() || state.hostHandoff || !isWsOpen()) return;
     sendWs({ type: protocol.CLIENT_MSG.START_HAND });
   }
 
   function submitRebuy() {
-    if (el.rebuyCta.hidden || state.pending || !isWsOpen()) return;
+    const config = state.view?.config;
+    if (!config || el.rebuyCta.hidden || state.pending || !isWsOpen()) return;
+    const { bigBlind, startingStack } = config;
     const amount = el.rebuyAmount.valueAsNumber;
-    if (!Number.isInteger(amount) || !el.rebuyAmount.reportValidity()) {
-      showToast(`请输入 ${el.rebuyAmount.min} 到 ${el.rebuyAmount.max} 之间的整数`);
+    if (!Number.isInteger(amount) || amount < bigBlind || amount > startingStack) {
+      showToast(`请输入 ${bigBlind} 到 ${startingStack} 之间的整数`);
       return;
     }
     if (sendWs({ type: protocol.CLIENT_MSG.REBUY, amount })) {
@@ -3287,6 +3309,14 @@
 
   if (el.btnStart) el.btnStart.addEventListener('click', requestStartHand);
   if (el.btnStartSidebar) el.btnStartSidebar.addEventListener('click', requestStartHand);
+  el.btnPauseToggle.addEventListener('click', () => {
+    if (el.btnPauseToggle.disabled) return;
+    sendWs({ type: protocol.CLIENT_MSG.SET_PAUSED, paused: !state.view.paused });
+  });
+  el.turnLimitSelect.addEventListener('change', () => {
+    if (el.turnLimitSelect.disabled) return;
+    sendWs({ type: protocol.CLIENT_MSG.SET_TURN_TIME_LIMIT, turnTimeLimitSec: Number(el.turnLimitSelect.value) });
+  });
   el.btnRebuy.addEventListener('click', submitRebuy);
   el.rebuyAmount.addEventListener('keydown', (event) => {
     if (event.key === 'Enter') submitRebuy();

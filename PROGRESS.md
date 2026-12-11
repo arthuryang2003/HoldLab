@@ -2,10 +2,16 @@
 
 更新于 2026-12-11。项目启动说明见 [README.md](README.md)，产品需求见 [PROJECT.md](PROJECT.md)，技术架构见 [ARCHITECTURE.md](ARCHITECTURE.md)。
 
-## 当前进度（v0.24.0）
+## 当前进度（v0.25.0）
 
-已完成 **v0.24.0** 全部开发、111 项自动化测试、Electron 冒烟测试、带「一对 A」图标的 Windows 安装包与便携版构建，并同步推送至 GitHub（`arthuryang2003/HoldLab`）：
+已完成 **v0.25.0** 全部开发、119 项自动化测试、Electron 冒烟测试、带「一对 A」图标的 Windows 安装包与便携版构建，并同步推送至 GitHub（`arthuryang2003/HoldLab`）：
 
+- **v0.25.0（离桌再返完整恢复、买入上限锁定、全下逐街发牌与实时胜率、暂停/局内改时限、内置直连更新器）**：
+  - **离桌/房主转移后重进完整恢复**（`src/engine/game.js`, `src/server/roomServer.js`）：房间快照新增 `departedPlayers` 账本（按 `clientUid` 索引），房主意外退出触发房主转移后，再次凭房间号与原 `clientUid` 加入房间时自动恢复原先选择的 3D 动物形象、剩余筹码量、累计买入记录与牌桌统计（且不再被加入表单默认形象覆盖）。
+  - **重新买入上限限制**（`src/engine/game.js`, `src/client/app.js`）：单次重新买入上限锁定为本桌 `startingStack`（如初始买入 2000，则单次最多再买入 2000），客户端输入框与服务端双重校验。
+  - **ALL-IN 逐街发牌与实时胜率**（`src/engine/equity.js`, `src/engine/game.js`, `src/server/roomServer.js`, `src/client/app.js`）：全下锁定后立即亮出存活玩家底牌并实时计算展示各方胜率（翻牌/转牌精确枚举、翻前/多人快速蒙特卡洛），公共牌按「翻牌 3 张 → 间隔 1.5 秒转牌 1 张 → 间隔 1.5 秒河牌 1 张」逐街发出并同步刷新胜率徽章。
+  - **房主暂停与局内动态调整时限**（`src/shared/protocol.js`, `src/server/roomServer.js`, `src/client/index.html`, `src/client/app.js`）：顶部工具栏新增房主专属「暂停 / 继续牌局」按钮（冻结倒计时、AI 与全下发牌节奏）与「行动时限」下拉菜单（局内随时切换为不限时 / 30 秒 / 45 秒 / 60 秒）。
+  - **内置一键更新器升级**（`src/main/updateService.js`, `src/client/index.html`, `src/client/app.js`）：移除「前往 GitHub」跳转按钮，点击「一键更新」直接内嵌下载（支持 GitHub 镜像自动容灾重试）并自动拉起安装程序或便携版原地自更新脚本重启；检查更新新增 `/releases/latest` → `/releases` 预发布兜底与私有仓库 404 明确诊断提示。
 - **v0.24.0（房主随机转移与主机无缝迁移、最后一位真人离桌自动关房、加注数字放大）**：
   - **房主退出随机转移与完整状态迁移**（`src/engine/game.js`, `src/server/roomServer.js`, `src/main/main.js`, `src/client/app.js`）：房主点击返回大厅且桌上仍有其他在线真人玩家时，服务端随机选出一名在线真人继承房主并下发完整房间快照（筹码、买入账本、AI 座位、牌局进度）；新房主本地接管房间服务并保持同一房间号，其余玩家自动无缝重连；手牌进行中离桌自动弃牌不卡局；直到最后一位真人玩家离开后房间才自动关闭。
   - **加注数字输入框放大**（`src/client/styles.css`）：将 `#bet-input` 字号放大至 `22px` 加粗等宽数字（高度 `48px`），输入与阅读更醒目。
@@ -31,7 +37,7 @@
   - 完成全牌型成牌概率（含「到河牌变大」汇总、排除公共牌纯对子）、2–8 人桌翻前 169 牌 GTO 库与翻后多人 DCFR+ 异步求解器、本土实战规则引擎、可选 DeepSeek AI 教练（含连接测试）及统一决策胶囊 UI。
 
 ### 最新实测记录（Windows 11 x64 / Node v22.22.1 / Electron 45.6.2）
-- `npm test`：**98/98 全部通过**（覆盖规则引擎、AI、全牌型概率、2–8 人 GTO 求解器、本土实战、DeepSeek 服务、重新买入与房主禁用策略、动态选座与倒计时、EasyTier 双进程真实端口转发与进程清理）。
+- `npm test`：**119/119 全部通过**（覆盖规则引擎、AI、全牌型概率、2–8 人 GTO 求解器、本土实战、DeepSeek 服务、重新买入上限与房主禁用策略、动态选座与倒计时、房主迁移与离桌重返恢复、全下逐街发牌与实时胜率、暂停与动态时限、内置更新器、EasyTier 双进程真实端口转发与进程清理）。
 - `npx electron . --smoke-test`：**通过（`SMOKE_OK`，退出码 `0`）**。
 - `dist/win-unpacked/HoldLab.exe --smoke-test`：**通过（`EXE_SMOKE_EXIT=0`）**。
 - 真实公共 EasyTier 节点端到端实测：双 `--no-tun` 节点经公共节点打通转发耗时 **1.8 秒**。
