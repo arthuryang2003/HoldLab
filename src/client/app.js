@@ -232,6 +232,8 @@
     tableScreen: $('table-screen'),
     connBar: $('conn-bar'),
     connText: $('conn-text'),
+    connPing: $('conn-ping'),
+    connPingValue: $('conn-ping-value'),
     btnReconnect: $('btn-reconnect'),
     btnPauseToggle: $('btn-pause-toggle'),
     turnLimitWrap: $('turn-limit-wrap'),
@@ -410,7 +412,6 @@
     settlementHideTimer: null,
     payoutTimer: null,
     payoutHandKey: null,
-    payoutPot: null,
     payoutEndsAt: 0,
     nextHandTimer: null,
     playerTags: loadPlayerTags(),
@@ -794,7 +795,7 @@
   }
 
   function layoutTableBadges(slots, anchors, stage, area) {
-    const obstacles = [el.board, el.pot, el.actionBar, el.showdownBanner,
+    const obstacles = [el.board, el.pot, el.actionBar, el.btnCoachToggle, el.showdownBanner,
       el.mySeat.querySelector('.my-cards-col'), el.mySeat.querySelector('.my-plaque')]
       .map((element) => stageBounds(element, stage)).filter(Boolean);
     const seatAnchors = new Map();
@@ -1031,10 +1032,12 @@
     layoutDealerSpeech(amRoomHost() ? dealerSpeech : null, stage, width, height);
     layoutTableBadges(slots, anchors, stage, area);
     if (!el.coachPanel.hidden) {
-      const coachWidth = ownBounds ? ownBounds.left - actionEdge - edge : Infinity;
+      const coachWidth = rightSeatBounds ? rightSeatBounds.left - actionEdge - edge : Infinity;
       const liftCoach = coachWidth < 120 * stageScale;
-      const coachBottom = liftCoach ? height - ownBounds.top + edge : actionEdge;
-      if (ownBounds && !liftCoach) {
+      const toggle = stageBounds(el.btnCoachToggle, stage);
+      const toggleClearance = toggle ? height - toggle.top + edge : actionEdge;
+      const coachBottom = liftCoach ? Math.max(toggleClearance, height - rightSeatBounds.top + edge) : toggleClearance;
+      if (rightSeatBounds && !liftCoach) {
         el.coachPanel.style.setProperty('--coach-max-width', `${coachWidth}px`);
       } else {
         el.coachPanel.style.removeProperty('--coach-max-width');
@@ -1172,11 +1175,18 @@
     return state.ws?.readyState === WebSocket.OPEN;
   }
 
+  function renderPing(rtt, visible = true) {
+    const label = rtt === null ? '--' : `${rtt}ms`;
+    el.connPing.hidden = !visible;
+    el.connPingValue.textContent = label;
+    if (rtt === null) delete el.connPing.dataset.quality;
+    else el.connPing.dataset.quality = rtt < 60 ? 'good' : rtt < 150 ? 'warn' : 'poor';
+  }
+
   function stopPing() {
-    if (state.pingTimer) {
-      clearInterval(state.pingTimer);
-      state.pingTimer = null;
-    }
+    clearInterval(state.pingTimer);
+    state.pingTimer = null;
+    renderPing(null, false);
   }
 
   function closeWs() {
@@ -2763,12 +2773,11 @@
     clearTimeout(state.payoutTimer);
     clearChildren(el.payoutEffects);
     state.payoutEndsAt = 0;
-    state.payoutPot = key === null ? null : awards.reduce((sum, award) => sum + award.payout, 0);
     return key !== null;
   }
 
   function renderPot(view) {
-    const amount = view?.phase === protocol.PHASES.HAND_OVER ? (state.payoutPot ?? 0) : collectedPot(view);
+    const amount = view?.phase === protocol.PHASES.HAND_OVER ? 0 : collectedPot(view);
     el.pot.textContent = String(amount);
   }
 
@@ -2868,9 +2877,7 @@
     updateStartButtons();
     state.payoutTimer = setTimeout(() => {
       clearChildren(el.payoutEffects);
-      state.payoutPot = null;
       state.payoutEndsAt = 0;
-      renderPot(state.view);
       updateStartButtons();
     }, duration);
   }
@@ -3292,8 +3299,10 @@
   }
 
   function setRoomLookupStatus(message, reconnecting) {
-    if (reconnecting) setConnectionStatus(message, false, '');
-    else setJoinStatus(message, true);
+    if (reconnecting) {
+      setConnectionStatus(message, false, '');
+      renderPing(null);
+    } else setJoinStatus(message, true);
   }
 
   function showRoomLookupProgress(status) {
@@ -3401,11 +3410,13 @@
     state.conn = conn;
     state.pending = true;
     setConnectionStatus('正在重新连接…', false, '');
+    renderPing(null);
     showToast(`房主已变更为 ${msg.newHostName}，正在无缝重连…`);
     renderTable();
 
     function discoverNewHost() {
       closeWs();
+      renderPing(null);
       state.conn = conn;
       // The original server briefly remains discoverable under the same room code.
       setTimeout(() => {
@@ -3452,6 +3463,7 @@
     }
 
     state.ws = ws;
+    if (state.welcome) renderPing(null);
     let awaitingWelcome = true;
     const joinTimeout = conn.p2p || onJoinFailure ? setTimeout(() => {
       if (state.ws !== ws || !awaitingWelcome) return;
@@ -3471,16 +3483,17 @@
       if (state.conn.playerToken) joinMsg.playerToken = state.conn.playerToken;
       if (state.conn.hostKey) joinMsg.hostKey = state.conn.hostKey;
       sendWs(joinMsg);
-
-      stopPing();
-      state.pingTimer = setInterval(() => {
-        if (isWsOpen()) sendWs({ type: protocol.CLIENT_MSG.PING });
-      }, 20000);
     }
 
     ws.addEventListener('open', () => {
       if (state.ws !== ws) return;
       sendJoin();
+      renderPing(null);
+      const ping = () => {
+        if (state.ws === ws) sendWs({ type: protocol.CLIENT_MSG.PING || 'ping', ts: Date.now() });
+      };
+      ping();
+      state.pingTimer = setInterval(ping, 3000);
     });
 
     ws.addEventListener('message', (event) => {
@@ -3564,7 +3577,11 @@
           }
           break;
         }
-        case protocol.SERVER_MSG.PONG:
+        case protocol.SERVER_MSG.PONG || 'pong':
+          if (state.pingTimer !== null && Number.isFinite(msg.ts)) {
+            const rtt = Math.max(1, Math.round(Date.now() - msg.ts));
+            renderPing(rtt);
+          }
           break;
         default:
           break;

@@ -192,6 +192,7 @@
       <!-- 顶部工具栏 -->
       <header id="conn-bar" class="conn-bar">
         <span id="conn-text" class="conn-pill">未连接</span>
+        <span id="conn-ping" class="conn-ping" role="group" aria-label="网络延迟" hidden><span id="conn-ping-value">--</span></span>
         <button type="button" class="btn small champagne" id="btn-reconnect" hidden>重新连接</button>
 
         <div class="top-badges">
@@ -224,7 +225,6 @@
         <button type="button" class="btn small ghost" id="btn-audio-toggle" aria-label="静音" aria-pressed="false">
           <span aria-hidden="true">🔊</span><span>音效</span>
         </button>
-        <button type="button" class="btn small ghost" id="btn-coach-toggle" aria-controls="coach-panel" aria-pressed="false">策略推荐：关</button>
         <button type="button" class="btn small ghost" id="btn-toggle-sidebar" title="展开/收起房间信息与行动记录">牌局面板</button>
         <button type="button" class="btn small ghost" id="btn-leave">返回大厅</button>
       </header>
@@ -266,6 +266,7 @@
         <!-- 底部自己的座位 HUD -->
         <div id="my-seat" class="my-seat-layer"></div>
 
+        <button type="button" class="btn small ghost" id="btn-coach-toggle" aria-controls="coach-panel" aria-pressed="false">策略推荐：关</button>
         <aside id="coach-panel" class="coach-panel" aria-labelledby="coach-title" hidden>
           <div class="coach-header">
             <h2 id="coach-title">策略推荐</h2>
