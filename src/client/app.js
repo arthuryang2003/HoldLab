@@ -241,6 +241,7 @@
     dealerSelect: $('dealer-select'),
     avatarPickerWrap: $('avatar-picker-wrap'),
     myAvatarSelect: $('my-avatar-select'),
+    btnAudioToggle: $('btn-audio-toggle'),
     btnCoachToggle: $('btn-coach-toggle'),
     coachPanel: $('coach-panel'),
     coachContent: $('coach-content'),
@@ -273,11 +274,12 @@
     turnCountdown: $('turn-countdown'),
     seatPickBanner: $('seat-pick-banner'),
     board: $('board'),
-    pot: $('pot'),
+    pot: $('pot-display'),
     mySeat: $('my-seat'),
 
     showdownBanner: $('showdown-banner'),
-    dealerSpeech: $('dealer-speech'),
+    dealerSpeech: $('dealer-toast'),
+    payoutEffects: $('payout-effects'),
     btnStart: $('btn-start'),
     btnStartSidebar: $('btn-start-sidebar'),
     waitingCta: $('waiting-cta'),
@@ -399,6 +401,13 @@
     stageLayoutFrame: null,
 
     dealerSpeechFrame: null,
+    settlementMessageKey: null,
+    settlementFadeTimer: null,
+    settlementHideTimer: null,
+    payoutTimer: null,
+    payoutHandKey: null,
+    payoutPot: null,
+    nextHandTimer: null,
     playerTags: loadPlayerTags(),
     tagModalSeatIndex: null,
     tagModalSelectedTag: null,
@@ -740,6 +749,76 @@
     };
   }
 
+  function placeTableBadge(badge, x, y, area, obstacles) {
+    const { width, height } = badge.getBoundingClientRect();
+    if (!width || !height) return;
+    const gap = 7;
+    const xs = [x];
+    const ys = [y];
+    for (const box of obstacles) {
+      xs.push(box.left - width / 2 - gap, box.right + width / 2 + gap);
+      ys.push(box.top - height / 2 - gap, box.bottom + height / 2 + gap);
+    }
+    let best = null;
+    let distance = Infinity;
+    for (const rawX of xs) {
+      const bx = clampCenter(rawX, width, gap, area.width - gap);
+      for (const rawY of ys) {
+        const by = clampCenter(rawY, height, area.top, area.bottom);
+        const cost = (bx - x) ** 2 + (by - y) ** 2 + (by > y ? 64 : 0);
+        if (cost >= distance) continue;
+        const box = { left: bx - width / 2, right: bx + width / 2,
+          top: by - height / 2, bottom: by + height / 2 };
+        if (obstacles.some((other) => box.left < other.right + gap && box.right > other.left - gap &&
+          box.top < other.bottom + gap && box.bottom > other.top - gap)) continue;
+        best = box;
+        distance = cost;
+      }
+    }
+    badge.style.visibility = best ? '' : 'hidden';
+    if (!best) return;
+    badge.style.setProperty('--badge-x', `${(best.left + best.right) / 2}px`);
+    badge.style.setProperty('--badge-y', `${(best.top + best.bottom) / 2}px`);
+    obstacles.push(best);
+  }
+
+  function layoutTableBadges(slots, anchors, stage, area) {
+    const obstacles = [el.board, el.pot, el.actionBar, el.showdownBanner,
+      el.mySeat.querySelector('.my-cards-col'), el.mySeat.querySelector('.my-plaque')]
+      .map((element) => stageBounds(element, stage)).filter(Boolean);
+    const seatAnchors = new Map();
+    for (const slot of slots) {
+      const seatBox = stageBounds(slot, stage);
+      if (!seatBox) continue;
+      const shownCards = stageBounds(slot.querySelector('.showdown-head-cards'), stage);
+      obstacles.push(seatBox);
+      if (shownCards) obstacles.push(shownCards);
+      seatAnchors.set(slot.dataset.seatIndex, { seatBox, shownCards });
+    }
+    for (const badge of el.tableBadges.children) {
+      const seatIndex = badge.dataset.seatIndex;
+      const anchor = anchors?.seats?.[seatIndex];
+      const projected = badge.classList.contains('kind-chip') && anchor && anchor.betVisible !== false &&
+        Number.isFinite(anchor.betX) && Number.isFinite(anchor.betY);
+      const seat = seatAnchors.get(seatIndex);
+      if (projected) {
+        placeTableBadge(badge, anchor.betX, anchor.betY, area, obstacles);
+      } else if (seat) {
+        const { seatBox, shownCards } = seat;
+        const center = (seatBox.left + seatBox.right) / 2;
+        const x = shownCards ? (center >= area.width / 2 ? shownCards.right : shownCards.left) : center;
+        const y = seatBox.top - badge.getBoundingClientRect().height / 2 - 8;
+        placeTableBadge(badge, x, y, area, obstacles);
+      } else if (seatIndex === String(state.view?.viewerSeat)) {
+        const plaque = stageBounds(el.mySeat.querySelector('.my-plaque'), stage);
+        if (plaque) {
+          placeTableBadge(badge, (plaque.left + plaque.right) / 2,
+            plaque.top - badge.getBoundingClientRect().height / 2 - 8, area, obstacles);
+        }
+      }
+    }
+  }
+
   function placeOpponentAtAnchor(slot, targetX, targetY, area, { width, height }) {
     const gap = 8;
     const x = clampCenter(targetX, width, gap, area.width - gap);
@@ -927,24 +1006,8 @@
         : area;
       return placeOpponentAtAnchor(slot, targetX, targetY, seatArea, rect);
     });
-    layoutDealerSpeech(dealerSpeech, stage, width, height);
-    if (el.tableBadges) {
-      el.tableBadges.hidden = !webgl;
-      if (webgl) {
-        for (const badge of el.tableBadges.children) {
-          const anchor = anchors?.seats?.[badge.dataset.seatIndex];
-          const ok = anchor && anchor.betVisible !== false && Number.isFinite(anchor.betX) && Number.isFinite(anchor.betY);
-          badge.hidden = !ok;
-          if (ok) {
-            const rect = badge.getBoundingClientRect();
-            const bx = clampCenter(anchor.betX, rect.width, edge, width - edge);
-            const by = clampCenter(anchor.betY, rect.height, top, height - edge);
-            badge.style.setProperty('--badge-x', `${bx}px`);
-            badge.style.setProperty('--badge-y', `${by}px`);
-          }
-        }
-      }
-    }
+    layoutDealerSpeech(amRoomHost() ? dealerSpeech : null, stage, width, height);
+    layoutTableBadges(slots, anchors, stage, area);
     if (!el.coachPanel.hidden) {
       const coachWidth = ownBounds ? ownBounds.left - actionEdge - edge : Infinity;
       const liftCoach = coachWidth < 120 * stageScale;
@@ -1244,25 +1307,6 @@
     return cardEl;
   }
 
-  function renderActionBubble(seat, action) {
-    const { type, isAllIn, isReRaise } = action;
-    const lastAction = String(seat.lastAction || '').trim();
-    const lastAmount = lastAction.match(/\d+/)?.[0];
-    const streetAmount = seat.streetBet > 0 ? seat.streetBet : lastAmount;
-    const kind = isAllIn ? 'allin' : isReRaise ? 'reraise' : type;
-    const prefix = {
-      allin: '🔥 全下', bet: '下注', raise: '▲ 加注到', reraise: '▲▲ 再加注到'
-    }[kind];
-    let text = lastAction;
-    if (prefix) text = streetAmount ? `${prefix} ${streetAmount}` : prefix;
-    else if (kind === 'call') text = lastAmount || streetAmount ? `跟注 ${lastAmount || streetAmount}` : '跟注';
-    else if (kind === 'check') text = '✓ 过牌';
-    else if (kind === 'fold') text = '弃牌';
-    if (!text) return null;
-
-    return createEl('div', kind ? `action-bubble ${kind}` : 'action-bubble', text);
-  }
-
   function seatStatusTagInfo(seat, view) {
     if (!seat) return null;
     const action = logic.describeSeatAction(seat);
@@ -1290,13 +1334,15 @@
     if (!view.allInRunout || !seat.inHand || seat.folded) return;
     const equity = view.allInEquities?.[seat.seatIndex];
     if (!Number.isFinite(equity?.equityPct)) return;
-    const badge = createEl('span', 'seat-equity-badge', `胜率 ${equity.equityPct.toFixed(1)}%`);
+    const badge = createEl('span', 'seat-equity-badge allin-equity-badge', `胜率 ${equity.equityPct.toFixed(1)}%`);
     badge.classList.toggle('is-leading', equity.equityPct === leadingEquity);
-    badge.title = `胜 ${equity.winPct.toFixed(1)}% · 平 ${equity.tiePct.toFixed(1)}%`;
+    if (Number.isFinite(equity.winPct) && Number.isFinite(equity.tiePct)) {
+      badge.title = `胜 ${equity.winPct.toFixed(1)}% · 平 ${equity.tiePct.toFixed(1)}%`;
+    }
     container.appendChild(badge);
   }
 
-  function renderSeatCard(seat, view, isMe, leadingEquity) {
+  function renderSeatCard(seat, view, isMe) {
     const handOver = view?.phase === protocol.PHASES.HAND_OVER;
     const shownCards = handOver && seat.shownCards;
     const showFoldBadge = isMe && seat.folded && seat.holeCards?.length;
@@ -1315,9 +1361,6 @@
       card.addEventListener('click', () => openTagModal(seat.seatIndex));
     }
 
-    const bubble = showFoldBadge ? null : renderActionBubble(seat, action);
-    if (bubble) card.appendChild(bubble);
-
     const nameLine = createEl('div', 'seat-name-line');
     nameLine.appendChild(createEl('span', 'seat-name', seat.nickname || `座位 ${seat.seatIndex + 1}`));
     if (seat.rebuyCount > 0) {
@@ -1333,12 +1376,6 @@
 
     const topRow = createEl('div', 'seat-top-row');
     const stack = createEl('span', 'seat-stack', `🪙 ${seat.stack}`);
-    const pill = action.label ? createEl('span', 'seat-bet-pill', action.label) : null;
-    if (pill) {
-      const kind = action.isAllIn ? 'allin' : action.type;
-      if (kind) pill.classList.add(`is-${kind}`);
-    }
-
     const statusTag = seatStatusTagInfo(seat, view);
     const statusBadge = statusTag ? createEl('span', `seat-status-tag kind-${statusTag.kind}`, statusTag.text) : null;
 
@@ -1353,14 +1390,22 @@
       const infoCol = createEl('div', 'seat-identity');
       const stackLine = createEl('div', 'seat-stack-line');
       stackLine.appendChild(stack);
-      if (!showFoldBadge) {
-        if (statusBadge) stackLine.appendChild(statusBadge);
-        else if (pill) stackLine.appendChild(pill);
-      }
+      if (!showFoldBadge && statusBadge) stackLine.appendChild(statusBadge);
       infoCol.append(nameLine, stackLine);
       topRow.append(avCircle, infoCol);
 
       const plaque = createEl('div', 'seat-identity my-plaque');
+      plaque.title = '点击查看自身牌局数据';
+      plaque.tabIndex = 0;
+      plaque.setAttribute('role', 'button');
+      plaque.setAttribute('aria-haspopup', 'dialog');
+      const showStats = () => openTagModal(seat.seatIndex);
+      plaque.addEventListener('click', showStats);
+      plaque.addEventListener('keydown', (event) => {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        event.preventDefault();
+        showStats();
+      });
       const metaRow = createEl('div', 'seat-meta-row');
       for (const tag of logic.describeSeatTags(seat)) {
         if (tag.kind === 'online') continue;
@@ -1369,7 +1414,6 @@
       plaque.appendChild(topRow);
       if (metaRow.childNodes.length) plaque.appendChild(metaRow);
       renderSeatCountdown(plaque, seat, view);
-      renderEquityBadge(plaque, seat, view, leadingEquity);
       card.appendChild(plaque);
     } else {
       const key = playerTagKey(seat);
@@ -1386,7 +1430,7 @@
         openTagModal(seat.seatIndex);
       });
       topRow.append(nameLine, stack);
-      if (statusBadge) topRow.appendChild(statusBadge);
+      if (statusBadge && statusTag.kind !== 'allin') topRow.appendChild(statusBadge);
       topRow.appendChild(tagBtn);
       if (seat.isAI && canManageSeats(view)) {
         const remove = createEl('button', 'seat-remove-ai', '×');
@@ -1401,16 +1445,18 @@
       }
       card.appendChild(topRow);
       renderSeatCountdown(card, seat, view);
-      renderEquityBadge(card, seat, view, leadingEquity);
     }
 
     // Cards wrap
-    const isShowdown = handOver && view.settlement?.reason === 'showdown';
-    const revealed = !isMe && (shownCards || (!seat.folded && (isShowdown || (view?.allInRunout && seat.inHand))));
-    let holeCards = seat.holeCards;
-    if (revealed && isShowdown && !holeCards?.length) {
-      holeCards = view.settlement.showdown?.find((hand) => hand.seatIndex === seat.seatIndex)?.holeCards;
-    }
+    const showdownHand = handOver && view.settlement?.showdown?.find((hand) => hand.seatIndex === seat.seatIndex);
+    const automaticallyRevealed = !seat.folded && (showdownHand ||
+      (handOver && view.settlement?.reason === 'showdown'));
+    const revealed = shownCards || automaticallyRevealed || (view.allInRunout && seat.inHand && !seat.folded);
+    const holeCards = seat.holeCards?.length ? seat.holeCards : showdownHand?.holeCards;
+    const revealedStrength = handOver && revealed && holeCards?.length
+      ? seat.revealedHandStrength?.detail || seat.revealedHandStrength?.handName || showdownHand?.handName ||
+        (isMe ? view.myHandStrength?.detail : '')
+      : '';
 
     if (isMe) {
       const cardsCol = createEl('div', 'my-cards-col');
@@ -1424,7 +1470,9 @@
         cardsWrap.appendChild(renderCard(null, true));
       }
       if (cardsWrap.childNodes.length) cardsCol.appendChild(cardsWrap);
-      if (view?.myHandStrength?.detail && !seat.folded) {
+      if (revealedStrength) {
+        cardsCol.appendChild(createEl('div', 'revealed-hand-strength', revealedStrength));
+      } else if ((!seat.folded || shownCards) && view.myHandStrength?.detail) {
         cardsCol.appendChild(createEl('div', 'my-hand-strength', view.myHandStrength.detail));
       }
       const cardActions = createEl('div', 'my-card-actions');
@@ -1442,11 +1490,16 @@
       if (cardActions.childNodes.length) cardsCol.appendChild(cardActions);
       if (cardsCol.childNodes.length) card.appendChild(cardsCol);
     } else if (revealed && holeCards?.length) {
-      const headCards = createEl('div', 'cards is-revealed showdown-head-cards');
+      const headCards = createEl('div', 'showdown-head-cards');
+      const faceCards = createEl('div', 'cards is-revealed');
       for (const c of holeCards) {
-        headCards.appendChild(renderCard(c, false));
+        faceCards.appendChild(renderCard(c, false));
       }
-      if (shownCards) headCards.appendChild(createEl('span', 'card-status', '亮牌'));
+      if (shownCards) faceCards.appendChild(createEl('span', 'card-status', '亮牌'));
+      headCards.appendChild(faceCards);
+      if (revealedStrength) {
+        headCards.appendChild(createEl('div', 'revealed-hand-strength', revealedStrength));
+      }
       card.appendChild(headCards);
     }
 
@@ -1508,14 +1561,67 @@
   }
 
   function renderTableBadges(view) {
-    if (!el.tableBadges) return;
     clearChildren(el.tableBadges);
-    if (!view || !Array.isArray(view.seats) || view.phase === protocol.PHASES.HAND_OVER) return;
+    if (!view?.seats || betweenHands(view)) return;
+    const leadingEquity = Math.max(...Object.values(view.allInEquities || {})
+      .map((entry) => entry?.equityPct).filter(Number.isFinite));
     for (const seat of view.seats) {
-      if (!seat || !(seat.streetBet > 0)) continue;
-      const badge = createEl('div', 'table-action-badge kind-chip', `🪙 ${seat.streetBet}`);
-      badge.dataset.seatIndex = String(seat.seatIndex);
-      el.tableBadges.appendChild(badge);
+      if (!seat) continue;
+      const action = logic.describeSeatAction(seat);
+      if (seat.streetBet > 0) {
+        const kind = action.isAllIn ? 'allin' : action.type;
+        const badge = createEl('span', 'table-action-badge seat-bet-pill kind-chip', String(seat.streetBet));
+        if (kind) badge.classList.add(`is-${kind}`);
+        badge.dataset.seatIndex = seat.seatIndex;
+        el.tableBadges.appendChild(badge);
+      }
+      const callouts = createEl('div', 'table-action-badge seat-callouts');
+      callouts.dataset.seatIndex = seat.seatIndex;
+      if (seat.seatIndex !== view.viewerSeat && seat.allIn && !seat.folded) {
+        callouts.appendChild(createEl('span', 'seat-status-tag kind-allin', '全下'));
+      }
+      renderEquityBadge(callouts, seat, view, leadingEquity);
+      if (callouts.childElementCount) el.tableBadges.appendChild(callouts);
+    }
+  }
+
+  function collectedPot(view) {
+    const streetBets = (view?.seats || []).reduce((sum, seat) => sum + (seat?.streetBet || 0), 0);
+    return view?.collectedPot ?? Math.max(0, (view?.pot || 0) - streetBets);
+  }
+
+  function updateAudioToggle() {
+    const muted = window.HoldLabAudio?.isMuted?.() === true;
+    const [icon, label] = el.btnAudioToggle.children;
+    icon.textContent = muted ? '🔇' : '🔊';
+    label.textContent = muted ? '静音' : '音效';
+    el.btnAudioToggle.setAttribute('aria-pressed', String(muted));
+  }
+
+  function playTableAudio(previous, next) {
+    if (!previous || !next) return;
+    const newHand = previous.handId !== next.handId;
+    if (newHand && next.handId > 0) window.HoldLabAudio?.playDeal?.();
+    const previousActionCount = newHand ? 0 : (previous.handActions?.length || 0);
+    for (const action of (next.handActions || []).slice(previousActionCount)) {
+      if (action.isForced || action.actionType === 'blind') continue;
+      if (action.actionType === 'check') window.HoldLabAudio?.playCheck?.();
+      else if (action.actionType === 'fold') window.HoldLabAudio?.playFold?.();
+      else if (action.isAllIn || ['bet', 'call', 'raise', 'allin'].includes(action.actionType)) {
+        window.HoldLabAudio?.playBet?.();
+      }
+    }
+    if (newHand) return;
+    if (previous.phase !== next.phase && collectedPot(next) > collectedPot(previous)) {
+      window.HoldLabAudio?.playChipCollect?.();
+    }
+    if ((next.board?.length || 0) > (previous.board?.length || 0)) {
+      window.HoldLabAudio?.playDeal?.();
+    }
+    if (next.phase === protocol.PHASES.HAND_OVER &&
+        (previous.phase !== next.phase || !previous.settlement) &&
+        logic.describeSettlementWinners(next).length) {
+      window.HoldLabAudio?.playWin?.();
     }
   }
 
@@ -2381,9 +2487,38 @@
     return amount >= 0 ? `+${amount}` : String(amount);
   }
 
-  function renderDealerSpeech(winners) {
+  function settlementAwards(view, winners) {
+    const winnerBySeat = new Map(winners.map((winner) => [winner.seatIndex, winner]));
+    const pots = view.settlement.pots || [];
+    const awards = pots.flatMap((pot, index) => {
+      const label = pot.potLabel || ((pot.potType === 'side' || (pot.potIndex ?? index) > 0) ? '边池' : '主池');
+      const seats = pot.winners || [];
+      return seats.map((seatIndex, place) => ({
+        ...winnerBySeat.get(seatIndex),
+        seatIndex,
+        label,
+        handName: pot.winningHandName || winnerBySeat.get(seatIndex)?.handName,
+        payout: pot.payouts?.[seatIndex] ??
+          (Math.floor((pot.amount || 0) / seats.length) + (place < (pot.amount || 0) % seats.length ? 1 : 0))
+      }));
+    }).filter((award) => award.payout > 0);
+    return awards.length ? awards : winners.filter((winner) => winner.payout > 0)
+      .map((winner) => ({ ...winner, label: '底池' }));
+  }
+
+  function awardMessage(award, view) {
+    let handName = award.handName;
+    if (handName === '高牌') {
+      const detail = view.seats?.[award.seatIndex]?.revealedHandStrength?.detail;
+      const highest = award.bestFive?.[0];
+      handName = detail || (highest ? `高牌 ${protocol.formatCard(highest).rank}` : handName);
+    }
+    return `${award.name}${handName ? ` 凭${handName}` : ''} 赢得${award.label} ${signedAmount(award.payout)}`;
+  }
+
+  function renderDealerSpeech(message) {
     const speech = el.dealerSpeech;
-    speech.hidden = !winners.length;
+    speech.hidden = !message;
     if (speech.hidden) {
       if (state.dealerSpeechFrame !== null) cancelAnimationFrame(state.dealerSpeechFrame);
       state.dealerSpeechFrame = null;
@@ -2391,37 +2526,108 @@
       return;
     }
 
-    const first = winners[0];
-    const awards = winners.length === 1
-      ? `${first.name} 赢得底池 ${signedAmount(first.payout)}`
-      : `${winners.map((winner) => `${winner.name} ${signedAmount(winner.payout)}`).join('、')} 赢得底池`;
-    const message = `恭喜 ${awards}！`;
-    if (speech.textContent !== message) speech.textContent = message;
-    if (state.dealerSpeechFrame === null && typeof window.HoldLab3D?.getAnchors === 'function') {
+    speech.textContent = message;
+    if (state.dealerSpeechFrame === null && amRoomHost() && typeof window.HoldLab3D?.getAnchors === 'function') {
       state.dealerSpeechFrame = requestAnimationFrame(updateDealerSpeechProjection);
     }
   }
 
-  function renderShowdownBanner(view) {
+  function hideSettlementMessages() {
+    el.showdownBanner.hidden = true;
+    renderDealerSpeech('');
+  }
+
+  function renderShowdownBanner(view, winners = [], awards = []) {
     const banner = el.showdownBanner;
-    const winners = view?.phase === protocol.PHASES.HAND_OVER ? logic.describeSettlementWinners(view) : [];
-    banner.hidden = !winners.length;
+    const messages = awards.map((award) => awardMessage(award, view));
+    const key = messages.length ? JSON.stringify([view.handId, messages]) : null;
+    if (key === state.settlementMessageKey) return;
+    state.settlementMessageKey = key;
+    clearTimeout(state.settlementFadeTimer);
+    clearTimeout(state.settlementHideTimer);
     clearChildren(banner);
-    const showdown = view?.settlement?.reason === 'showdown';
+    for (const notice of [banner, el.dealerSpeech]) notice.classList.remove('is-fading');
+    if (!key) {
+      hideSettlementMessages();
+      return;
+    }
+    banner.hidden = false;
     for (const winner of winners) {
       const summary = createEl('div', 'showdown-winner');
-      const title = showdown
-        ? `${winner.name}${winner.handName ? ` · 组成 ${winner.handName}！` : ''}`
-        : `对手弃牌 · ${winner.name} 赢得底池`;
-      summary.appendChild(createEl('strong', 'showdown-title', title));
-      if (showdown && winner.bestFive.length) {
+      const won = awards.filter((award) => award.seatIndex === winner.seatIndex);
+      if (!won.length) continue;
+      const title = won.map((award) => awardMessage(award, view)).join(' · ');
+      summary.appendChild(createEl('strong', 'showdown-title', `恭喜 ${title}！`));
+      if (winner.bestFive?.length) {
         const cards = createEl('div', 'showdown-best-five');
         for (const card of winner.bestFive) cards.appendChild(renderCard(card, false));
         summary.appendChild(cards);
       }
       banner.appendChild(summary);
     }
-    renderDealerSpeech(winners);
+    renderDealerSpeech(`恭喜 ${messages.join('；')}！`);
+    state.settlementFadeTimer = setTimeout(() => {
+      banner.classList.add('is-fading');
+      el.dealerSpeech.classList.add('is-fading');
+      state.settlementHideTimer = setTimeout(hideSettlementMessages, 220);
+    }, 4200);
+  }
+
+  function updatePayoutHand(view, awards) {
+    const key = awards.length ? view.handId : null;
+    if (key === state.payoutHandKey) return false;
+    state.payoutHandKey = key;
+    clearTimeout(state.payoutTimer);
+    clearChildren(el.payoutEffects);
+    state.payoutPot = key === null ? null : awards.reduce((sum, award) => sum + award.payout, 0);
+    return key !== null;
+  }
+
+  function renderPot(view) {
+    const amount = view?.phase === protocol.PHASES.HAND_OVER ? (state.payoutPot ?? 0) : collectedPot(view);
+    el.pot.textContent = String(amount);
+  }
+
+  function playPayoutEffects(view, awards) {
+    const stage = el.stageWrap.getBoundingClientRect();
+    const source = stageBounds(el.pot, stage);
+    const arrivals = new Map();
+    for (const award of awards) {
+      if (!source) break;
+      const slot = award.seatIndex === view.viewerSeat ? el.mySeat
+        : el.opponents.querySelector(`[data-seat-index="${award.seatIndex}"]`);
+      const plaque = stageBounds(slot?.querySelector(award.seatIndex === view.viewerSeat ? '.my-plaque' : '.seat-card'), stage);
+      if (!plaque) continue;
+      const label = `${award.label} ${signedAmount(award.payout)}`;
+      const fly = createEl('span', 'payout-chip is-flying', label);
+      let pop = arrivals.get(award.seatIndex);
+      if (!pop) {
+        pop = createEl('div', 'payout-arrival');
+        arrivals.set(award.seatIndex, pop);
+        el.payoutEffects.appendChild(pop);
+      }
+      const delay = pop.childElementCount * 110;
+      pop.appendChild(createEl('span', 'payout-chip', label));
+      el.payoutEffects.appendChild(fly);
+      const x = (source.left + source.right) / 2;
+      const y = (source.top + source.bottom) / 2;
+      const plaqueX = (plaque.left + plaque.right) / 2;
+      const cards = stageBounds(slot.querySelector('.showdown-head-cards'), stage);
+      const popY = Math.min(plaque.top, cards?.top ?? plaque.top) - 6;
+      fly.style.left = `${x}px`;
+      fly.style.top = `${y}px`;
+      fly.style.setProperty('--flight-x', `${plaqueX - x}px`);
+      fly.style.setProperty('--flight-y', `${plaque.top - y}px`);
+      fly.style.animationDelay = `${delay}ms`;
+      pop.style.left = `${clampCenter(plaqueX, pop.offsetWidth, 8, stage.width - 8)}px`;
+      pop.style.top = `${Math.max(pop.offsetHeight + 8, popY)}px`;
+      pop.style.animationDelay = `${delay + 580}ms`;
+    }
+    state.payoutTimer = setTimeout(() => {
+      clearChildren(el.payoutEffects);
+      state.payoutPot = null;
+      renderPot(state.view);
+    }, 3400);
   }
 
   function renderRebuy(view, seat, betweenHands) {
@@ -2456,6 +2662,28 @@
     el.ledgerList.replaceChildren(...rows);
   }
 
+  function nextHandWaitMs(view) {
+    return view?.phase === protocol.PHASES.HAND_OVER
+      ? Math.max(0, (view.nextHandAllowedAt || 0) - Date.now()) : 0;
+  }
+
+  function updateStartButtons() {
+    clearTimeout(state.nextHandTimer);
+    const view = state.view;
+    const wait = nextHandWaitMs(view);
+    const canStart = state.mode === 'online' && amRoomHost(view) && !state.hostHandoff &&
+      isWsOpen() && betweenHands(view) && view?.paused !== true &&
+      (view?.seats || []).filter((seat) => seat && (seat.stack > 0 || seat.isAI)).length >= 2;
+    for (const button of [el.btnStart, el.btnStartSidebar]) {
+      if (!button) continue;
+      button.textContent = wait > 0 ? `看牌中 (${Math.ceil(wait / 1000)}s)` : view?.handId ? '下一局' : '开始一手';
+      button.disabled = !canStart || wait > 0;
+    }
+    if (wait > 0 && state.mode === 'online' && amRoomHost(view)) {
+      state.nextHandTimer = setTimeout(updateStartButtons, wait % 1000 || 1000);
+    }
+  }
+
   function renderSettlementAndSidebar(view, derived) {
     const blindsStr = view && view.config ? `${view.config.smallBlind} / ${view.config.bigBlind}` : '—';
     const handStr = view && view.handId ? `第 ${view.handId} 手` : '未开始';
@@ -2479,10 +2707,8 @@
       el.settlement.prepend(createEl('div', 'settlement-pot', `${settlement.title}（${settlement.reasonText}）`));
     }
 
-    renderShowdownBanner(view);
     const amHost = state.mode === 'online' && amRoomHost(view);
     const canStartPhase = !view || betweenHands(view);
-    const eligibleCount = (view?.seats || []).filter(seat => seat && (seat.stack > 0 || seat.isAI)).length;
     const rebuyVisible = renderRebuy(view, derived.me, canStartPhase);
     el.waitingCta.hidden = rebuyVisible || !(amHost && canStartPhase);
     const hostControlsEnabled = amHost && !state.hostHandoff && isWsOpen();
@@ -2492,11 +2718,7 @@
     el.btnPauseToggle.textContent = view?.paused ? '继续牌局' : '暂停';
     el.btnPauseToggle.classList.toggle('is-paused', view?.paused === true);
     el.turnLimitSelect.value = String(turnTimeLimit(view));
-    for (const button of [el.btnStart, el.btnStartSidebar]) {
-      if (!button) continue;
-      button.textContent = view?.handId ? '再来一手' : '开始一手';
-      button.disabled = !(hostControlsEnabled && canStartPhase && eligibleCount >= 2) || view?.paused === true;
-    }
+    updateStartButtons();
     el.dealerPickerWrap.hidden = !amRoomHost();
     el.dealerSelect.disabled = !hostControlsEnabled;
 
@@ -2528,7 +2750,11 @@
     if (el.phaseLabel) el.phaseLabel.textContent = derived.phaseLabel;
     el.turnText.textContent = view?.allInRunout ? '全下摊牌 · 逐街发牌' : view?.paused ? '' : derived.turnText;
     el.pausedStatus.hidden = view?.paused !== true;
-    if (el.pot) el.pot.textContent = derived.potText;
+    const settled = view?.phase === protocol.PHASES.HAND_OVER && view.settlement;
+    const winners = settled ? logic.describeSettlementWinners(view) : [];
+    const awards = settled ? settlementAwards(view, winners) : [];
+    const animatePayout = updatePayoutHand(view, awards);
+    renderPot(view);
 
     renderBoard(view);
 
@@ -2544,21 +2770,19 @@
     state.seatCountdown = null;
     clearChildren(el.opponents);
     const count = view ? (view.config?.maxSeats || view.seats?.length || 2) : 0;
-    const leadingEquity = view?.allInRunout ? Math.max(...Object.values(view.allInEquities || {})
-      .map(({ equityPct }) => equityPct)) : null;
     for (let seatIndex = 0; seatIndex < count; seatIndex++) {
       if (seatIndex === view.viewerSeat) continue;
       const seat = view.seats?.[seatIndex];
       const slot = createEl('div', seat ? 'opponent-slot' : 'opponent-slot seat-empty');
       slot.dataset.seatIndex = seatIndex;
-      const content = seat ? renderSeatCard(seat, view, false, leadingEquity) : renderEmptySeat(view, seatIndex, choosingSeat);
+      const content = seat ? renderSeatCard(seat, view, false) : renderEmptySeat(view, seatIndex, choosingSeat);
       if (content) slot.appendChild(content);
       el.opponents.appendChild(slot);
     }
 
     clearChildren(el.mySeat);
     if (derived.me) {
-      el.mySeat.appendChild(renderSeatCard(derived.me, view, true, leadingEquity));
+      el.mySeat.appendChild(renderSeatCard(derived.me, view, true));
     }
 
     updateTurnCountdown();
@@ -2569,9 +2793,11 @@
     renderActionBar(view, derived);
     renderCoachPanel(view);
     renderSettlementAndSidebar(view, derived);
+    renderShowdownBanner(view, winners, awards);
     renderTableBadges(view);
     sync3DView(view);
     syncStageAnchors();
+    if (animatePayout) playPayoutEffects(view, awards);
   }
 
   function renderEmptySeat(view, seatIndex, choosingSeat) {
@@ -2627,7 +2853,9 @@
     const seat = view.seats[seatIndex];
     if (!seat) return;
 
+    const isMe = seatIndex === view.viewerSeat;
     state.tagModalSeatIndex = seatIndex;
+    for (const section of el.tagModal.querySelectorAll('[data-opponent-only]')) section.hidden = isMe;
     const key = playerTagKey(seat);
     const saved = state.playerTags[key] || {};
     state.tagModalSelectedTag = saved.tagId || null;
@@ -2636,7 +2864,7 @@
     if (el.tagModalAvatar) el.tagModalAvatar.textContent = av.emoji;
     if (el.tagModalTitle) el.tagModalTitle.textContent = seat.nickname || `座位 ${seat.seatIndex + 1}`;
     if (el.tagModalSub) {
-      const roleText = seat.isAI
+      const roleText = isMe ? (amRoomHost(view) ? '房主' : '玩家') : seat.isAI
         ? `AI 牌友 · ${difficultyLabel(seat.aiDifficulty) || '标准'}难度 · ${av.name}`
         : `人类玩家 · ${av.name}`;
       el.tagModalSub.textContent = roleText;
@@ -2646,7 +2874,21 @@
     if (el.tagModalStats) {
       clearChildren(el.tagModalStats);
       const formatted = logic.formatPlayerStats(seat.stats);
-      for (const item of formatted.summaryItems) {
+      const items = formatted.summaryItems.slice(0, isMe ? 3 : undefined);
+      if (isMe) {
+        const total = seat.totalBuyIn ?? view.config?.startingStack ?? seat.stack;
+        const { threeBetPct, threeBetCount, threeBetOpps } = seat.stats || {};
+        const rate = threeBetPct ?? (threeBetOpps > 0 && Number.isFinite(threeBetCount)
+          ? threeBetCount / threeBetOpps * 100 : null);
+        items.push(
+          { label: '3-Bet', value: Number.isFinite(rate) ? `${rate.toFixed(1)}%` : '—' },
+          { label: '当前筹码', value: seat.stack },
+          { label: '累计买入', value: total },
+          { label: '重买次数', value: seat.rebuyCount ?? 0 },
+          { label: '净盈亏', value: signedAmount(seat.netProfit ?? seat.stack - total) }
+        );
+      }
+      for (const item of items) {
         const box = createEl('div', 'stat-box');
         box.appendChild(createEl('span', 'stat-box-label', item.label));
         box.appendChild(createEl('span', 'stat-box-val', item.value));
@@ -2655,7 +2897,7 @@
     }
 
     // Tag picker buttons
-    if (el.tagPicker) {
+    if (el.tagPicker && !isMe) {
       clearChildren(el.tagPicker);
       for (const tagDef of PLAYER_TAG_LIST) {
         const btn = createEl(
@@ -2681,12 +2923,15 @@
 
     if (el.tagModal) {
       el.tagModal.hidden = false;
+      el.tagModalClose.focus();
     }
   }
 
   function closeTagModal() {
+    const restoreFocus = state.tagModalSeatIndex != null && state.tagModalSeatIndex === state.view?.viewerSeat;
     state.tagModalSeatIndex = null;
     if (el.tagModal) el.tagModal.hidden = true;
+    if (restoreFocus) el.mySeat.querySelector('.my-plaque')?.focus();
   }
 
   function saveTagModal(clearAll) {
@@ -2696,7 +2941,7 @@
       return;
     }
     const seat = view.seats[state.tagModalSeatIndex];
-    if (!seat) {
+    if (!seat || seat.seatIndex === view.viewerSeat) {
       closeTagModal();
       return;
     }
@@ -2742,7 +2987,8 @@
   }
 
   function requestStartHand() {
-    if (state.mode !== 'online' || state.view?.paused || !amRoomHost() || state.hostHandoff || !isWsOpen()) return;
+    if (state.mode !== 'online' || state.view?.paused || !amRoomHost() || state.hostHandoff ||
+        !isWsOpen() || !betweenHands(state.view) || nextHandWaitMs(state.view) > 0) return;
     sendWs({ type: protocol.CLIENT_MSG.START_HAND });
   }
 
@@ -3015,6 +3261,7 @@
         }
         case protocol.SERVER_MSG.STATE: {
           state.pending = false;
+          playTableAudio(state.view, msg.view);
           playFoldEffects(state.view, msg.view);
           state.view = msg.view;
           state.isHost = Boolean(state.view?.seats?.[state.view.viewerSeat]?.isHost);
@@ -3328,6 +3575,8 @@
     state.coachView = undefined;
     state.coachTargetDetails.clear();
     state.lastTurnKey = null;
+    clearTimeout(state.nextHandTimer);
+    updatePayoutHand(null, []);
     renderShowdownBanner(null);
     setJoinStatus('');
     setLobbyError('');
@@ -3377,6 +3626,11 @@
   bindRaiseControls();
   bindAiSettings();
   el.btnCoachToggle.addEventListener('click', () => setCoachOpen(!state.coachOpen));
+  el.btnAudioToggle.addEventListener('click', () => {
+    window.HoldLabAudio?.toggleMute?.();
+    updateAudioToggle();
+  });
+  updateAudioToggle();
 
   if (el.formAi) el.formAi.addEventListener('submit', handleAiQuickStart);
   if (el.formCreate) el.formCreate.addEventListener('submit', handleCreateSubmit);
@@ -3425,10 +3679,7 @@
       if (!amRoomHost() || state.hostHandoff || !isWsOpen()) return;
       const dealerAvatar = el.dealerSelect.value;
       set3DDealer(dealerAvatar);
-      if (!el.dealerSpeech.hidden) {
-        renderDealerSpeech(logic.describeSettlementWinners(state.view));
-        syncStageAnchors();
-      }
+      if (!el.dealerSpeech.hidden) syncStageAnchors();
       sendWs({ type: MSG_SET_DEALER, dealerAvatar });
       const dl = DEALER_MAP.get(dealerAvatar);
       showToast(`已切换荷官：${dl ? dl.name : '荷官'}`);
