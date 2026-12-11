@@ -263,12 +263,16 @@ function registerIpc() {
   ipcMain.handle('holdlab:p2p-status', () => easyTierManager.getStatus());
   ipcMain.handle('holdlab:get-app-version', () => app.getVersion());
   ipcMain.handle('holdlab:check-update', () => getUpdateService().checkForUpdates());
-  ipcMain.handle('holdlab:download-update', (_e, opts) => getUpdateService().downloadUpdate({
-    ...opts,
-    onProgress: (progress) => sendToRenderer('holdlab:update-progress', progress)
+  ipcMain.handle('holdlab:download-update', ({ sender }, opts) => getUpdateService().downloadUpdate({
+    downloadUrl: opts?.downloadUrl,
+    fileName: opts?.fileName,
+    onProgress(progress) {
+      if (!sender.isDestroyed()) sender.send('holdlab:update-progress', progress);
+    }
   }));
   ipcMain.handle('holdlab:install-update', async (_e, filePath) => {
     const result = await getUpdateService().installUpdate(filePath);
+    // Let the IPC reply reach the renderer before the updater takes over.
     if (result.ok) setTimeout(() => app.quit(), 400);
     return result;
   });
