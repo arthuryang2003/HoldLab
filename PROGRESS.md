@@ -2,10 +2,15 @@
 
 更新于 2026-12-12。项目启动说明见 [README.md](README.md)，产品需求见 [PROJECT.md](PROJECT.md)，技术架构见 [ARCHITECTURE.md](ARCHITECTURE.md)。
 
-## 当前进度（v0.31.0）
+## 当前进度（v0.32.0 · 本地待确认，未发布 Release）
 
-已完成 **v0.31.0** 两排紧凑对手名牌、结算提示去重（顶部大横幅仅四条/同花顺显示）、与下注框同尺寸的结算飞行金额胶囊、3D 人物直接砸番茄/送玫瑰互动反应动画、翻页发牌与清脆陶瓷筹码音效及 142 项自动化测试、Electron 冒烟测试、Windows 安装包与便携版构建，并同步推送至 GitHub（`arthuryang2003/HoldLab`）：
+已完成 **v0.32.0** 筹码起飞荷官底池即刻归零、联机实时网络延迟显示、AI 隐藏行为风格与概率化正 EV 决策、玩家标签与 AI 风格统一及整体界面视觉比例美化（148 项自动化测试与 Electron 冒烟测试全部通过，待用户实机确认后再发布 GitHub Release）：
 
+- **v0.32.0（筹码起飞底池即刻清零、联机实时延迟显示、AI 隐藏行为风格与概率化正 EV 决策、行为标签统一、整体界面比例美化）**：
+  - **筹码开始移动即清空荷官底池**（`src/client/scene3d.js`, `src/client/app.js`）：结算筹码飞离荷官面前的瞬间，3D 中央底池筹码堆与 2D `#pot-display` 数字立刻归零为 `0`，不再等飞行结束才清空。
+  - **联机实时网络延迟（Ping ms）**（`src/shared/protocol.js`, `src/server/roomServer.js`, `src/client/index.html`, `src/client/app.js`, `src/client/styles.css`）：新增 `PING`/`PONG` 心跳协议，牌桌顶栏每 3 秒实时展示绿/黄/红状态圆点与毫秒级 RTT 延迟。
+  - **AI 隐藏行为风格 + 概率化混合策略 + 难度正 EV 权衡**（`src/engine/ai.js`, `src/engine/game.js`, `src/server/roomServer.js`, `tests/v032-ai-ping.test.js`）：添加 AI 时自动随机分配 6 种隐藏行为风格（紧凶 `tag`、松凶 `lag`、紧弱 `nit`、跟注站 `calling_station`、激进疯鱼 `maniac`、平衡 `balanced`）并随快照持久化；采用近似 EV + 性格偏好 + Softmax 概率化抽样，越高级的 AI 越偏向正 EV 决策；玩家打标列表 `PLAYER_TAGS` 同步统一为这 6 种行为标签。
+  - **整体界面协调性美化**（`src/client/styles.css`, `src/client/app.js`）：统一顶栏控件高度、阶段提示、对手两排名牌、底部三大块（策略按钮 / 底牌与名牌 / 操作栏）及底池/下注/飞行框的尺寸比例与视觉重量，在默认窗口与全屏下更和谐。
 - **v0.31.0（两排紧凑对手名牌、顶部大横幅仅限四条/同花顺、小巧结算飞行框、3D 人物直接砸番茄/送花娇羞互动）**：
   - **两排紧凑对手名牌**（`src/client/app.js`, `src/client/styles.css`）：对手名牌重排为左侧头像 + 右侧两排（上排昵称与位置/行动徽章，下排筹码、标签、离线/倒计时），显著收窄横向宽度，6–8 人桌更清爽。
   - **去重结算恭喜提示**（`src/client/app.js`）：保留荷官上方的赢池播报（自动淡出），顶部大横幅 `#showdown-banner` 改为仅在获胜牌型为「四条」、「同花顺」或「皇家同花顺」时才显示。

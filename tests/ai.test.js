@@ -122,7 +122,7 @@ test('protocol: exports AVATARS, DEALER_AVATARS, AI_DIFFICULTIES, PLAYER_TAGS, S
   assert.equal(AI_DIFFICULTIES.length, 3);
   assert.deepEqual(AI_DIFFICULTIES.map((d) => d.id), ['beginner', 'standard', 'advanced']);
   assert.equal(PLAYER_TAGS.length, 6);
-  assert.deepEqual(PLAYER_TAGS.map((t) => t.id), ['tag', 'lag', 'station', 'rock', 'maniac', 'fish']);
+  assert.deepEqual(PLAYER_TAGS.map((t) => t.id), ['tag', 'lag', 'nit', 'calling_station', 'maniac', 'balanced']);
   assert.equal(CLIENT_MSG.SET_DEALER, 'set_dealer');
 });
 
