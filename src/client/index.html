@@ -221,6 +221,9 @@
           <select id="my-avatar-select"></select>
         </label>
 
+        <button type="button" class="btn small ghost" id="btn-audio-toggle" aria-label="静音" aria-pressed="false">
+          <span aria-hidden="true">🔊</span><span>音效</span>
+        </button>
         <button type="button" class="btn small ghost" id="btn-coach-toggle" aria-controls="coach-panel" aria-pressed="false">策略推荐：关</button>
         <button type="button" class="btn small ghost" id="btn-toggle-sidebar" title="展开/收起房间信息与行动记录">牌局面板</button>
         <button type="button" class="btn small ghost" id="btn-leave">返回大厅</button>
@@ -245,10 +248,11 @@
           <div id="seat-pick-banner" class="seat-pick-banner" role="status" hidden>请选择一个空位入座</div>
         </div>
         <div id="board" class="board"></div>
-        <div id="pot" class="pot">底池 0</div>
+        <div id="pot-display" class="pot" aria-label="已收筹码">0</div>
 
         <div id="showdown-banner" class="showdown-banner" role="status" aria-label="本手结果" hidden></div>
-        <div id="dealer-speech" class="dealer-speech" hidden></div>
+        <div id="dealer-toast" class="dealer-speech" hidden></div>
+        <div id="payout-effects" class="payout-effects" aria-hidden="true"></div>
 
         <div id="waiting-cta" class="waiting-cta" hidden>
           <button type="button" class="btn champagne big" id="btn-start">开始一手</button>
@@ -344,17 +348,17 @@
         <div id="tag-modal-stats" class="stats-grid"></div>
       </div>
 
-      <div class="modal-section">
+      <div class="modal-section" data-opponent-only>
         <div class="modal-section-title">打牌风格标签</div>
         <div id="tag-picker" class="tag-picker"></div>
       </div>
 
-      <div class="modal-section">
+      <div class="modal-section" data-opponent-only>
         <label class="modal-section-title" for="tag-note-input">自定义备注（自动保存到本地）</label>
         <textarea id="tag-note-input" class="tag-note-input" rows="3" maxlength="120" placeholder="例如：翻前爱3bet、河牌面对重注容易弃牌…"></textarea>
       </div>
 
-      <div class="modal-actions">
+      <div class="modal-actions" data-opponent-only>
         <button type="button" class="btn ghost" id="btn-tag-clear">清除标签</button>
         <span class="spacer"></span>
         <button type="button" class="btn ghost" id="btn-tag-cancel">取消</button>
@@ -449,6 +453,7 @@
 
   <script src="../shared/protocol.js"></script>
   <script src="clientLogic.js"></script>
+  <script src="audio.js"></script>
   <script type="module" src="scene3d.js"></script>
   <script src="app.js"></script>
 </body>
