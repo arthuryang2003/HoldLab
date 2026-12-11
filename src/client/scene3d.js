@@ -2993,7 +2993,6 @@ function createSceneController() {
     const ordered = [...batches.values()].sort((a, b) =>
       Number(b.potType === 'main') - Number(a.potType === 'main'));
     ordered.forEach(({ recipients }, batchIndex) => {
-      const paid = recipients.reduce((sum, entry) => sum + entry.amount, 0);
       recipients.forEach(({ rec, amount }, index) => {
         const target = rec.stackChipsGroup.getWorldPosition(new THREE.Vector3());
         const origin = DEALER_POT_POS.clone();
@@ -3004,8 +3003,8 @@ function createSceneController() {
           scale: STACK_CHIP_SCALE,
           delay: batchIndex * POT_PAYOUT_STAGGER,
           onLaunch: index === 0 ? () => {
-            if (prevSnapshot?.handId === handId) {
-              potTarget = batchIndex === ordered.length - 1 ? 0 : Math.max(0, potTarget - paid);
+            if (batchIndex === 0 && prevSnapshot?.handId === handId) {
+              potTarget = 0;
               refreshPotChips();
             }
             window.HoldLabAudio?.playChipCollect?.();
