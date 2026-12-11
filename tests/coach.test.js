@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { performance } = require('node:perf_hooks');
 const { analyzeSeatView } = require('../src/engine/coach');
-const { analyzeHandOdds } = require('../src/engine/handOdds');
+const { CAT, analyzeHandOdds, evaluateCategory } = require('../src/engine/handOdds');
 const preflopOddsTable = require('../src/engine/preflopOddsTable.json');
 const { PokerEngine } = require('../src/engine/game');
 const { stackedDeck } = require('../src/engine/deck');
@@ -141,6 +141,39 @@ test('preflop table counts two pair only for distinct hole ranks that both pair'
   }
   assert.equal(analyzeHandOdds(['Ks', 'Kh']).some((entry) => entry.id === 'two_pair'), false);
   assert.equal(preflopOddsTable.hands.KQo.flop.two_pair, 3 * 3 * 44);
+});
+
+test('preflop one-pair odds rise from flop to river for every unpaired starting hand', () => {
+  const ranks = 'AKQJT98765432';
+  let handsChecked = 0;
+  for (const [index, first] of [...ranks].entries()) {
+    for (const second of ranks.slice(index)) {
+      const suits = first === second ? ['h'] : ['h', 's'];
+      for (const suit of suits) {
+        const holes = [`${first}s`, `${second}${suit}`];
+        const pair = analyzeHandOdds(holes).find((entry) => entry.id === 'one_pair');
+        assert.ok(pair, holes.join(' '));
+        if (first !== second) {
+          assert.ok(pair.riverPct > pair.nextStreetPct, holes.join(' '));
+        }
+        handsChecked++;
+      }
+    }
+  }
+  assert.equal(handsChecked, 169);
+
+  const offsuitEightSix = analyzeHandOdds(['6s', '8h']).find((entry) => entry.id === 'one_pair');
+  assert.ok(offsuitEightSix.riverPct > offsuitEightSix.nextStreetPct);
+  assert.equal(offsuitEightSix.riverHits, 89866);
+});
+
+test('preflop evaluation can count a pair on an offsuit river that otherwise makes a flush', () => {
+  const sixOfSpades = 4 * 4;
+  const eightOfHearts = 6 * 4 + 1;
+  const board = [0, 4, 28, 48, 6 * 4 + 2]; // 2s 3s 9s As 8d
+
+  assert.equal(evaluateCategory(sixOfSpades, eightOfHearts, ...board), CAT.FLUSH);
+  assert.equal(evaluateCategory(sixOfSpades, eightOfHearts, ...board, false), CAT.ONE_PAIR);
 });
 
 test('翻牌和转牌实时计算听牌、去重补牌与全牌型成牌概率', () => {

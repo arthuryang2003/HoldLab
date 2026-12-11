@@ -1070,46 +1070,20 @@ input[type="range"] {
   color: var(--gold-deep);
 }
 
-.seat-bet-pill {
-  padding: 0 6px;
+.table-action-badge.seat-bet-pill,
+#pot-display {
+  padding: 4px 11px;
   border-radius: var(--radius-pill);
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  color: var(--hud-text);
-  font-size: 11px;
-  font-weight: 800;
+  background: rgba(14, 18, 28, 0.78);
+  backdrop-filter: blur(6px);
+  border: 1.5px solid rgba(244, 211, 128, 0.55);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.42);
+  color: #fff6dc;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.2px;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
-}
-
-.seat-bet-pill.is-bet {
-  background: var(--gold-soft);
-  border-color: var(--gold-border);
-  color: var(--gold-bright);
-}
-
-.seat-bet-pill.is-call {
-  background: var(--jade-soft);
-  border-color: rgba(85, 190, 153, 0.44);
-  color: #a5e8cf;
-}
-
-.seat-bet-pill.is-blind {
-  background: rgba(218, 202, 167, 0.13);
-  border-color: rgba(218, 202, 167, 0.37);
-  color: #e6d9bb;
-}
-
-.seat-bet-pill.is-raise {
-  background: linear-gradient(150deg, #94352e, #582322);
-  border-color: #e6a661;
-  color: #fff1c7;
-}
-
-.seat-bet-pill.is-allin {
-  background: linear-gradient(145deg, #fff2a5, #efb644);
-  border-color: #fff3bb;
-  color: #491e12;
-  box-shadow: 0 0 9px rgba(255, 209, 84, 0.48);
 }
 
 .seat-meta-row {
@@ -1520,17 +1494,6 @@ input[type="range"] {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 5px 14px;
-  border-radius: var(--radius-pill);
-  background: rgba(20, 16, 12, 0.94);
-  border: 1px solid var(--gold);
-  color: var(--gold-bright);
-  font-size: 15px;
-  font-weight: 900;
-  letter-spacing: 0.03em;
-  font-variant-numeric: tabular-nums;
-  box-shadow: 0 4px 16px rgba(18, 10, 30, 0.45);
-  white-space: nowrap;
   pointer-events: none;
 }
 
@@ -1613,7 +1576,7 @@ input[type="range"] {
   font-variant-numeric: tabular-nums;
 }
 
-.my-plaque :is(.tag, .seat-rebuy-badge, .seat-bet-pill, .seat-status-tag, .seat-equity-badge) {
+.my-plaque :is(.tag, .seat-rebuy-badge, .seat-status-tag, .seat-equity-badge) {
   font-size: 13.5px;
 }
 
@@ -1903,58 +1866,49 @@ input[type="range"] {
 }
 
 .payout-chip {
-  padding: 3px 9px;
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  padding: 0.23em 0.6em;
   border: 1px solid #ffe3a1;
   border-radius: var(--radius-pill);
   background: #302313;
   color: #ffe8a9;
-  box-shadow: 0 2px 12px rgba(244, 191, 87, 0.35);
-  font-size: calc(13px * var(--stage-scale, 1));
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.55), 0 0 12px rgba(244, 191, 87, 0.4);
+  font-size: calc(19px * var(--stage-scale, 1));
   font-weight: 900;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
-}
-
-.payout-chip.is-flying {
-  position: absolute;
   translate: -50% -50%;
-  animation: payoutFlight 580ms cubic-bezier(0.24, 0.65, 0.34, 1) both;
+  animation:
+    payoutFlight var(--flight-duration) ease-in-out var(--flight-delay) both,
+    payoutFade var(--fade-duration) ease-out calc(var(--flight-delay) + var(--flight-duration) + var(--arrival-hold)) forwards;
 }
 
-.payout-arrival {
-  position: absolute;
-  display: grid;
-  justify-items: center;
-  gap: 3px;
-  width: max-content;
-  translate: -50% -100%;
-  animation: payoutArrival 1700ms ease-out both;
+.payout-chip::before {
+  content: '';
+  width: 0.85em;
+  height: 0.85em;
+  border: 0.12em dashed #fff2bb;
+  border-radius: 50%;
+  background: radial-gradient(circle, #ba741b 38%, #ffe18a 42%, #d89832 56%);
+  box-shadow: 0 0 0 1px #d89832;
 }
 
 @keyframes payoutFlight {
-  0% { opacity: 0; transform: scale(0.82); }
-  15% { opacity: 1; }
-  85% { opacity: 1; }
-  100% { opacity: 0; transform: translate(var(--flight-x), var(--flight-y)); }
+  0% { visibility: hidden; transform: translate(0, 0); }
+  100% { visibility: visible; transform: translate(var(--flight-x), var(--flight-y)); }
 }
 
-@keyframes payoutArrival {
-  0% { opacity: 0; transform: translateY(5px) scale(0.92); }
-  12%, 75% { opacity: 1; transform: none; }
-  100% { opacity: 0; transform: translateY(-6px); }
+@keyframes payoutFade {
+  from { opacity: 1; }
+  to { opacity: 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .payout-chip.is-flying {
-    display: none;
-  }
-
-  .payout-arrival {
-    animation-name: payoutFade;
-  }
-
-  @keyframes payoutFade {
-    0%, 100% { opacity: 0; }
-    12%, 75% { opacity: 1; }
+  .payout-chip {
+    animation-timing-function: step-end, ease-out;
   }
 }
 
@@ -2475,6 +2429,17 @@ input[type="range"] {
   margin: 0;
   color: var(--gold-bright);
   font-size: 14px;
+}
+
+.coach-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+#btn-coach-close {
+  color: var(--gold-bright);
 }
 
 #coach-content {
