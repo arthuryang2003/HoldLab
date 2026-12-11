@@ -8,45 +8,48 @@ const RANK_ORDER = '23456789TJQKA';
 
 const DIFFICULTY_PROFILES = Object.freeze({
   beginner: Object.freeze({
-    noise: 0.14,
-    potOddsFactor: 0.65,
-    foldThreshold: 0.24,
-    betThreshold: 0.62,
-    raiseThreshold: 0.78,
-    bluffRate: 0.03,
-    semiBluffRate: 0.05,
-    positionBonus: 0.0,
-    betPotMult: 0.45,
-    raisePotMult: 0.5,
-    preflopOpenMult: 2.2
+    evWeight: 0.8, contextWeight: 0.55, temperature: 0.17, noise: 0.08, personaWeight: 1.4, callBias: 0.29, aggressionBias: -0.08
   }),
   standard: Object.freeze({
-    noise: 0.06,
-    potOddsFactor: 1.15,
-    foldThreshold: 0.36,
-    betThreshold: 0.54,
-    raiseThreshold: 0.70,
-    bluffRate: 0.08,
-    semiBluffRate: 0.16,
-    positionBonus: 0.03,
-    betPotMult: 0.6,
-    raisePotMult: 0.7,
-    preflopOpenMult: 2.6
+    evWeight: 1, contextWeight: 0.8, temperature: 0.075, noise: 0.035, personaWeight: 1, callBias: 0.025, aggressionBias: 0
   }),
   advanced: Object.freeze({
-    noise: 0.03,
-    potOddsFactor: 1.05,
-    foldThreshold: 0.42,
-    betThreshold: 0.48,
-    raiseThreshold: 0.63,
-    bluffRate: 0.14,
-    semiBluffRate: 0.28,
-    positionBonus: 0.06,
-    betPotMult: 0.72,
-    raisePotMult: 0.85,
-    preflopOpenMult: 3.0
+    evWeight: 1.2, contextWeight: 1, temperature: 0.026, noise: 0.01, personaWeight: 0.45, callBias: 0, aggressionBias: 0
   })
 });
+
+const AI_PERSONAS = Object.freeze({
+  tag: Object.freeze({
+    fold: 0.045, call: -0.055, aggression: 0.06, largeBet: 0.015, selectivity: 0.13,
+    cBet: 0.06, barrel: 0.035, bluff: -0.025, semiBluff: 0.045
+  }),
+  lag: Object.freeze({
+    fold: -0.04, call: 0.025, aggression: 0.095, largeBet: 0.035, selectivity: 0.015,
+    cBet: 0.075, barrel: 0.065, bluff: 0.04, semiBluff: 0.07
+  }),
+  nit: Object.freeze({
+    fold: 0.095, call: -0.065, aggression: -0.055, largeBet: -0.04, selectivity: 0.23,
+    cBet: -0.03, barrel: -0.07, bluff: -0.07, semiBluff: -0.025
+  }),
+  calling_station: Object.freeze({
+    fold: -0.095, call: 0.14, aggression: -0.065, largeBet: -0.025, selectivity: 0.02,
+    cBet: -0.055, barrel: -0.065, bluff: -0.09, semiBluff: -0.04
+  }),
+  maniac: Object.freeze({
+    fold: -0.065, call: -0.02, aggression: 0.185, largeBet: 0.11, selectivity: -0.1,
+    cBet: 0.09, barrel: 0.11, bluff: 0.12, semiBluff: 0.09
+  }),
+  balanced: Object.freeze({
+    fold: 0, call: 0, aggression: 0, largeBet: 0, selectivity: 0.07,
+    cBet: 0.025, barrel: 0.015, bluff: 0, semiBluff: 0.025
+  })
+});
+const PERSONA_IDS = Object.keys(AI_PERSONAS);
+
+function resolveAiPersona(aiPersona, rng = Math.random) {
+  if (typeof aiPersona === 'string' && Object.hasOwn(AI_PERSONAS, aiPersona)) return aiPersona;
+  return PERSONA_IDS[clamp(Math.floor(rng() * PERSONA_IDS.length), 0, PERSONA_IDS.length - 1)];
+}
 
 function rankValue(card) {
   if (typeof card !== 'string' || card.length < 1) return 2;
@@ -257,181 +260,186 @@ function isLatePosition(seatView) {
   return false;
 }
 
-function countLiveOpponents(seatView) {
-  const seats = Array.isArray(seatView.seats) ? seatView.seats : [];
-  let count = 0;
-  for (const s of seats) {
-    if (s && s.seatIndex !== seatView.viewerSeat && !s.folded && s.hasCards) {
-      count += 1;
-    }
-  }
-  return Math.max(1, count);
-}
-
 function clampTarget(rawTarget, legal) {
   const minT = legal.minTargetStreetBet;
   const maxT = legal.maxTargetStreetBet;
   const unit = Math.max(1, Number(legal.betUnit) || 1);
   const clamped = Math.max(minT, Math.min(maxT, Math.round(rawTarget)));
   if (clamped >= maxT) return maxT;
-  const snapped = Math.round(clamped / unit) * unit;
+  const snapped = Math.min(maxT, Math.round(clamped / unit) * unit);
   if (snapped >= minT && snapped <= maxT) return snapped;
   const ceilSnapped = Math.ceil(minT / unit) * unit;
   return ceilSnapped <= maxT ? ceilSnapped : maxT;
 }
 
-/**
- * Guarantees the returned action is 100% legal with respect to `legalActions`.
- */
-function sanitizeAction(decision, legal) {
-  if (!legal) return { actionType: ACTION_TYPES.FOLD };
-  const type = decision && decision.actionType;
+function buildCandidates(legal, currentBet, pot, isPreflop, bigBlind) {
+  const candidates = [];
+  if (legal.canFold) candidates.push({ actionType: ACTION_TYPES.FOLD });
+  if (legal.canCheck) candidates.push({ actionType: ACTION_TYPES.CHECK });
+  if (legal.canCall) candidates.push({ actionType: ACTION_TYPES.CALL });
 
-  if (type === ACTION_TYPES.CHECK && legal.canCheck) {
-    return { actionType: ACTION_TYPES.CHECK };
+  for (const actionType of [ACTION_TYPES.BET, ACTION_TYPES.RAISE]) {
+    const raising = actionType === ACTION_TYPES.RAISE;
+    if (raising ? !legal.canRaise : !legal.canBet) continue;
+    const base = raising ? currentBet : legal.myStreetBet;
+    const sizingPot = pot + (raising ? legal.callAmount : 0);
+    const targets = [
+      legal.minTargetStreetBet,
+      base + 0.33 * sizingPot,
+      base + 0.65 * sizingPot,
+      base + sizingPot,
+      legal.maxTargetStreetBet
+    ];
+    if (isPreflop && raising && currentBet <= bigBlind) {
+      targets.push(bigBlind * 2.5, bigBlind * 3.5);
+    }
+    const legalTargets = new Set(targets.map((target) => clampTarget(target, legal)));
+    for (const targetStreetBet of legalTargets) candidates.push({ actionType, targetStreetBet });
   }
-  if (type === ACTION_TYPES.CALL && legal.canCall) {
-    return { actionType: ACTION_TYPES.CALL };
+  return candidates;
+}
+
+function estimateEquity(seatView, holeCards, opponentCount, isPreflop, price) {
+  const board = seatView.board || [];
+  const hand = isPreflop || !holeCards || holeCards.length < 2
+    ? { effective: scorePreflop(holeCards), drawBonus: 0 }
+    : scorePostflop(holeCards, board);
+  const headsUpEquity = isPreflop ? 0.29 + hand.effective * 0.57 : 1.23 * hand.effective - 0.09;
+  // Facing a bet reduces equity against the opponent's stronger range.
+  const pressuredEquity = headsUpEquity - Math.min(0.21, 0.44 * price);
+  const equity = clamp(pressuredEquity, 0.025, 0.99) ** (1 + 0.28 * (opponentCount - 1));
+  return { equity, drawBonus: hand.drawBonus, madeStrength: hand.madeStrength ?? hand.effective };
+}
+
+function scoreAction(candidate, context, profile, persona) {
+  const { actionType, targetStreetBet } = candidate;
+  const { legal, equity, drawBonus, madeStrength, inPosition, opponents, pot, currentBet, stackToPot, realizedEquity, price, isPreflop, cBet, barrel } = context;
+  const { evWeight, personaWeight } = profile;
+  const selectivity = isPreflop
+    ? persona.selectivity * Math.max(0, (inPosition ? 0.58 : 0.68) - madeStrength) * 2
+    : 0;
+  if (actionType === ACTION_TYPES.FOLD) {
+    // Folding has zero incremental EV. Discourage giving up when a free check is legal.
+    return (legal.canCheck ? -0.85 : 0) + persona.fold * personaWeight;
   }
-  if (type === ACTION_TYPES.BET && legal.canBet) {
-    return {
-      actionType: ACTION_TYPES.BET,
-      targetStreetBet: clampTarget(decision.targetStreetBet ?? legal.minTargetStreetBet, legal)
-    };
-  }
-  if (type === ACTION_TYPES.RAISE && legal.canRaise) {
-    return {
-      actionType: ACTION_TYPES.RAISE,
-      targetStreetBet: clampTarget(decision.targetStreetBet ?? legal.minTargetStreetBet, legal)
-    };
-  }
-  if (type === ACTION_TYPES.FOLD && legal.canFold) {
-    return { actionType: ACTION_TYPES.FOLD };
+  if (actionType === ACTION_TYPES.CHECK) return evWeight * realizedEquity;
+  if (actionType === ACTION_TYPES.CALL) {
+    const impliedOdds = drawBonus * 0.3 * profile.contextWeight * Math.min(1, stackToPot / 4);
+    const ev = (realizedEquity + impliedOdds - price) * (1 + legal.callAmount / pot);
+    return evWeight * ev + (persona.call - selectivity) * personaWeight + profile.callBias;
   }
 
-  // Safe fallback chain
-  if (legal.canCheck) return { actionType: ACTION_TYPES.CHECK };
-  if (legal.canCall) return { actionType: ACTION_TYPES.CALL };
-  return { actionType: ACTION_TYPES.FOLD };
+  const cost = targetStreetBet - legal.myStreetBet;
+  const extraPressure = Math.max(0, targetStreetBet - currentBet) / pot;
+  let allFold = 1;
+  let expectedMatch = 0;
+  let contestableCost = 0;
+  for (const opponent of opponents) {
+    const stack = opponent.stack ?? legal.myStack;
+    const invested = opponent.streetBet ?? currentBet;
+    const match = Math.min(stack, Math.max(0, targetStreetBet - invested));
+    contestableCost = Math.max(contestableCost, invested + stack - legal.myStreetBet);
+    if (opponent.allIn || match === 0) {
+      allFold = 0;
+      continue;
+    }
+    const foldChance = clamp(0.10 + 0.32 * (match / (pot + match)) + (inPosition ? 0.035 : 0), 0, 0.62);
+    allFold *= foldChance;
+    expectedMatch += match * (1 - foldChance);
+  }
+  // Larger sizings are called by stronger hands.
+  const sizePressure = extraPressure / (1 + extraPressure);
+  const calledEquity = clamp(equity - (0.055 + 0.3 * sizePressure) * (1 - 0.6 * equity), 0.015, 0.99);
+  const matchedCost = Math.min(cost, contestableCost);
+  const continueChance = 1 - allFold;
+  const grossReturn = calledEquity * (continueChance * (pot + matchedCost) + expectedMatch);
+  const ev = allFold + (grossReturn - continueChance * matchedCost) / pot;
+  let aggressionBias = persona.aggression + persona.largeBet * sizePressure - selectivity;
+  if (!isPreflop && madeStrength < 0.5) {
+    aggressionBias += drawBonus >= 0.08 ? persona.semiBluff : persona.bluff;
+  }
+  if (actionType === ACTION_TYPES.BET) {
+    if (cBet) aggressionBias += persona.cBet;
+    if (barrel) aggressionBias += persona.barrel;
+  }
+  return evWeight * ev + aggressionBias * personaWeight + profile.aggressionBias;
 }
 
 /**
- * Chooses a legal poker action for an AI seat using ONLY that seat's visible SeatView.
- *
- * @param {object} seatView - Result of PokerEngine.getSeatView(aiSeat)
- * @param {object} [options]
- * @param {string} [options.difficulty] - 'beginner' | 'standard' | 'advanced'
- * @param {function} [options.rng] - () => number in [0, 1)
- * @returns {{ actionType: string, targetStreetBet?: number }}
+ * Chooses a legal action using the acting seat's visible cards and public table state.
+ * The optional aiPersona is supplied by the room. rng provides values in [0, 1).
  */
 function chooseAiAction(seatView, options = {}) {
   const legal = seatView && seatView.legalActions;
   if (!legal) return { actionType: ACTION_TYPES.FOLD };
 
-  const mySeat = Array.isArray(seatView.seats) ? seatView.seats[seatView.viewerSeat] : null;
-  const diffKey = options.difficulty || (mySeat && mySeat.aiDifficulty) || 'standard';
-  const profile = DIFFICULTY_PROFILES[diffKey] || DIFFICULTY_PROFILES.standard;
+  const seats = seatView.seats || [];
+  const mySeat = seats.find((seat) => seat && seat.seatIndex === seatView.viewerSeat);
+  const difficulty = options.difficulty || mySeat?.aiDifficulty;
+  const profile = Object.hasOwn(DIFFICULTY_PROFILES, difficulty) ? DIFFICULTY_PROFILES[difficulty] : DIFFICULTY_PROFILES.standard;
+  const persona = Object.hasOwn(AI_PERSONAS, options.aiPersona) ? AI_PERSONAS[options.aiPersona] : AI_PERSONAS.balanced;
   const rng = typeof options.rng === 'function' ? options.rng : Math.random;
+  const bigBlind = seatView.config?.bigBlind || protocol.DEFAULT_CONFIG.bigBlind;
+  const boardSize = (seatView.board || []).length;
+  const isPreflop = seatView.phase === PHASES.PREFLOP || boardSize < 3;
+  const pot = seatView.pot > 0 ? seatView.pot : bigBlind;
+  const currentBet = seatView.currentBet || 0;
+  const callAmount = legal.callAmount || 0;
+  const price = callAmount / (pot + callAmount);
+  const liveOpponents = seats.filter((seat) =>
+    seat && seat.seatIndex !== seatView.viewerSeat && !seat.folded && seat.hasCards
+  );
+  const opponents = liveOpponents.length ? liveOpponents : [{}];
+  const cover = Math.max(...opponents.map((opponent) => opponent.stack ?? legal.myStack));
+  const stackToPot = Math.min(legal.myStack, cover) / pot;
+  const hand = estimateEquity(seatView, mySeat?.holeCards, opponents.length, isPreflop, price);
+  const equity = clamp(hand.equity + (2 * rng() - 1) * profile.noise, 0.01, 0.99);
+  const inPosition = isLatePosition(seatView);
+  const actions = seatView.handActions || [];
+  const preflopRaiser = actions.findLast((action) =>
+    action.street === PHASES.PREFLOP && action.actionType === ACTION_TYPES.RAISE
+  );
+  const flopOpener = actions.find((action) =>
+    action.street === PHASES.FLOP && action.actionType === ACTION_TYPES.BET
+  );
+  const flopReraise = actions.some((action) =>
+    action.street === PHASES.FLOP && action.actionType === ACTION_TYPES.RAISE
+  );
+  const wasPreflopRaiser = preflopRaiser?.seatIndex === seatView.viewerSeat;
+  const cBet = wasPreflopRaiser && seatView.phase === PHASES.FLOP && !flopOpener;
+  const barrel = wasPreflopRaiser && seatView.phase === PHASES.TURN &&
+    flopOpener?.seatIndex === seatView.viewerSeat && !flopReraise;
+  const futureBetting = boardSize < 5 && legal.myStack > callAmount && cover > 0;
+  const positionPenalty = (inPosition ? 0.13 : 0.23) * profile.contextWeight;
+  const realization = futureBetting ? 1 - Math.min(1, stackToPot / 4) * positionPenalty : 1;
+  const context = { legal, equity, drawBonus: hand.drawBonus, madeStrength: hand.madeStrength, inPosition, opponents, pot, currentBet, stackToPot, realizedEquity: equity * realization, price, isPreflop, cBet, barrel };
+  const candidates = buildCandidates(legal, currentBet, pot, isPreflop, bigBlind);
+  if (!candidates.length) return { actionType: ACTION_TYPES.FOLD };
 
-  const holeCards = mySeat && Array.isArray(mySeat.holeCards) ? mySeat.holeCards : null;
-  const board = Array.isArray(seatView.board) ? seatView.board : [];
-  const pot = Math.max(0, Number(seatView.pot) || 0);
-  const currentBet = Math.max(0, Number(seatView.currentBet) || 0);
-  const bigBlind = (seatView.config && seatView.config.bigBlind) || protocol.DEFAULT_CONFIG.bigBlind;
-  const isPreflop = seatView.phase === PHASES.PREFLOP || board.length < 3;
-
-  let baseStrength;
-  let hasStrongDraw = false;
-  if (isPreflop || !holeCards || holeCards.length < 2) {
-    baseStrength = scorePreflop(holeCards);
-  } else {
-    const post = scorePostflop(holeCards, board);
-    baseStrength = post.effective;
-    hasStrongDraw = post.hasStrongDraw;
+  const counts = new Map();
+  for (const { actionType } of candidates) counts.set(actionType, (counts.get(actionType) || 0) + 1);
+  const scores = candidates.map((candidate) =>
+    scoreAction(candidate, context, profile, persona)
+  );
+  const best = Math.max(...scores);
+  // Divide by the number of sizings so adding similar candidates does not inflate aggression.
+  const weights = scores.map((score, index) =>
+    Math.exp((score - best) / profile.temperature) / counts.get(candidates[index].actionType)
+  );
+  let roll = rng() * weights.reduce((total, weight) => total + weight, 0);
+  for (let i = 0; i < candidates.length - 1; i += 1) {
+    roll -= weights[i];
+    if (roll < 0) return candidates[i];
   }
-
-  // Multiway & position adjustments
-  const opponents = countLiveOpponents(seatView);
-  const multiwayPenalty = Math.max(0, opponents - 1) * 0.025;
-  const posBonus = isLatePosition(seatView) ? profile.positionBonus : 0;
-  const jitter = (rng() * 2 - 1) * profile.noise;
-  const strength = clamp(baseStrength - multiwayPenalty + posBonus + jitter, 0.01, 0.99);
-
-  // Facing no bet (can check or bet)
-  if (legal.canCheck) {
-    if (legal.canBet) {
-      const shouldValueBet = strength >= profile.betThreshold;
-      const shouldSemiBluff = hasStrongDraw && rng() < profile.semiBluffRate;
-      const shouldBluff = !shouldValueBet && !shouldSemiBluff && rng() < profile.bluffRate;
-
-      if (shouldValueBet || shouldSemiBluff || shouldBluff) {
-        const mult = shouldValueBet && strength >= 0.82
-          ? profile.betPotMult * 1.25
-          : profile.betPotMult;
-        const desired = Math.max(legal.minTargetStreetBet, Math.round(pot * mult));
-        return sanitizeAction({ actionType: ACTION_TYPES.BET, targetStreetBet: desired }, legal);
-      }
-    }
-    // Preflop BB option: can raise if very strong
-    if (isPreflop && legal.canRaise && strength >= profile.raiseThreshold) {
-      const desired = Math.max(legal.minTargetStreetBet, Math.round(currentBet * profile.preflopOpenMult));
-      return sanitizeAction({ actionType: ACTION_TYPES.RAISE, targetStreetBet: desired }, legal);
-    }
-    return sanitizeAction({ actionType: ACTION_TYPES.CHECK }, legal);
-  }
-
-  // Facing a bet or raise (can fold, call, or raise)
-  const potOdds = protocol.computePotOdds(pot, legal.callAmount);
-  const requiredEquity = potOdds ? potOdds.requiredEquityPct / 100 : 0;
-  const callStackRatio = legal.myStack > 0 ? legal.callAmount / legal.myStack : 1;
-
-  // Raise for value or semi-bluff
-  if (legal.canRaise) {
-    const strongRaise = strength >= profile.raiseThreshold;
-    const semiBluffRaise = hasStrongDraw && callStackRatio < 0.35 && rng() < profile.semiBluffRate * 0.7;
-    const bluffRaise = diffKey === 'advanced' && isLatePosition(seatView) && callStackRatio < 0.2 && rng() < profile.bluffRate * 0.5;
-
-    if (strongRaise || semiBluffRaise || bluffRaise) {
-      let desired;
-      if (isPreflop && currentBet <= bigBlind) {
-        desired = Math.round(bigBlind * profile.preflopOpenMult);
-      } else {
-        const potAfterCall = pot + legal.callAmount;
-        desired = Math.round(currentBet + potAfterCall * profile.raisePotMult);
-      }
-      // Very strong hands (e.g. AA/KK/full house+) can shove if stack is shallow
-      if (strength >= 0.92 && desired >= legal.maxTargetStreetBet * 0.65) {
-        desired = legal.maxTargetStreetBet;
-      }
-      return sanitizeAction({ actionType: ACTION_TYPES.RAISE, targetStreetBet: desired }, legal);
-    }
-  }
-
-  // Decide between call and fold using pot odds + difficulty profile
-  if (legal.canCall) {
-    const oddsThreshold = requiredEquity * profile.potOddsFactor;
-    const effectiveCallThreshold = Math.max(profile.foldThreshold * (isPreflop ? 0.9 : 1.0), oddsThreshold);
-
-    // Beginner is sticky (calling station); advanced respects large bets
-    if (diffKey === 'beginner' && callStackRatio <= 0.25 && strength >= 0.22) {
-      return sanitizeAction({ actionType: ACTION_TYPES.CALL }, legal);
-    }
-    if (strength >= effectiveCallThreshold) {
-      return sanitizeAction({ actionType: ACTION_TYPES.CALL }, legal);
-    }
-    // Cheap call with draw or implied odds
-    if (hasStrongDraw && requiredEquity <= 0.32 && callStackRatio <= 0.35) {
-      return sanitizeAction({ actionType: ACTION_TYPES.CALL }, legal);
-    }
-  }
-
-  return sanitizeAction({ actionType: ACTION_TYPES.FOLD }, legal);
+  return candidates[candidates.length - 1];
 }
 
 module.exports = {
+  AI_PERSONAS,
   chooseAiAction,
-  scorePreflop,
-  scorePostflop,
   detectDraws,
-  DIFFICULTY_PROFILES
+  DIFFICULTY_PROFILES,
+  resolveAiPersona,
+  scorePostflop,
+  scorePreflop
 };

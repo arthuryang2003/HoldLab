@@ -160,10 +160,10 @@
   const PLAYER_TAGS = Object.freeze([
     { id: 'tag', label: '紧凶 TAG', color: '#e74c3c' },
     { id: 'lag', label: '松凶 LAG', color: '#e67e22' },
-    { id: 'station', label: '跟注站', color: '#3498db' },
-    { id: 'rock', label: '岩石紧弱', color: '#7f8c8d' },
-    { id: 'maniac', label: '疯狂浪打', color: '#9b59b6' },
-    { id: 'fish', label: '娱乐玩家', color: '#2ecc71' }
+    { id: 'nit', label: '紧弱 Nit', color: '#7f8c8d' },
+    { id: 'calling_station', label: '跟注站', color: '#3498db' },
+    { id: 'maniac', label: '激进疯鱼', color: '#9b59b6' },
+    { id: 'balanced', label: '平衡', color: '#2ecc71' }
   ].map((item) => Object.freeze(item)));
 
   const DEFAULT_PORT = 37890;

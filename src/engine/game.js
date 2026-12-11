@@ -4,6 +4,7 @@ const protocol = require('../shared/protocol');
 const { createShuffledDeck } = require('./deck');
 const { computeAllInEquities } = require('./equity');
 const { CATEGORY, evaluateHand, compareScores } = require('./evaluator');
+const { resolveAiPersona } = require('./ai');
 const coach = require('./coach');
 
 const { ERROR_CODES, ACTION_TYPES, PHASES, AVATARS, DEALER_AVATARS, AI_DIFFICULTIES } = protocol;
@@ -131,6 +132,7 @@ class PokerEngine {
       dealerAvatar: normalizeDealerAvatar(config.dealerAvatar ?? protocol.DEFAULT_CONFIG.dealerAvatar)
     };
     this.deckFactory = typeof options.deckFactory === 'function' ? options.deckFactory : null;
+    this.aiRng = typeof options.aiRng === 'function' ? options.aiRng : Math.random;
     this.onPlayerRemoved = typeof options.onPlayerRemoved === 'function' ? options.onPlayerRemoved : null;
     this.steppedAllInRunout = options.steppedAllInRunout === true;
     this.allInRunout = false;
@@ -164,7 +166,7 @@ class PokerEngine {
   // ---------------------------------------------------------------- seating
 
   addPlayer(seatIndex, {
-    nickname, clientUid, playerId, isHost = false, isAI = false, aiDifficulty = null, avatar = 'bear',
+    nickname, clientUid, playerId, isHost = false, isAI = false, aiDifficulty = null, aiPersona, avatar = 'bear',
     stack, totalBuyIn, rebuyCount, stats
   } = {}) {
     if (!Number.isInteger(seatIndex) || seatIndex < 0 || seatIndex >= this.seats.length) {
@@ -179,6 +181,7 @@ class PokerEngine {
       isHost: !!isHost,
       isAI: !!isAI,
       aiDifficulty: isAI ? normalizeDifficulty(aiDifficulty, 'standard') : null,
+      ...(isAI ? { aiPersona: resolveAiPersona(aiPersona, this.aiRng) } : {}),
       avatar: normalizeAvatar(avatar, 'bear'),
       connected: true,
       leftTable: false,
@@ -1078,6 +1081,7 @@ class PokerEngine {
       if (!p) continue;
       p.connected = !!p.isAI;
       p.shownCards = p.shownCards === true;
+      if (p.isAI) p.aiPersona = resolveAiPersona(p.aiPersona, this.aiRng);
     }
     const actionIds = new Set(state.processedActionIds);
     for (const key of Object.keys(this.exportSnapshot())) {

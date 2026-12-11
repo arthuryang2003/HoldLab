@@ -99,6 +99,7 @@ class RoomServer {
     this.departedPlayers = new Map(structuredClone(snapshot?.departedPlayers ?? []));
     const engineOpts = {
       snapshot: snapshot?.engine,
+      aiRng: this.aiRng,
       steppedAllInRunout: opts.steppedAllInRunout !== undefined
         ? Boolean(opts.steppedAllInRunout) : this.allInRunoutDelayMs > 0,
       onPlayerRemoved: (seat) => this._saveDepartedPlayer(seat)
@@ -106,11 +107,13 @@ class RoomServer {
     if (typeof opts.deckFactory === 'function') engineOpts.deckFactory = opts.deckFactory;
     this.engine = new PokerEngine({ ...this.config }, engineOpts);
 
-    /** seatIndex -> { seatIndex, playerToken, clientUid, nickname, isHost, isAI, aiDifficulty, avatar, ws } */
+    /** seatIndex -> { seatIndex, playerToken, clientUid, nickname, isHost, isAI, aiDifficulty, aiPersona, avatar, ws } */
     this.players = new Map();
     for (const player of snapshot?.players || []) {
       const { seatIndex } = player;
-      this.players.set(seatIndex, { ...player, playerId: player.playerId ?? player.clientUid, ws: null });
+      const restored = { ...player, playerId: player.playerId ?? player.clientUid, ws: null };
+      if (restored.isAI) restored.aiPersona = this.engine.seats[seatIndex]?.aiPersona;
+      this.players.set(seatIndex, restored);
       if (!player.isAI) this.engine.setPlayerConnected(seatIndex, false);
     }
     this.localHost = this._remainingHumans().find((player) => player.isHost);
@@ -142,11 +145,11 @@ class RoomServer {
     for (let i = 0; i < this.aiCount; i += 1) {
       const seatIndex = i + 1;
       if (seatIndex >= this.config.maxSeats) break;
-      this._addAi(seatIndex, this.aiDifficulty);
+      this._addAi(seatIndex, this.aiDifficulty, undefined, this.opts.aiPersona);
     }
   }
 
-  _addAi(seatIndex, difficulty, avatar) {
+  _addAi(seatIndex, difficulty, avatar, aiPersona) {
     const index = Math.max(0, seatIndex - 1);
     const avatarId = sanitizeAvatar(avatar, AVATARS[index % AVATARS.length].id);
     const avatarName = AVATARS.find((entry) => entry.id === avatarId).name;
@@ -163,7 +166,8 @@ class RoomServer {
       avatar: avatarId,
       ws: null
     };
-    this.engine.addPlayer(seatIndex, player);
+    const seat = this.engine.addPlayer(seatIndex, { ...player, aiPersona });
+    player.aiPersona = seat.aiPersona;
     this.players.set(seatIndex, player);
   }
 
@@ -497,6 +501,7 @@ class RoomServer {
 
     const decision = this.chooseAiAction(view, {
       difficulty: seat.aiDifficulty || this.aiDifficulty,
+      aiPersona: seat.aiPersona,
       rng: this.aiRng
     });
     const action = {
@@ -766,16 +771,17 @@ class RoomServer {
       return;
     }
     try {
+      if (msg.type === CLIENT_MSG.PING) {
+        this._send(ws, { type: SERVER_MSG.PONG, ts: Number(msg.ts) || Date.now(), serverTs: Date.now() });
+        return;
+      }
       if (this.pendingHandoff &&
-          ![CLIENT_MSG.PING, CLIENT_MSG.JOIN, CLIENT_MSG.LEAVE_ROOM, CLIENT_MSG.HOST_HANDOFF_ACK].includes(msg.type)) {
+          ![CLIENT_MSG.JOIN, CLIENT_MSG.LEAVE_ROOM, CLIENT_MSG.HOST_HANDOFF_ACK].includes(msg.type)) {
         if (msg.type === CLIENT_MSG.SEND_GIFT) return;
         this._sendError(ws, ERROR_CODES.BAD_MESSAGE, '房主正在迁移，请稍后操作');
         return;
       }
       switch (msg.type) {
-        case CLIENT_MSG.PING:
-          this._send(ws, { type: SERVER_MSG.PONG });
-          break;
         case CLIENT_MSG.JOIN:
           this._handleJoin(ws, msg);
           break;
@@ -1047,7 +1053,7 @@ class RoomServer {
     }
   }
 
-  _handleManageAi(ws, { type, seatIndex, difficulty, avatar }) {
+  _handleManageAi(ws, { type, seatIndex, difficulty, avatar, aiPersona }) {
     if (!this._playerOf(ws)?.isHost) {
       this._sendError(ws, ERROR_CODES.NOT_HOST, '只有房主可以管理 AI 座位');
       return;
@@ -1055,7 +1061,7 @@ class RoomServer {
     const adding = type === CLIENT_MSG.ADD_AI;
     if (!this._canChangeSeats(ws) || !this._validateSeat(ws, seatIndex, { vacant: adding })) return;
     if (adding) {
-      this._addAi(seatIndex, difficulty, avatar);
+      this._addAi(seatIndex, difficulty, avatar, aiPersona);
     } else {
       if (!this.players.get(seatIndex)?.isAI) {
         this._sendError(ws, ERROR_CODES.INVALID_SEAT, '该座位没有 AI');
