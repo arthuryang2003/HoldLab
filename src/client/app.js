@@ -728,73 +728,73 @@
   }
 
   function stageBounds(element, stage) {
-    if (!element || !element.offsetWidth || !element.offsetHeight) return null;
+    if (!element) return null;
     const rect = element.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
     return {
       left: rect.left - stage.left, right: rect.right - stage.left,
       top: rect.top - stage.top, bottom: rect.bottom - stage.top
     };
   }
 
-  function placeOpponentAtAnchor(slot, targetX, targetY, area) {
+  function placeOpponentAtAnchor(slot, targetX, targetY, area, { width, height }) {
     const gap = 8;
-    const x = clampCenter(targetX, slot.offsetWidth, gap, area.width - gap);
-    const height = slot.offsetHeight || 0;
+    const x = clampCenter(targetX, width, gap, area.width - gap);
     const maxTop = Math.max(area.top, area.bottom - height);
     const y = Math.round(Math.max(area.top, Math.min(maxTop, targetY)));
     slot.style.setProperty('--seat-x', `${x}px`);
     slot.style.setProperty('--seat-y', `${y}px`);
     return {
-      left: x - slot.offsetWidth / 2,
-      right: x + slot.offsetWidth / 2,
+      left: x - width / 2,
+      right: x + width / 2,
       top: y,
       bottom: y + height
     };
   }
 
-  function layoutStageActions(width, height, edge, ownBounds, handBounds) {
+  function layoutStageActions(width, height, edge, ownBounds, handBounds, scale) {
     const bar = el.actionBar;
-    if (bar.hidden) return null;
+    if (bar.hidden) return;
 
+    const gap = 8;
+    const barRect = bar.getBoundingClientRect();
     let bottom = edge;
-    if (ownBounds && width - edge - bar.offsetWidth < ownBounds.right + edge &&
-        height - edge > ownBounds.top - edge && height - edge - bar.offsetHeight < ownBounds.bottom + edge) {
-      bottom = height - ownBounds.top + edge;
+    if (ownBounds && width - edge - barRect.width < ownBounds.right + gap &&
+        height - edge > ownBounds.top - gap && height - edge - barRect.height < ownBounds.bottom + gap) {
+      bottom = height - ownBounds.top + gap;
     }
     bar.style.setProperty('--action-bottom', `${bottom}px`);
 
-    const barTop = height - bottom - bar.offsetHeight;
+    const barTop = height - bottom - barRect.height;
     const popover = el.raisePopover;
-    let raiseBottomY = barTop - 9;
-    if (!popover.hidden && ownBounds && width - edge - popover.offsetWidth < ownBounds.right + edge) {
-      raiseBottomY = Math.min(raiseBottomY, (handBounds ?? ownBounds).top - edge);
+    let raiseBottomY = barTop - 9 * scale;
+    if (!popover.hidden && ownBounds &&
+        width - edge - popover.getBoundingClientRect().width < ownBounds.right + gap) {
+      raiseBottomY = Math.min(raiseBottomY, (handBounds ?? ownBounds).top - gap);
     }
     bar.style.setProperty('--raise-bottom', `${height - bottom - raiseBottomY}px`);
     bar.style.setProperty('--raise-max-height', `${Math.max(0, raiseBottomY - edge)}px`);
-
-    return {
-      left: width - edge - bar.offsetWidth, right: width,
-      top: barTop, bottom: height - bottom
-    };
   }
 
-  function layoutDealerSpeech(point, width, height) {
+  function layoutDealerSpeech(point, stage, width, height) {
     const speech = el.dealerSpeech;
     if (speech.hidden) return;
 
     const edge = 8;
-    const banner = el.showdownBanner;
-    const w = speech.offsetWidth;
-    const h = speech.offsetHeight;
-    const clampX = (x) => Math.max(edge, Math.min(width - w - edge, x));
+    const { width: w, height: h } = speech.getBoundingClientRect();
     const projected = visibleAnchor(point);
-    let x = clampX(projected ? point.x - w / 2 : (width - w) / 2);
+    const center = projected ? point.x : width / 2;
+    const x = clampCenter(center, w, edge, width - edge) - w / 2;
     let y = projected ? point.y - h - 6 : height * 0.08;
-    const bannerRight = banner.offsetLeft + banner.offsetWidth;
-    const bannerBottom = banner.offsetTop + banner.offsetHeight;
-    if (x < bannerRight + edge && x + w > banner.offsetLeft - edge &&
-        y < bannerBottom + edge && y + h > banner.offsetTop - edge) {
-      y = bannerBottom + edge;
+    const obstacles = [el.showdownBanner, ...el.opponents.querySelectorAll('.opponent-slot:not(.seat-empty)')]
+      .map((element) => stageBounds(element, stage))
+      .filter((box) => box && x < box.right + edge && x + w > box.left - edge)
+      .sort((a, b) => a.top - b.top);
+    y = Math.max(edge, y);
+    for (const box of obstacles) {
+      if (y < box.bottom + edge && y + h > box.top - edge) {
+        y = box.bottom + edge;
+      }
     }
     y = Math.max(edge, Math.min(height - h - edge, y));
     speech.style.setProperty('--speech-x', `${x}px`);
@@ -810,14 +810,17 @@
     } catch (_) {
       // A missing or unavailable projection uses the percentage position.
     }
-    layoutDealerSpeech(point, el.stageWrap.clientWidth, el.stageWrap.clientHeight);
+    const stageWrap = el.stageWrap;
+    layoutDealerSpeech(point, stageWrap.getBoundingClientRect(), stageWrap.clientWidth, stageWrap.clientHeight);
     state.dealerSpeechFrame = requestAnimationFrame(updateDealerSpeechProjection);
   }
 
   function layoutWaitingCta(cta, width, height, edge, ownBounds) {
     if (cta.hidden) return;
-    const overlapsSeat = ownBounds && width - edge - cta.offsetWidth < ownBounds.right + edge &&
-      height - edge - cta.offsetHeight < ownBounds.bottom + edge;
+    const rect = cta.getBoundingClientRect();
+    const overlapsSeat = ownBounds && (width - rect.width) / 2 < ownBounds.right + edge &&
+      (width + rect.width) / 2 > ownBounds.left - edge &&
+      height - edge > ownBounds.top - edge && height - edge - rect.height < ownBounds.bottom + edge;
     const bottom = overlapsSeat ? height - ownBounds.top + edge : edge;
     cta.style.setProperty('--start-bottom', `${bottom}px`);
   }
@@ -827,6 +830,8 @@
     const width = stageWrap.clientWidth;
     const height = stageWrap.clientHeight;
     if (!width || !height) return;
+    const stageScale = Math.max(0.76, Math.min(1.5, Math.min(width / 1280, height / 720)));
+    stageWrap.style.setProperty('--stage-scale', stageScale.toFixed(3));
 
     let anchors;
     try {
@@ -844,12 +849,12 @@
     const phase = stageBounds(el.phaseLabel.parentElement, stage);
     const top = Math.max(edge, (phase?.bottom ?? 0) + edge);
     el.showdownBanner.style.setProperty('--showdown-top', `${top}px`);
-    layoutDealerSpeech(dealerSpeech, width, height);
     const pot = el.pot;
     const dealerPot = anchors?.dealerPot;
     if (visibleAnchor(dealerPot)) {
-      const x = clampCenter(dealerPot.x, pot.offsetWidth, edge, width - edge);
-      const y = clampCenter(dealerPot.y, pot.offsetHeight, edge, height - edge);
+      const rect = pot.getBoundingClientRect();
+      const x = clampCenter(dealerPot.x, rect.width, edge, width - edge);
+      const y = clampCenter(dealerPot.y, rect.height, edge, height - edge);
       pot.style.setProperty('--pot-x', `${x}px`);
       pot.style.setProperty('--pot-y', `${y}px`);
     } else {
@@ -872,7 +877,7 @@
       : (ownBounds || plaqueBounds);
     const handBounds = cards ? stageBounds(cards, stage) : ownBounds;
     const actionEdge = parseFloat(getComputedStyle(stageWrap).getPropertyValue('--overlay-edge')) || edge;
-    layoutStageActions(width, height, actionEdge, rightSeatBounds, handBounds);
+    layoutStageActions(width, height, actionEdge, rightSeatBounds, handBounds, stageScale);
     layoutWaitingCta(el.waitingCta, width, height, actionEdge, rightSeatBounds);
     layoutWaitingCta(el.rebuyCta, width, height, actionEdge, rightSeatBounds);
     const count = state.view?.config?.maxSeats || state.view?.seats?.length || 2;
@@ -884,9 +889,12 @@
       const seatIndex = Number(slot.dataset.seatIndex);
       const anchor = anchors?.seats?.[seatIndex];
       const position = positions[(seatIndex - origin + count) % count];
+      const rect = slot.getBoundingClientRect();
       if (slot.classList.contains('seat-empty')) {
-        const x = visibleAnchor(anchor) ? anchor.x : width * position.left / 100;
-        const y = visibleAnchor(anchor) ? anchor.y : height * position.top / 100;
+        const x = clampCenter(visibleAnchor(anchor) ? anchor.x : width * position.left / 100,
+          rect.width, edge, width - edge);
+        const y = clampCenter(visibleAnchor(anchor) ? anchor.y : height * position.top / 100,
+          rect.height, edge, height - edge);
         slot.style.setProperty('--seat-x', `${x}px`);
         slot.style.setProperty('--seat-y', `${y}px`);
         return stageBounds(slot, stage);
@@ -897,12 +905,15 @@
         ? anchor.headX
         : visibleAnchor(anchor) ? anchor.x : width * position.left / 100;
       const targetY = useHeadAnchor
-        ? anchor.headY - (slot.offsetHeight || 34) - 6
+        ? anchor.headY - rect.height - 6
         : visibleAnchor(anchor) ? anchor.y : height * position.top / 100;
       const headCards = slot.querySelector('.showdown-head-cards');
-      const seatArea = headCards ? { ...area, top: top + headCards.offsetHeight + edge } : area;
-      return placeOpponentAtAnchor(slot, targetX, targetY, seatArea);
+      const seatArea = headCards
+        ? { ...area, top: top + headCards.getBoundingClientRect().height + 8 * stageScale }
+        : area;
+      return placeOpponentAtAnchor(slot, targetX, targetY, seatArea, rect);
     });
+    layoutDealerSpeech(dealerSpeech, stage, width, height);
     if (el.tableBadges) {
       el.tableBadges.hidden = !webgl;
       if (webgl) {
@@ -911,8 +922,9 @@
           const ok = anchor && anchor.betVisible !== false && Number.isFinite(anchor.betX) && Number.isFinite(anchor.betY);
           badge.hidden = !ok;
           if (ok) {
-            const bx = clampCenter(anchor.betX, badge.offsetWidth, edge, width - edge);
-            const by = clampCenter(anchor.betY, badge.offsetHeight, top, height - edge);
+            const rect = badge.getBoundingClientRect();
+            const bx = clampCenter(anchor.betX, rect.width, edge, width - edge);
+            const by = clampCenter(anchor.betY, rect.height, top, height - edge);
             badge.style.setProperty('--badge-x', `${bx}px`);
             badge.style.setProperty('--badge-y', `${by}px`);
           }
@@ -921,7 +933,7 @@
     }
     if (!el.coachPanel.hidden) {
       const coachWidth = ownBounds ? ownBounds.left - actionEdge - edge : Infinity;
-      const liftCoach = coachWidth < 120;
+      const liftCoach = coachWidth < 120 * stageScale;
       const coachBottom = liftCoach ? height - ownBounds.top + edge : actionEdge;
       if (ownBounds && !liftCoach) {
         el.coachPanel.style.setProperty('--coach-max-width', `${coachWidth}px`);
@@ -929,12 +941,13 @@
         el.coachPanel.style.removeProperty('--coach-max-width');
       }
       el.coachPanel.style.setProperty('--coach-bottom', `${coachBottom}px`);
-      const coachRight = actionEdge + el.coachPanel.offsetWidth;
+      const coachRight = actionEdge + el.coachPanel.getBoundingClientRect().width;
+      const stageClearance = Math.max(0, height - coachBottom - edge);
       const available = seatBoxes.reduce((limit, box) => {
         if (!box || box.left >= coachRight + edge || box.right <= actionEdge) return limit;
         return Math.min(limit, height - coachBottom - box.bottom - edge);
-      }, Math.min(420, height - coachBottom - edge));
-      el.coachPanel.style.setProperty('--coach-clearance', `${Math.max(48, available)}px`);
+      }, stageClearance);
+      el.coachPanel.style.setProperty('--coach-clearance', `${Math.min(stageClearance, Math.max(48, available))}px`);
     }
   }
 

@@ -2,10 +2,13 @@
 
 更新于 2026-12-11。项目启动说明见 [README.md](README.md)，产品需求见 [PROJECT.md](PROJECT.md)，技术架构见 [ARCHITECTURE.md](ARCHITECTURE.md)。
 
-## 当前进度（v0.26.1）
+## 当前进度（v0.26.2）
 
-已完成 **v0.26.1** 热修、123 项自动化测试、Electron 冒烟测试、带「一对 A」图标的 Windows 安装包与便携版构建，并同步推送至 GitHub（`arthuryang2003/HoldLab`）：
+已完成 **v0.26.2** 优化、123 项自动化测试、Electron 冒烟测试、带「一对 A」图标的 Windows 安装包与便携版构建，并同步推送至 GitHub（`arthuryang2003/HoldLab`）：
 
+- **v0.26.2（牌桌 HUD 等比缩放与初始/全屏排版修复）**：
+  - **统一舞台等比缩放 `--stage-scale`**（`src/client/app.js`, `src/client/styles.css`）：以 `1280×720` 为基准计算 `0.76×–1.50×` 舞台缩放比例，驱动对手名牌、本地名牌与底牌、底池、桌面筹码角标、阶段提示、操作栏与策略面板随 3D 舞台同步等比缩放——初始窗口下紧凑不拥挤、操作栏不再顶上绿毡，全屏/大屏下玩家名牌等元素不再偏小。
+  - **基于真实渲染尺寸防碰撞**：所有锚点夹紧与避让改用 `getBoundingClientRect()` 缩放后尺寸计算，避免大屏裁切或小屏与荷官重叠。
 - **v0.26.1（修复新电脑跨网直连 EasyTier 启动即退出）**：
   - **内置 EasyTier 静态依赖 `Packet.dll`**（`package.json`, `scripts/ensure-easytier.js`, `.gitignore`）：将 EasyTier v2.6.4 官方包自带的 `Packet.dll`（220 KB）随 `extraResources` 与 `easytier-core.exe` 同目录打包，解决未安装 Npcap/WinPcap 的全新 Windows 机器加载时因缺少 `Packet.dll`（`0xC0000135`）直接退出的问题。
   - **EasyTier 退出诊断增强**（`src/main/easytierManager.js`, `tests/easytier.test.js`）：捕获子进程末行 `stderr` 并对 `0xC0000135` 给出明确中文修复提示。
