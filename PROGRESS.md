@@ -2,10 +2,14 @@
 
 更新于 2026-12-11。项目启动说明见 [README.md](README.md)，产品需求见 [PROJECT.md](PROJECT.md)，技术架构见 [ARCHITECTURE.md](ARCHITECTURE.md)。
 
-## 当前进度（v0.26.4）
+## 当前进度（v0.27.0）
 
-已完成 **v0.26.4** 调整、123 项自动化测试、Electron 冒烟测试、带「一对 A」图标的 Windows 安装包与便携版构建，并同步推送至 GitHub（`arthuryang2003/HoldLab`）：
+已完成 **v0.27.0** 全部开发、自动化测试、Electron 冒烟测试、带「一对 A」图标的 Windows 安装包与便携版构建，并同步推送至 GitHub（`arthuryang2003/HoldLab`）：
 
+- **v0.27.0（弃牌保留灰化手牌、亮牌 Show 功能、成牌概率排除公两对/明三条/明四条）**：
+  - **弃牌保留自己的底牌（灰化显示）**（`src/client/app.js`, `src/client/styles.css`）：玩家弃牌后，自己的两张底牌在本手剩余阶段与结算阶段仍保持正面可见并呈现灰化效果与「已弃牌」标签，同时名牌和筹码保持清晰可读。
+  - **亮牌（Show Cards）功能**（`src/shared/protocol.js`, `src/engine/game.js`, `src/server/roomServer.js`, `src/client/app.js`, `src/client/styles.css`）：新增 `SHOW_CARDS` 协议；本手结束（`HAND_OVER`）时，底牌尚未自动公开的玩家（如弃牌获胜的赢家或提前弃牌的玩家）可点击「亮牌」按钮主动向全桌公开底牌，对手和旁观者看到正面底牌与金色「亮牌」标签；手牌进行中禁止亮牌。
+  - **成牌概率严格排除公共牌成牌**（`src/engine/handOdds.js`, `scripts/generate-preflop-odds.js`, `src/engine/preflopOddsTable.json`, `tests/coach.test.js`）：计算两对时严格排除「公两对」与「公对+单底牌对」，仅统计自己两张手牌分别配对形成的两对（口袋对两对概率为 0%）；计算三条、四条时同样排除场面上明三条、明四条；并重算全量 169 起手牌翻前概率表确保各街口径完全一致。
 - **v0.26.4（操作栏精简）**：
   - **移除操作栏底池赔率与所需权益提示**（`src/client/index.html`, `src/client/app.js`, `src/client/styles.css`）：右下角弃牌/过牌/加注操作框不再附带底池赔率文本，按钮区更简洁（策略推荐面板内保留「底池赔率」折叠卡供按需查看）。
 - **v0.26.3（联网取消按钮、个人名牌放大精简、右下角操作栏恒定锚定与缩放稳定性修复）**：

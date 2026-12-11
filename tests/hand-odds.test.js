@@ -156,8 +156,10 @@ test('board-only pairs/two-pairs/trips/quads do not count as hero made pair/two-
   assert.equal(bestHandUsingHole(['As', 'Kd'], ['7c', '7h', '2s', '2d', '9c']), 0);
   assert.equal(bestHandUsingHole(['As', 'Kd'], ['7c', '7h', '7s', '2d', '9c']), 0);
 
-  // When hero pairs K on board 7c 7h Ks -> counts as two pair (2)
-  assert.equal(bestHandUsingHole(['As', 'Kd'], ['7c', '7h', 'Ks']), 2);
+  // When hero pairs only K on paired board 7c 7h Ks -> counts as one pair (1), not two pair
+  assert.equal(bestHandUsingHole(['As', 'Kd'], ['7c', '7h', 'Ks']), 1);
+  // When both hole cards pair the board -> counts as two pair (2)
+  assert.equal(bestHandUsingHole(['As', 'Kd'], ['Ac', 'Ks', '7h']), 2);
 
   // AKo preflop realistic made-pair / total river odds (not inflated by board pairs)
   const ako = analyzeHandOdds(['As', 'Kd'], []);
