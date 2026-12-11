@@ -1386,19 +1386,20 @@
 
     const nameLine = createEl('div', 'seat-name-line');
     nameLine.appendChild(createEl('span', 'seat-name', seat.nickname || `座位 ${seat.seatIndex + 1}`));
-    if (seat.rebuyCount > 0) {
-      const badge = createEl('span', 'seat-rebuy-badge', `买入×${seat.rebuyCount + 1}`);
-      badge.title = `累计买入 ${seat.totalBuyIn}`;
-      nameLine.appendChild(badge);
+    const rebuyBadge = seat.rebuyCount > 0
+      ? createEl('span', 'seat-rebuy-badge', `买入×${seat.rebuyCount + 1}`) : null;
+    if (rebuyBadge) {
+      rebuyBadge.title = `累计买入 ${seat.totalBuyIn}`;
+      if (isMe) nameLine.appendChild(rebuyBadge);
     }
     if (seat.isButton) {
-      const dealer = createEl('span', isMe ? 'tag button' : 'dealer-dot', isMe ? '庄' : 'D');
+      const dealer = createEl('span', isMe ? 'tag button' : 'dealer-dot', '庄');
       dealer.setAttribute('aria-label', '庄家');
       nameLine.appendChild(dealer);
     }
 
     const topRow = createEl('div', 'seat-top-row');
-    const stack = createEl('span', 'seat-stack', `🪙 ${seat.stack}`);
+    const stack = createEl('span', 'seat-stack', isMe ? `🪙 ${seat.stack}` : String(seat.stack));
     const statusTag = seatStatusTagInfo(seat, view);
     const statusBadge = statusTag ? createEl('span', `seat-status-tag kind-${statusTag.kind}`, statusTag.text) : null;
 
@@ -1451,7 +1452,9 @@
           openGiftPicker(seat.seatIndex, avatar);
         });
       }
-      topRow.appendChild(avatar);
+      const infoCol = createEl('div', 'seat-identity');
+      if (statusBadge) nameLine.appendChild(statusBadge);
+      const stackLine = createEl('div', 'seat-stack-line');
       const key = playerTagKey(seat);
       const saved = state.playerTags[key];
       const tagDef = saved && saved.tagId ? PLAYER_TAG_MAP.get(saved.tagId) : null;
@@ -1465,9 +1468,10 @@
         ev.stopPropagation();
         openTagModal(seat.seatIndex);
       });
-      topRow.append(nameLine, stack);
-      if (statusBadge && statusTag.kind !== 'allin') topRow.appendChild(statusBadge);
-      topRow.appendChild(tagBtn);
+      stackLine.append(stack, tagBtn);
+      if (seat.connected === false) stackLine.appendChild(createEl('span', 'seat-offline', '离线'));
+      if (rebuyBadge) stackLine.appendChild(rebuyBadge);
+      renderSeatCountdown(stackLine, seat, view);
       if (seat.isAI && canManageSeats(view)) {
         const remove = createEl('button', 'seat-remove-ai', '×');
         remove.type = 'button';
@@ -1477,10 +1481,11 @@
           event.stopPropagation();
           sendWs({ type: protocol.CLIENT_MSG.REMOVE_AI, seatIndex: seat.seatIndex });
         });
-        topRow.appendChild(remove);
+        nameLine.appendChild(remove);
       }
+      infoCol.append(nameLine, stackLine);
+      topRow.append(avatar, infoCol);
       card.appendChild(topRow);
-      renderSeatCountdown(card, seat, view);
     }
 
     // Cards wrap
@@ -1722,14 +1727,24 @@
   }
 
   function giftSeatPosition(seatIndex, anchors) {
+    const screen = state.scene3d?.getSeatCharacterScreenPos?.(seatIndex);
+    if (screen?.visible !== false && Number.isFinite(screen?.x) && Number.isFinite(screen?.y)) {
+      return { x: screen.x, y: screen.y };
+    }
     const anchor = anchors?.seats?.[seatIndex];
     if (visibleAnchor(anchor) && Number.isFinite(anchor.headX) && Number.isFinite(anchor.headY)) {
       const mount = el.scene3dMount.getBoundingClientRect();
-      return { x: mount.left + anchor.headX, y: mount.top + anchor.headY };
+      return {
+        x: mount.left + (anchor.headX + anchor.x) / 2,
+        y: mount.top + (anchor.headY + anchor.y) / 2
+      };
     }
-    const avatar = seatElement(seatIndex)?.querySelector('.seat-avatar, .avatar-circle');
-    const rect = avatar?.getBoundingClientRect();
-    return rect?.width && rect.height ? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 } : null;
+    const stage = el.stageWrap.getBoundingClientRect();
+    if (!stage.width || !stage.height) return null;
+    const count = state.view.config?.maxSeats || state.view.seats.length;
+    const relativeSeat = (seatIndex - (state.view.viewerSeat ?? 0) + count) % count;
+    const position = relativeSeat ? logic.getOpponentArcPositions(count - 1)[relativeSeat - 1] : { left: 50, top: 85 };
+    return { x: stage.left + stage.width * position.left / 100, y: stage.top + stage.height * (position.top + 6) / 100 };
   }
 
   function placeGiftEffect(element, point) {
@@ -1739,34 +1754,15 @@
     document.body.appendChild(element);
   }
 
-  function showGiftImpact(toSeat, giftType, point, reducedMotion) {
-    const rose = giftType === 'rose';
+  function showGiftImpact(giftType, point) {
     const impact = createEl('div', `gift-impact gift-impact-${giftType}`);
     impact.appendChild(createEl('span', 'gift-impact-icon', GIFT_ICONS[giftType]));
-    if (!reducedMotion) {
-      const count = rose ? 14 : 12;
-      for (let i = 0; i < count; i++) {
-        const particle = createEl('span', 'gift-particle');
-        const angle = 2 * Math.PI * (i + Math.random() * 0.6) / count;
-        const distance = 32 + Math.random() * 34;
-        particle.style.setProperty('--gift-x', `${Math.cos(angle) * distance}px`);
-        particle.style.setProperty('--gift-y', `${Math.sin(angle) * distance}px`);
-        particle.style.setProperty('--gift-angle', `${angle}rad`);
-        particle.style.setProperty('--gift-size', `${5 + Math.random() * 6}px`);
-        if (rose && i % 3 === 0) particle.classList.add('gift-spark');
-        impact.appendChild(particle);
-      }
-      if (!rose) {
-        const target = seatElement(toSeat)?.querySelector('.seat-card');
-        target?.animate([
-          { translate: '0' }, { translate: '-4px 1px' }, { translate: '4px 0' },
-          { translate: '-2px 0' }, { translate: '0' }
-        ], { duration: 240, easing: 'ease-out' });
-      }
-    }
     placeGiftEffect(impact, point);
     setTimeout(() => impact.remove(), 800);
-    if (rose) {
+  }
+
+  function playGiftSound(giftType) {
+    if (giftType === 'rose') {
       if (window.HoldLabAudio?.playGiftRose) window.HoldLabAudio.playGiftRose?.();
       else window.HoldLabAudio?.playWin?.();
     } else {
@@ -1779,13 +1775,22 @@
     if (!protocol.GIFT_TYPES.includes(giftType) || !Number.isInteger(fromSeat) ||
         !Number.isInteger(toSeat) || fromSeat === toSeat ||
         !state.view?.seats?.[fromSeat] || !state.view.seats[toSeat]) return;
+    if (typeof state.scene3d?.playGiftAnimation === 'function' &&
+        state.scene3d.playGiftAnimation(fromSeat, toSeat, giftType) !== false) {
+      playGiftSound(giftType);
+      return;
+    }
     const anchors = state.scene3d?.getAnchors?.();
     const start = giftSeatPosition(fromSeat, anchors);
     const end = giftSeatPosition(toSeat, anchors);
-    if (!start || !end) return;
+    if (!start || !end) {
+      playGiftSound(giftType);
+      return;
+    }
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (reducedMotion) {
-      showGiftImpact(toSeat, giftType, end, true);
+      showGiftImpact(giftType, end);
+      playGiftSound(giftType);
       return;
     }
 
@@ -1803,7 +1808,8 @@
     flight.animate(frames, { duration: 720 }).onfinish = () => {
       if (!flight.isConnected) return;
       flight.remove();
-      showGiftImpact(toSeat, giftType, end, false);
+      showGiftImpact(giftType, end);
+      playGiftSound(giftType);
     };
   }
 
@@ -2726,11 +2732,13 @@
       hideSettlementMessages();
       return;
     }
-    banner.hidden = false;
+    const featuredAwards = view.settlement?.reason === 'showdown'
+      ? awards.filter(({ handName }) => ['四条', '同花顺', '皇家同花顺'].includes(handName)) : [];
+    banner.hidden = featuredAwards.length === 0;
     for (const winner of winners) {
-      const summary = createEl('div', 'showdown-winner');
-      const won = awards.filter((award) => award.seatIndex === winner.seatIndex);
+      const won = featuredAwards.filter((award) => award.seatIndex === winner.seatIndex);
       if (!won.length) continue;
+      const summary = createEl('div', 'showdown-winner');
       const title = won.map((award) => awardMessage(award, view)).join(' · ');
       summary.appendChild(createEl('strong', 'showdown-title', `恭喜 ${title}！`));
       if (winner.bestFive?.length) {
@@ -2742,7 +2750,7 @@
     }
     renderDealerSpeech(`恭喜 ${messages.join('；')}！`);
     state.settlementFadeTimer = setTimeout(() => {
-      banner.classList.add('is-fading');
+      if (!banner.hidden) banner.classList.add('is-fading');
       el.dealerSpeech.classList.add('is-fading');
       state.settlementHideTimer = setTimeout(hideSettlementMessages, 220);
     }, 4200);
@@ -2832,7 +2840,7 @@
       if (!stack && !plaque) continue;
       const amount = signedAmount(award.payout);
       const label = view.settlement.pots?.length > 1 ? `${award.label} ${amount}` : amount;
-      const fly = createEl('span', 'payout-chip', label);
+      const fly = createEl('span', 'payout-flight-pill', label);
       const delay = award.potOrder * potStagger;
       lastDelay = Math.max(lastDelay, delay);
       fly.style.setProperty('--flight-duration', `${flightDuration}ms`);
@@ -2844,11 +2852,11 @@
       const y = (source.top + source.bottom) / 2;
       const cards = stageBounds(slot?.querySelector('.showdown-head-cards'), stage);
       const offset = arrivalOffsets.get(award.seatIndex) ?? 0;
-      const { offsetWidth, offsetHeight } = fly;
-      const targetX = stack?.x ?? clampCenter((plaque.left + plaque.right) / 2, offsetWidth, 8, stage.width - 8);
+      const { width, height } = fly.getBoundingClientRect();
+      const targetX = stack?.x ?? clampCenter((plaque.left + plaque.right) / 2, width, 8, stage.width - 8);
       const targetTop = stack?.y ?? Math.min(plaque.top, cards?.top ?? plaque.top);
-      const targetY = Math.max(8 + offsetHeight / 2, targetTop - 6 - offset - offsetHeight / 2);
-      arrivalOffsets.set(award.seatIndex, offset + offsetHeight + 4);
+      const targetY = Math.max(8 + height / 2, targetTop - 6 - offset - height / 2);
+      arrivalOffsets.set(award.seatIndex, offset + height + 4);
       fly.style.left = `${x}px`;
       fly.style.top = `${y}px`;
       fly.style.setProperty('--flight-x', `${targetX - x}px`);
