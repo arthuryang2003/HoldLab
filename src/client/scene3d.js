@@ -62,6 +62,7 @@ const DEALER_POS = new THREE.Vector3(0, 0, -(TABLE_OUTER_RZ + 1.02));
 const DEALER_SPEECH_POS = new THREE.Vector3(0, 3.65, DEALER_POS.z);
 const DEAL_ORIGIN = new THREE.Vector3(0, 1.48, DEALER_POS.z + 1.22);
 const DEAL_DURATION = 0.24;
+const FOLD_DURATION = 0.42;
 const DEAL_STAGGER = 0.14;
 const DEAL_WINDUP = 0.12;
 const TAU = Math.PI * 2;
@@ -2406,6 +2407,7 @@ function createSceneController() {
   const seatAngles = new Map();
   const boardCardMeshes = [];
   const flyingCards = [];
+  const foldingCards = [];
   const flyingChips = [];
   const retiringBets = new Set();
   const showdownMarks = new Map();
@@ -2561,6 +2563,75 @@ function createSceneController() {
     for (const card of flyingCards) fxGroup.remove(card.mesh);
     flyingCards.length = 0;
     activeToss = null;
+  }
+
+  function removeFoldingCard(card) {
+    fxGroup.remove(card.mesh);
+    for (const material of card.mesh.material) material.dispose();
+  }
+
+  function clearFoldEffects() {
+    foldingCards.forEach(removeFoldingCard);
+    foldingCards.length = 0;
+  }
+
+  function triggerFoldEffect(seatIndex) {
+    if (!initialized) return;
+    const rec = seatRecords.get(seatIndex);
+    if (!rec || rec.latestSeat?.folded !== false) return;
+
+    const sources = [...rec.holeCardsGroup.children];
+    for (let i = flyingCards.length - 1; i >= 0; i--) {
+      const flight = flyingCards[i];
+      if (flight.rec !== rec) continue;
+      if (flight.mesh.visible) sources.push(flight.mesh);
+      if (activeToss === flight.toss) activeToss = null;
+      flyingCards.splice(i, 1);
+      fxGroup.remove(flight.mesh);
+    }
+    for (const [index, source] of sources.entries()) {
+      const materials = source.material.map(material => {
+        const copy = material.clone();
+        copy.transparent = true;
+        copy.depthWrite = false;
+        return copy;
+      });
+      const mesh = new THREE.Mesh(source.geometry, materials);
+      source.updateWorldMatrix(true, false);
+      source.matrixWorld.decompose(mesh.position, mesh.quaternion, mesh.scale);
+      fxGroup.add(mesh);
+      foldingCards.push({
+        mesh,
+        origin: mesh.position.clone(),
+        rotation: mesh.rotation.clone(),
+        target: new THREE.Vector3(index === 0 ? -0.19 : 0.19, TABLE_TOP_Y + 0.16, -TABLE_RZ * 0.9),
+        spin: index === 0 ? 1 : -1,
+        startedAt: clock.elapsedTime
+      });
+    }
+  }
+
+  function animateFoldEffects(time) {
+    for (let i = foldingCards.length - 1; i >= 0; i--) {
+      const card = foldingCards[i];
+      const progress = clamp01((time - card.startedAt) / FOLD_DURATION);
+      if (progress >= 1) {
+        removeFoldingCard(card);
+        foldingCards.splice(i, 1);
+        continue;
+      }
+      const travel = easeOutCubic(progress);
+      card.mesh.position.copy(card.origin).lerp(card.target, travel);
+      const lift = Math.sin(Math.PI * progress);
+      card.mesh.position.y += 0.32 * lift;
+      card.mesh.rotation.set(
+        card.rotation.x + 0.32 * lift,
+        card.rotation.y + card.spin * 0.9 * travel,
+        card.rotation.z + card.spin * 0.24 * travel
+      );
+      const opacity = 1 - clamp01((progress - 0.25) / 0.75);
+      for (const material of card.mesh.material) material.opacity = opacity;
+    }
   }
 
   function queueDeal(eligible) {
@@ -3103,6 +3174,7 @@ function createSceneController() {
     const t = clock.elapsedTime;
     updateSkyline(t);
     animateDeal(t);
+    animateFoldEffects(t);
 
     if (dealerObj) {
       dealerPopTimer = Math.max(0, dealerPopTimer - dt);
@@ -3566,6 +3638,7 @@ function createSceneController() {
       deferredShowdown = null;
       resetChipAnimations();
       clearActionRipples();
+      clearFoldEffects();
       for (const particle of particles) {
         fxGroup.remove(particle.sprite);
         particle.sprite.material.dispose();
@@ -3844,6 +3917,7 @@ function createSceneController() {
     if (scene) {
       clearActionRipples();
       clearShowdownMarks();
+      clearFoldEffects();
       const resources = new Set([
         feltTex, cardBackTex, starTex, dealerBtnTex, cardGeo, boardCardGeo, boardShadowGeo,
         boardShadowMat, boardShadowMat.map, cardEdgeMat, cardBackMat, chipGeo,
@@ -3905,6 +3979,7 @@ function createSceneController() {
     updateState: syncView,
     init,
     syncView,
+    triggerFoldEffect,
     setDealer,
     resize,
     dispose,

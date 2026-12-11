@@ -236,7 +236,10 @@
     turnLimitSelect: $('turn-limit-select'),
     hudHandBadge: $('hud-hand-badge'),
     hudBlindsBadge: $('hud-blinds-badge'),
+    dealerPickerWrap: $('dealer-picker-wrap'),
     dealerSelect: $('dealer-select'),
+    avatarPickerWrap: $('avatar-picker-wrap'),
+    myAvatarSelect: $('my-avatar-select'),
     btnCoachToggle: $('btn-coach-toggle'),
     coachPanel: $('coach-panel'),
     coachContent: $('coach-content'),
@@ -947,6 +950,15 @@
     }
   }
 
+  function selectAiAvatar(avatar) {
+    el.aiAvatar.value = avatar;
+    for (const child of el.aiAvatarPicker.children) {
+      const selected = child.dataset.avatarId === avatar;
+      child.classList.toggle('selected', selected);
+      child.setAttribute('aria-checked', String(selected));
+    }
+  }
+
   function initLobbyControls() {
     el.lobbyClientUid.textContent = `玩家 ID：${clientUid}`;
     bindBlindInput(el.formCreate, el.createBb, el.createBlindsHint);
@@ -964,14 +976,7 @@
         btn.setAttribute('aria-checked', av.id === current ? 'true' : 'false');
         btn.appendChild(createEl('span', 'av-emoji', av.emoji));
         btn.appendChild(createEl('span', 'av-name', av.name));
-        btn.addEventListener('click', () => {
-          if (el.aiAvatar) el.aiAvatar.value = av.id;
-          for (const child of el.aiAvatarPicker.children) {
-            const sel = child.dataset.avatarId === av.id;
-            child.classList.toggle('selected', sel);
-            child.setAttribute('aria-checked', sel ? 'true' : 'false');
-          }
-        });
+        btn.addEventListener('click', () => selectAiAvatar(av.id));
         el.aiAvatarPicker.appendChild(btn);
       }
     }
@@ -1000,9 +1005,10 @@
       }
     }
 
-    // Selects for create / join / toolbar dealer switcher
+    // Lobby and table selects
     populateSelectOptions(el.createAvatar, AVATAR_LIST, (a) => `${a.emoji} ${a.name}`, 'bear');
     populateSelectOptions(el.joinAvatar, AVATAR_LIST, (a) => `${a.emoji} ${a.name}`, 'rabbit');
+    populateSelectOptions(el.myAvatarSelect, AVATAR_LIST, (a) => `${a.emoji} ${a.name}`);
     populateSelectOptions(el.createDealer, DEALER_LIST, (d) => d.name, DEALER_LIST[0].id);
     populateSelectOptions(el.dealerSelect, DEALER_LIST, (d) => d.name, DEALER_LIST[0].id);
 
@@ -1257,9 +1263,9 @@
     if (!view.allInRunout || !seat.inHand || seat.folded) return;
     const equity = view.allInEquities?.[seat.seatIndex];
     if (!Number.isFinite(equity?.equityPct)) return;
-    const badge = createEl('span', 'seat-equity-badge', `权益 ${equity.equityPct.toFixed(1)}%`);
+    const badge = createEl('span', 'seat-equity-badge', `胜率 ${equity.equityPct.toFixed(1)}%`);
     badge.classList.toggle('is-leading', equity.equityPct === leadingEquity);
-    badge.title = `胜率 ${equity.winPct.toFixed(1)}% · 平局 ${equity.tiePct.toFixed(1)}%`;
+    badge.title = `胜 ${equity.winPct.toFixed(1)}% · 平 ${equity.tiePct.toFixed(1)}%`;
     container.appendChild(badge);
   }
 
@@ -1397,6 +1403,60 @@
     }
 
     return card;
+  }
+
+  function clearFoldEffects() {
+    el.stageWrap.querySelectorAll('.fold-effect').forEach((effect) => effect.remove());
+  }
+
+  function playFoldEffects(previous, next) {
+    if (!previous || !next || previous.handId !== next.handId) {
+      clearFoldEffects();
+      return;
+    }
+    for (const seat of next.seats) {
+      if (seat?.folded !== true) continue;
+      const before = previous.seats[seat.seatIndex];
+      if (before?.folded !== false) continue;
+      // Capture the outgoing meshes and DOM cards before the new view is rendered.
+      try {
+        window.HoldLab3D?.triggerFoldEffect?.(seat.seatIndex);
+      } catch (err) {
+        window.__holdlabErrors.push(`HoldLab3D.triggerFoldEffect: ${err?.message || err}`);
+      }
+
+      const isHero = seat.seatIndex === previous.viewerSeat;
+      const seatElement = isHero ? el.mySeat
+        : el.opponents.querySelector(`[data-seat-index="${seat.seatIndex}"]`);
+      const existingCards = seatElement?.querySelector('.cards');
+      const anchor = existingCards || seatElement?.querySelector(isHero ? '.my-plaque' : '.seat-card');
+      if (!anchor) continue;
+      const stage = el.stageWrap.getBoundingClientRect();
+      const bounds = anchor.getBoundingClientRect();
+      const x = bounds.left + bounds.width / 2 - stage.left;
+      const y = bounds.top + bounds.height / 2 - stage.top;
+      const effect = createEl('div', 'fold-effect');
+      effect.setAttribute('aria-hidden', 'true');
+      effect.style.left = `${x}px`;
+      effect.style.top = `${y}px`;
+      effect.style.setProperty('--muck-x', `${(stage.width / 2 - x) * 0.45}px`);
+      effect.style.setProperty('--muck-y', `${(stage.height * 0.48 - y) * 0.45}px`);
+      if (existingCards || before.hasCards) {
+        const muck = createEl('div', isHero ? 'cards fold-muck is-hero' : 'cards fold-muck');
+        if (existingCards) {
+          for (const card of existingCards.children) muck.appendChild(card.cloneNode(true));
+        } else {
+          muck.append(renderCard(null, true), renderCard(null, true));
+        }
+        effect.appendChild(muck);
+      }
+      const stamp = createEl('span', 'fold-stamp', '弃牌');
+      stamp.addEventListener('animationend', (event) => {
+        if (event.target === stamp) effect.remove();
+      });
+      effect.appendChild(stamp);
+      el.stageWrap.appendChild(effect);
+    }
   }
 
   function renderTableBadges(view) {
@@ -2390,7 +2450,8 @@
       button.textContent = view?.handId ? '再来一手' : '开始一手';
       button.disabled = !(hostControlsEnabled && canStartPhase && eligibleCount >= 2) || view?.paused === true;
     }
-    if (el.dealerSelect) el.dealerSelect.disabled = !hostControlsEnabled;
+    el.dealerPickerWrap.hidden = !amRoomHost();
+    el.dealerSelect.disabled = !hostControlsEnabled;
 
     // Action log
     clearChildren(el.actionLog);
@@ -2413,6 +2474,9 @@
     const derived = logic.deriveTableState(view, {
       pending: state.pending || view?.paused === true || !isWsOpen()
     });
+    el.avatarPickerWrap.hidden = view?.viewerSeat == null;
+    el.myAvatarSelect.disabled = !derived.me || !!state.hostHandoff || !isWsOpen();
+    if (derived.me) el.myAvatarSelect.value = derived.me.avatar;
 
     if (el.phaseLabel) el.phaseLabel.textContent = derived.phaseLabel;
     el.turnText.textContent = view?.allInRunout ? '全下摊牌 · 逐街发牌' : view?.paused ? '' : derived.turnText;
@@ -2726,6 +2790,7 @@
     const identity = reconnectIdentity(msg.roomCode);
     const enableP2p = Boolean(msg.snapshot.enableP2p);
     state.hostHandoff = ws;
+    state.p2pStatus = null;
     el.btnLeave.disabled = true;
     showToast('原房主已离开，你已成为新房主，正在接管房间…');
     renderTable();
@@ -2739,8 +2804,8 @@
         shareCode: info.shareCode
       })) throw new Error('与原房主的连接已断开');
 
-      // Give the ACK time to cross the old tunnel before switching EasyTier roles.
-      await new Promise((resolve) => setTimeout(resolve, 150));
+      // Let the old host finish shutting down EasyTier before claiming its virtual IP.
+      await new Promise((resolve) => setTimeout(resolve, 450));
       const p2p = enableP2p ? window.holdlab.startHostP2p({
         roomCode: info.roomCode, roomPort: info.port, customPeers: msg.snapshot.p2pPeers
       }).catch((err) => ({ ok: false, error: err?.message || '无法启动跨网直连' })) : null;
@@ -2902,6 +2967,7 @@
         }
         case protocol.SERVER_MSG.STATE: {
           state.pending = false;
+          playFoldEffects(state.view, msg.view);
           state.view = msg.view;
           state.isHost = Boolean(state.view?.seats?.[state.view.viewerSeat]?.isHost);
           showScreen('table');
@@ -3118,8 +3184,8 @@
     if (el.btnJoin.disabled || el.btnCreate.disabled || el.btnAiStart.disabled) return;
     setLobbyError('');
 
-    const nickname = el.joinNick.value.trim() || '好友';
-    const avatar = (el.joinAvatar && el.joinAvatar.value) || 'rabbit';
+    const nickname = el.joinNick.value.trim();
+    const avatar = el.joinAvatar.value;
     const raw = el.joinInvite.value.trim();
     const target = protocol.parseRoomCodeTarget(raw);
     let conn;
@@ -3178,6 +3244,7 @@
     if (!el.leaveConfirmModal.hidden) setLeaveConfirmOpen(false);
     closeTagModal();
     closeAddAiModal();
+    clearFoldEffects();
     dispose3D();
 
     state.mode = 'lobby';
@@ -3296,6 +3363,18 @@
       showToast(`已切换荷官：${dl ? dl.name : '荷官'}`);
     });
   }
+
+  el.myAvatarSelect.addEventListener('change', () => {
+    if (el.myAvatarSelect.disabled) return;
+    const avatar = el.myAvatarSelect.value;
+    if (!sendWs({ type: protocol.CLIENT_MSG.SET_AVATAR, avatar })) {
+      el.myAvatarSelect.value = state.view.seats[state.view.viewerSeat].avatar;
+      return;
+    }
+    state.conn.avatar = avatar;
+    el.joinAvatar.value = el.createAvatar.value = avatar;
+    selectAiAvatar(avatar);
+  });
 
   if (el.btnToggleSidebar && el.tableScreen) {
     el.btnToggleSidebar.addEventListener('click', () => {

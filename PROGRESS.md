@@ -2,10 +2,16 @@
 
 更新于 2026-12-11。项目启动说明见 [README.md](README.md)，产品需求见 [PROJECT.md](PROJECT.md)，技术架构见 [ARCHITECTURE.md](ARCHITECTURE.md)。
 
-## 当前进度（v0.25.0）
+## 当前进度（v0.26.0）
 
-已完成 **v0.25.0** 全部开发、119 项自动化测试、Electron 冒烟测试、带「一对 A」图标的 Windows 安装包与便携版构建，并同步推送至 GitHub（`arthuryang2003/HoldLab`）：
+已完成 **v0.26.0** 全部开发、122 项自动化测试、Electron 冒烟测试、带「一对 A」图标的 Windows 安装包与便携版构建，并同步推送至 GitHub（`arthuryang2003/HoldLab`）：
 
+- **v0.26.0（弃牌 3D/2D 特效、ALL-IN 胜率文案、荷官精简与权限隐藏、牌桌内换形象与重进偏好、房主迁移 P2P 容错修复）**：
+  - **弃牌特效**（`src/client/scene3d.js`, `src/client/app.js`, `src/client/styles.css`）：玩家或对手弃牌时触发 420ms 3D 盖牌滑向荷官淡出动画与 650ms 2D「弃牌」印章涟漪特效。
+  - **ALL-IN 胜率显示**（`src/client/app.js`）：全下实时徽章文案改为「胜率 XX.X%」（不再显示「权益」）。
+  - **荷官选择器精简**（`src/client/index.html`, `src/client/app.js`）：文案统一由「3D 荷官」精简为「荷官」，非房主玩家自动隐藏该选择器。
+  - **牌桌内换形象与重进规则**（`src/shared/protocol.js`, `src/server/roomServer.js`, `src/client/index.html`, `src/client/app.js`）：新增 `SET_AVATAR` 协议与工具栏「形象」下拉框支持局内实时更换 3D 动物形象；重进房间时若选定新形象则以新形象为准、若留空昵称则保留原昵称，同时完整恢复原筹码量与买入记录。
+  - **房主迁移跨网直连异常修复**（`src/main/main.js`, `src/main/easytierManager.js`, `src/client/app.js`）：接管房主时清理旧客户端隧道状态并等待 450ms 待原房主释放虚拟 IP，放宽 `start-host-p2p` 房间校验，EasyTier 启动期异常退出自动重试 2 次再报错，彻底消除房主转移后「跨网直连异常」。
 - **v0.25.0（离桌再返完整恢复、买入上限锁定、全下逐街发牌与实时胜率、暂停/局内改时限、内置直连更新器）**：
   - **离桌/房主转移后重进完整恢复**（`src/engine/game.js`, `src/server/roomServer.js`）：房间快照新增 `departedPlayers` 账本（按 `clientUid` 索引），房主意外退出触发房主转移后，再次凭房间号与原 `clientUid` 加入房间时自动恢复原先选择的 3D 动物形象、剩余筹码量、累计买入记录与牌桌统计（且不再被加入表单默认形象覆盖）。
   - **重新买入上限限制**（`src/engine/game.js`, `src/client/app.js`）：单次重新买入上限锁定为本桌 `startingStack`（如初始买入 2000，则单次最多再买入 2000），客户端输入框与服务端双重校验。
@@ -37,7 +43,7 @@
   - 完成全牌型成牌概率（含「到河牌变大」汇总、排除公共牌纯对子）、2–8 人桌翻前 169 牌 GTO 库与翻后多人 DCFR+ 异步求解器、本土实战规则引擎、可选 DeepSeek AI 教练（含连接测试）及统一决策胶囊 UI。
 
 ### 最新实测记录（Windows 11 x64 / Node v22.22.1 / Electron 45.6.2）
-- `npm test`：**119/119 全部通过**（覆盖规则引擎、AI、全牌型概率、2–8 人 GTO 求解器、本土实战、DeepSeek 服务、重新买入上限与房主禁用策略、动态选座与倒计时、房主迁移与离桌重返恢复、全下逐街发牌与实时胜率、暂停与动态时限、内置更新器、EasyTier 双进程真实端口转发与进程清理）。
+- `npm test`：**122/122 全部通过**（含 v0.26.0 牌桌内换形象、重进形象/昵称优先级与 EasyTier 房主迁移启动重试回归测试）。
 - `npx electron . --smoke-test`：**通过（`SMOKE_OK`，退出码 `0`）**。
 - `dist/win-unpacked/HoldLab.exe --smoke-test`：**通过（`EXE_SMOKE_EXIT=0`）**。
 - 真实公共 EasyTier 节点端到端实测：双 `--no-tun` 节点经公共节点打通转发耗时 **1.8 秒**。

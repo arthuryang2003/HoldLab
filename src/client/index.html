@@ -60,8 +60,8 @@
         </div>
 
         <div class="field-group">
-          <span class="field-label">3D 荷官</span>
-          <div id="ai-dealer-picker" class="dealer-grid" role="radiogroup" aria-label="选择 3D 荷官"></div>
+          <span class="field-label">荷官</span>
+          <div id="ai-dealer-picker" class="dealer-grid" role="radiogroup" aria-label="选择荷官"></div>
           <input type="hidden" id="ai-dealer">
         </div>
 
@@ -116,7 +116,7 @@
           </label>
         </div>
 
-        <label>3D 荷官<select id="create-dealer"></select></label>
+        <label>荷官<select id="create-dealer"></select></label>
 
         <div class="row">
           <label>大盲注 (BB)<input id="create-bb" type="number" min="2" step="2" value="20" required aria-describedby="create-blinds-hint"></label>
@@ -209,9 +209,13 @@
           </select>
         </label>
 
-        <label class="dealer-toolbar-picker" for="dealer-select">
-          <span>3D 荷官</span>
+        <label class="dealer-toolbar-picker" id="dealer-picker-wrap" for="dealer-select" hidden>
+          <span>荷官</span>
           <select id="dealer-select"></select>
+        </label>
+        <label class="avatar-toolbar-picker" id="avatar-picker-wrap" hidden>
+          <span>形象</span>
+          <select id="my-avatar-select"></select>
         </label>
 
         <button type="button" class="btn small ghost" id="btn-coach-toggle" aria-controls="coach-panel" aria-pressed="false">策略推荐：关</button>
