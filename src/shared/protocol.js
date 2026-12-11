@@ -40,6 +40,7 @@
     START_HAND: 'start_hand',
     ACTION: 'action',
     SHOW_CARDS: 'show_cards',
+    SEND_GIFT: 'send_gift',
     SET_AVATAR: 'set_avatar',
     SET_DEALER: 'set_dealer',
     SET_PAUSED: 'set_paused',
@@ -56,12 +57,15 @@
   const SERVER_MSG = Object.freeze({
     WELCOME: 'welcome',
     STATE: 'state',
+    GIFT_EVENT: 'gift_event',
     HOST_HANDOFF: 'host_handoff',
     HOST_MIGRATED: 'host_migrated',
     ROOM_CLOSED: 'room_closed',
     ERROR: 'error',
     PONG: 'pong'
   });
+
+  const GIFT_TYPES = Object.freeze(['rose', 'tomato']);
 
   const ERROR_CODES = Object.freeze({
     BAD_MESSAGE: 'BAD_MESSAGE',
@@ -323,6 +327,7 @@
     ACTION_TYPES,
     CLIENT_MSG,
     SERVER_MSG,
+    GIFT_TYPES,
     ERROR_CODES,
     SUIT_SYMBOLS,
     SUIT_COLORS,

@@ -138,6 +138,7 @@
   const PLAYER_TAG_LIST = normalizeList(protocol.PLAYER_TAGS, FALLBACK_PLAYER_TAGS, 'tag');
   const PLAYER_TAG_MAP = new Map(PLAYER_TAG_LIST.map((t) => [t.id, t]));
   const MSG_SET_DEALER = (protocol.CLIENT_MSG && protocol.CLIENT_MSG.SET_DEALER) || 'set_dealer';
+  const GIFT_ICONS = Object.freeze({ rose: '🌹', tomato: '🍅' });
 
   // ------------------------------------------------------------------ localStorage player tags
   const TAG_STORAGE_KEY = 'holdlab_player_tags_v1';
@@ -396,6 +397,8 @@
     dealerAvatar: DEALER_LIST[0].id,
     scene3dReady: false,
     scene3dWebgl: false,
+    scene3d: null,
+    giftPicker: null,
     scene3dRetryTimer: null,
     scene3dRetries: 0,
     stageSize: null,
@@ -592,6 +595,10 @@
 
   function showScreen(screen) {
     const isTable = screen === 'table';
+    if (!isTable) {
+      closeGiftPicker();
+      document.querySelectorAll('.gift-flight, .gift-impact').forEach((effect) => effect.remove());
+    }
     if (el.lobby) el.lobby.classList.toggle('hidden', isTable);
     if (el.tableScreen) el.tableScreen.classList.toggle('hidden', !isTable);
     if (isTable) {
@@ -656,6 +663,7 @@
       try {
         state.scene3dWebgl = api.init(el.scene3dMount)?.webgl === true;
         state.scene3dReady = true;
+        state.scene3d = api;
         if (typeof api.setDealer === 'function' && state.dealerAvatar) {
           api.setDealer(state.dealerAvatar);
         }
@@ -728,6 +736,7 @@
     }
     state.scene3dReady = false;
     state.scene3dWebgl = false;
+    state.scene3d = null;
     el.stageWrap.classList.remove('webgl-active');
   }
 
@@ -1306,7 +1315,7 @@
   }
 
   // ------------------------------------------------------------------ rendering
-  function renderCard(cardStr, faceDown) {
+  function renderCard(cardStr, faceDown, winning = false) {
     if (faceDown || !cardStr) {
       const back = createEl('div', 'playing-card back', '');
       back.setAttribute('aria-label', '暗牌');
@@ -1314,6 +1323,7 @@
     }
     const info = protocol.formatCard(cardStr);
     const cardEl = createEl('div', `playing-card ${info.color}`);
+    if (winning) cardEl.classList.add('card-winning');
     cardEl.appendChild(createEl('span', 'card-rank', info.rank));
     cardEl.appendChild(createEl('span', 'card-suit', info.suitSymbol));
     cardEl.setAttribute('aria-label', info.display);
@@ -1355,7 +1365,7 @@
     container.appendChild(badge);
   }
 
-  function renderSeatCard(seat, view, isMe) {
+  function renderSeatCard(seat, view, isMe, bestFive) {
     const handOver = view?.phase === protocol.PHASES.HAND_OVER;
     const shownCards = handOver && seat.shownCards;
     const showFoldBadge = isMe && seat.folded && seat.holeCards?.length;
@@ -1429,6 +1439,19 @@
       renderSeatCountdown(plaque, seat, view);
       card.appendChild(plaque);
     } else {
+      const av = avatarInfo(seat.avatar, seat.seatIndex);
+      const canGift = canSendGiftTo(seat.seatIndex, view);
+      const avatar = createEl(canGift ? 'button' : 'span', 'seat-avatar', av.emoji);
+      if (canGift) {
+        avatar.type = 'button';
+        avatar.title = '';
+        avatar.setAttribute('aria-label', `送礼给 ${seat.nickname || av.name}`);
+        avatar.addEventListener('click', (event) => {
+          event.stopPropagation();
+          openGiftPicker(seat.seatIndex, avatar);
+        });
+      }
+      topRow.appendChild(avatar);
       const key = playerTagKey(seat);
       const saved = state.playerTags[key];
       const tagDef = saved && saved.tagId ? PLAYER_TAG_MAP.get(saved.tagId) : null;
@@ -1476,7 +1499,7 @@
       const cardsWrap = createEl('div', 'cards');
       if (holeCards?.length) {
         for (const c of holeCards) {
-          cardsWrap.appendChild(renderCard(c, false));
+          cardsWrap.appendChild(renderCard(c, false, bestFive?.has(c)));
         }
       } else if (seat.hasCards) {
         cardsWrap.appendChild(renderCard(null, true));
@@ -1506,7 +1529,7 @@
       const headCards = createEl('div', 'showdown-head-cards');
       const faceCards = createEl('div', 'cards is-revealed');
       for (const c of holeCards) {
-        faceCards.appendChild(renderCard(c, false));
+        faceCards.appendChild(renderCard(c, false, bestFive?.has(c)));
       }
       if (shownCards) faceCards.appendChild(createEl('span', 'card-status', '亮牌'));
       headCards.appendChild(faceCards);
@@ -1635,12 +1658,153 @@
     }
   }
 
-  function renderBoard(view) {
+  function renderBoard(view, winningCards) {
     clearChildren(el.board);
     const cards = (view && view.board) || [];
     for (const c of cards) {
-      el.board.appendChild(renderCard(c, false));
+      el.board.appendChild(renderCard(c, false, winningCards.has(c)));
     }
+  }
+
+  // ------------------------------------------------------------------ table gifts
+  function canSendGiftTo(toSeat, view = state.view) {
+    const fromSeat = view?.viewerSeat;
+    return Number.isInteger(fromSeat) && fromSeat !== toSeat &&
+      Boolean(view.seats?.[fromSeat] && view.seats[toSeat]);
+  }
+
+  function closeGiftPicker(restoreFocus = false) {
+    const picker = state.giftPicker;
+    if (!picker) return;
+    state.giftPicker = null;
+    picker.element.remove();
+    picker.anchor.setAttribute('aria-expanded', 'false');
+    if (restoreFocus) picker.anchor.focus();
+  }
+
+  function openGiftPicker(toSeat, anchor) {
+    const wasOpen = state.giftPicker?.anchor === anchor;
+    closeGiftPicker();
+    if (wasOpen || !canSendGiftTo(toSeat)) return;
+
+    const element = createEl('div', 'gift-picker');
+    for (const giftType of protocol.GIFT_TYPES) {
+      const button = createEl('button', 'gift-picker-button', GIFT_ICONS[giftType]);
+      button.type = 'button';
+      button.dataset.giftType = giftType;
+      button.setAttribute('aria-label', giftType === 'rose' ? '玫瑰' : '番茄');
+      button.addEventListener('click', () => {
+        closeGiftPicker(true);
+        if (!canSendGiftTo(toSeat)) return;
+        if (state.mode === 'online') sendWs({ type: protocol.CLIENT_MSG.SEND_GIFT, toSeat, giftType });
+        else playGiftEffect({ fromSeat: state.view.viewerSeat, toSeat, giftType });
+      });
+      element.appendChild(button);
+    }
+    const host = anchor.closest('#tag-modal') || document.body;
+    host.appendChild(element);
+    const anchorRect = anchor.getBoundingClientRect();
+    const { width, height } = element.getBoundingClientRect();
+    const gap = 8;
+    const x = clampCenter(anchorRect.left + anchorRect.width / 2, width, gap, window.innerWidth - gap);
+    const bottom = anchorRect.bottom + gap;
+    const y = bottom + height <= window.innerHeight - gap ? bottom : Math.max(gap, anchorRect.top - gap - height);
+    element.style.left = `${x - width / 2}px`;
+    element.style.top = `${y}px`;
+    anchor.setAttribute('aria-expanded', 'true');
+    state.giftPicker = { element, anchor };
+    element.firstElementChild.focus();
+  }
+
+  function seatElement(seatIndex, view = state.view) {
+    return seatIndex === view?.viewerSeat ? el.mySeat
+      : el.opponents.querySelector(`[data-seat-index="${seatIndex}"]`);
+  }
+
+  function giftSeatPosition(seatIndex, anchors) {
+    const anchor = anchors?.seats?.[seatIndex];
+    if (visibleAnchor(anchor) && Number.isFinite(anchor.headX) && Number.isFinite(anchor.headY)) {
+      const mount = el.scene3dMount.getBoundingClientRect();
+      return { x: mount.left + anchor.headX, y: mount.top + anchor.headY };
+    }
+    const avatar = seatElement(seatIndex)?.querySelector('.seat-avatar, .avatar-circle');
+    const rect = avatar?.getBoundingClientRect();
+    return rect?.width && rect.height ? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 } : null;
+  }
+
+  function placeGiftEffect(element, point) {
+    element.setAttribute('aria-hidden', 'true');
+    element.style.left = `${point.x}px`;
+    element.style.top = `${point.y}px`;
+    document.body.appendChild(element);
+  }
+
+  function showGiftImpact(toSeat, giftType, point, reducedMotion) {
+    const rose = giftType === 'rose';
+    const impact = createEl('div', `gift-impact gift-impact-${giftType}`);
+    impact.appendChild(createEl('span', 'gift-impact-icon', GIFT_ICONS[giftType]));
+    if (!reducedMotion) {
+      const count = rose ? 14 : 12;
+      for (let i = 0; i < count; i++) {
+        const particle = createEl('span', 'gift-particle');
+        const angle = 2 * Math.PI * (i + Math.random() * 0.6) / count;
+        const distance = 32 + Math.random() * 34;
+        particle.style.setProperty('--gift-x', `${Math.cos(angle) * distance}px`);
+        particle.style.setProperty('--gift-y', `${Math.sin(angle) * distance}px`);
+        particle.style.setProperty('--gift-angle', `${angle}rad`);
+        particle.style.setProperty('--gift-size', `${5 + Math.random() * 6}px`);
+        if (rose && i % 3 === 0) particle.classList.add('gift-spark');
+        impact.appendChild(particle);
+      }
+      if (!rose) {
+        const target = seatElement(toSeat)?.querySelector('.seat-card');
+        target?.animate([
+          { translate: '0' }, { translate: '-4px 1px' }, { translate: '4px 0' },
+          { translate: '-2px 0' }, { translate: '0' }
+        ], { duration: 240, easing: 'ease-out' });
+      }
+    }
+    placeGiftEffect(impact, point);
+    setTimeout(() => impact.remove(), 800);
+    if (rose) {
+      if (window.HoldLabAudio?.playGiftRose) window.HoldLabAudio.playGiftRose?.();
+      else window.HoldLabAudio?.playWin?.();
+    } else {
+      if (window.HoldLabAudio?.playGiftTomato) window.HoldLabAudio.playGiftTomato?.();
+      else window.HoldLabAudio?.playFold?.();
+    }
+  }
+
+  function playGiftEffect({ fromSeat, toSeat, giftType }) {
+    if (!protocol.GIFT_TYPES.includes(giftType) || !Number.isInteger(fromSeat) ||
+        !Number.isInteger(toSeat) || fromSeat === toSeat ||
+        !state.view?.seats?.[fromSeat] || !state.view.seats[toSeat]) return;
+    const anchors = state.scene3d?.getAnchors?.();
+    const start = giftSeatPosition(fromSeat, anchors);
+    const end = giftSeatPosition(toSeat, anchors);
+    if (!start || !end) return;
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reducedMotion) {
+      showGiftImpact(toSeat, giftType, end, true);
+      return;
+    }
+
+    const flight = createEl('span', 'gift-flight', GIFT_ICONS[giftType]);
+    placeGiftEffect(flight, start);
+    const dx = end.x - start.x;
+    const dy = end.y - start.y;
+    const arc = Math.min(128, Math.max(48, Math.hypot(dx, dy) * 0.22), Math.min(start.y, end.y));
+    const frames = Array.from({ length: 13 }, (_, step) => {
+      const t = step / 12;
+      const y = dy * t - 4 * arc * t * (1 - t);
+      const rotation = Math.sign(dx) * (-24 + 48 * t);
+      return { transform: `translate(${dx * t}px, ${y}px) rotate(${rotation}deg) scale(${0.82 + 0.3 * Math.sin(Math.PI * t)})` };
+    });
+    flight.animate(frames, { duration: 720 }).onfinish = () => {
+      if (!flight.isConnected) return;
+      flight.remove();
+      showGiftImpact(toSeat, giftType, end, false);
+    };
   }
 
   function setOverlayOpen(element, open) {
@@ -2571,7 +2735,7 @@
       summary.appendChild(createEl('strong', 'showdown-title', `恭喜 ${title}！`));
       if (winner.bestFive?.length) {
         const cards = createEl('div', 'showdown-best-five');
-        for (const card of winner.bestFive) cards.appendChild(renderCard(card, false));
+        for (const card of winner.bestFive) cards.appendChild(renderCard(card, false, true));
         summary.appendChild(cards);
       }
       banner.appendChild(summary);
@@ -2600,6 +2764,56 @@
     el.pot.textContent = String(amount);
   }
 
+  function projectLegacySeatStack(anchors, seatIndex) {
+    const seat = anchors?.seats?.[seatIndex];
+    if (!anchors?.webgl || !visibleAnchor(seat) || !Number.isFinite(seat.headX) || !Number.isFinite(seat.headY)) return null;
+    const { width, height, dealerPot, dealerSpeech } = anchors;
+    if (!width || !height || !dealerPot || !dealerSpeech) return null;
+
+    // Recover the current camera from the two dealer projections, then project the seat's stack.
+    // The scene's public getAnchors predates getSeatStackScreenPos and has no stack entry.
+    const pitch = 33.5 * Math.PI / 180;
+    const sin = Math.sin(pitch);
+    const cos = Math.cos(pitch);
+    const plane = (height / 2) / Math.tan(27 * Math.PI / 180);
+    const vertical = (point) => (height / 2 - point.y) / plane;
+    const up = (y, z) => cos * y - sin * z;
+    const depth = (y, z) => sin * y + cos * z;
+    const potY = 0.88 + 0.42;
+    const potZ = -3.9 * 0.59;
+    const speechY = 3.65;
+    const speechZ = -(3.9 + 0.48 + 1.02);
+    const qPot = vertical(dealerPot);
+    const qSpeech = vertical(dealerSpeech);
+    const distance = (up(speechY, speechZ) - up(potY, potZ) +
+      qSpeech * depth(speechY, speechZ) - qPot * depth(potY, potZ)) / (qSpeech - qPot);
+    const shift = up(potY, potZ) - qPot * (distance - depth(potY, potZ));
+    const headY = 2.82;
+    const qHead = vertical({ y: seat.headY });
+    const headZ = (up(headY, 0) - shift - qHead * (distance - depth(headY, 0))) / (sin - qHead * cos);
+    const headX = (seat.headX - width / 2) * (distance - depth(headY, headZ)) / plane;
+    const angle = Math.atan2(headZ / (3.9 + 0.48 + 1.24), headX / (5.2 + 0.48 + 1.24)) - 0.26;
+    const stackX = Math.cos(angle) * 5.2 * 0.88;
+    const stackZ = Math.sin(angle) * 3.9 * 0.88;
+    const stackY = 0.88 + 0.16;
+    const stackDepth = distance - depth(stackY, stackZ);
+    return {
+      x: width / 2 + plane * stackX / stackDepth,
+      y: height / 2 - plane * (up(stackY, stackZ) - shift) / stackDepth
+    };
+  }
+
+  function payoutStackPosition(seatIndex, stage, anchors) {
+    const screen = state.scene3d?.getSeatStackScreenPos?.(seatIndex);
+    if (screen?.visible !== false && Number.isFinite(screen?.x) && Number.isFinite(screen?.y)) {
+      return { x: screen.x - stage.left, y: screen.y - stage.top };
+    }
+    const stack = projectLegacySeatStack(anchors, seatIndex);
+    if (!Number.isFinite(stack?.x) || !Number.isFinite(stack?.y)) return null;
+    const mount = el.scene3dMount.getBoundingClientRect();
+    return { x: stack.x + mount.left - stage.left, y: stack.y + mount.top - stage.top };
+  }
+
   function playPayoutEffects(view, awards) {
     const flightDuration = 1650;
     const potStagger = 550;
@@ -2607,14 +2821,15 @@
     const fadeDuration = 300;
     const stage = el.stageWrap.getBoundingClientRect();
     const source = stageBounds(el.pot, stage);
+    const anchors = state.scene3d?.getAnchors?.();
     const arrivalOffsets = new Map();
     let lastDelay = 0;
     for (const award of awards) {
       if (!source) break;
-      const slot = award.seatIndex === view.viewerSeat ? el.mySeat
-        : el.opponents.querySelector(`[data-seat-index="${award.seatIndex}"]`);
+      const stack = payoutStackPosition(award.seatIndex, stage, anchors);
+      const slot = seatElement(award.seatIndex, view);
       const plaque = stageBounds(slot?.querySelector(award.seatIndex === view.viewerSeat ? '.my-plaque' : '.seat-card'), stage);
-      if (!plaque) continue;
+      if (!stack && !plaque) continue;
       const amount = signedAmount(award.payout);
       const label = view.settlement.pots?.length > 1 ? `${award.label} ${amount}` : amount;
       const fly = createEl('span', 'payout-chip', label);
@@ -2627,13 +2842,12 @@
       el.payoutEffects.appendChild(fly);
       const x = (source.left + source.right) / 2;
       const y = (source.top + source.bottom) / 2;
-      const plaqueX = (plaque.left + plaque.right) / 2;
-      const cards = stageBounds(slot.querySelector('.showdown-head-cards'), stage);
+      const cards = stageBounds(slot?.querySelector('.showdown-head-cards'), stage);
       const offset = arrivalOffsets.get(award.seatIndex) ?? 0;
       const { offsetWidth, offsetHeight } = fly;
-      const targetX = clampCenter(plaqueX, offsetWidth, 8, stage.width - 8);
-      const targetY = Math.max(8 + offsetHeight / 2,
-        Math.min(plaque.top, cards?.top ?? plaque.top) - 6 - offset - offsetHeight / 2);
+      const targetX = stack?.x ?? clampCenter((plaque.left + plaque.right) / 2, offsetWidth, 8, stage.width - 8);
+      const targetTop = stack?.y ?? Math.min(plaque.top, cards?.top ?? plaque.top);
+      const targetY = Math.max(8 + offsetHeight / 2, targetTop - 6 - offset - offsetHeight / 2);
       arrivalOffsets.set(award.seatIndex, offset + offsetHeight + 4);
       fly.style.left = `${x}px`;
       fly.style.top = `${y}px`;
@@ -2775,11 +2989,12 @@
     el.pausedStatus.hidden = view?.paused !== true;
     const settled = view?.phase === protocol.PHASES.HAND_OVER && view.settlement;
     const winners = settled ? logic.describeSettlementWinners(view) : [];
+    const winningCardsBySeat = new Map(winners.map(({ seatIndex, bestFive }) => [seatIndex, new Set(bestFive)]));
     const awards = settled ? settlementAwards(view, winners) : [];
     const animatePayout = updatePayoutHand(view, awards);
     renderPot(view);
 
-    renderBoard(view);
+    renderBoard(view, new Set(winners.flatMap((winner) => winner.bestFive)));
 
     const choosingSeat = view?.viewerSeat === null && state.conn?.choosingSeat === true;
     el.seatPickBanner.hidden = !choosingSeat;
@@ -2798,15 +3013,17 @@
       const seat = view.seats?.[seatIndex];
       const slot = createEl('div', seat ? 'opponent-slot' : 'opponent-slot seat-empty');
       slot.dataset.seatIndex = seatIndex;
-      const content = seat ? renderSeatCard(seat, view, false) : renderEmptySeat(view, seatIndex, choosingSeat);
+      const content = seat ? renderSeatCard(seat, view, false, winningCardsBySeat.get(seatIndex))
+        : renderEmptySeat(view, seatIndex, choosingSeat);
       if (content) slot.appendChild(content);
       el.opponents.appendChild(slot);
     }
 
     clearChildren(el.mySeat);
     if (derived.me) {
-      el.mySeat.appendChild(renderSeatCard(derived.me, view, true));
+      el.mySeat.appendChild(renderSeatCard(derived.me, view, true, winningCardsBySeat.get(view.viewerSeat)));
     }
+    if (state.giftPicker && !state.giftPicker.anchor.isConnected) closeGiftPicker();
 
     updateTurnCountdown();
     if (hasTurnCountdown(view) && state.countdownInterval === null) {
@@ -2884,7 +3101,20 @@
     state.tagModalSelectedTag = saved.tagId || null;
 
     const av = avatarInfo(seat.avatar, seat.seatIndex);
-    if (el.tagModalAvatar) el.tagModalAvatar.textContent = av.emoji;
+    if (el.tagModalAvatar) {
+      const avatar = el.tagModalAvatar;
+      const canGift = canSendGiftTo(seatIndex, view);
+      avatar.textContent = av.emoji;
+      avatar.classList.toggle('is-gift-trigger', canGift);
+      if (canGift) {
+        avatar.tabIndex = 0;
+        avatar.setAttribute('role', 'button');
+        avatar.setAttribute('aria-label', `送礼给 ${seat.nickname || av.name}`);
+        avatar.setAttribute('aria-expanded', 'false');
+      } else {
+        for (const attribute of ['tabindex', 'role', 'aria-label', 'aria-expanded']) avatar.removeAttribute(attribute);
+      }
+    }
     if (el.tagModalTitle) el.tagModalTitle.textContent = seat.nickname || `座位 ${seat.seatIndex + 1}`;
     if (el.tagModalSub) {
       const roleText = isMe ? (amRoomHost(view) ? '房主' : '玩家') : seat.isAI
@@ -2951,6 +3181,7 @@
   }
 
   function closeTagModal() {
+    closeGiftPicker();
     const restoreFocus = state.tagModalSeatIndex != null && state.tagModalSeatIndex === state.view?.viewerSeat;
     state.tagModalSeatIndex = null;
     if (el.tagModal) el.tagModal.hidden = true;
@@ -3292,6 +3523,9 @@
           renderTable();
           break;
         }
+        case protocol.SERVER_MSG.GIFT_EVENT:
+          playGiftEffect(msg);
+          break;
         case protocol.SERVER_MSG.HOST_HANDOFF:
           acceptHostHandoff(ws, msg);
           break;
@@ -3775,11 +4009,27 @@
       if (ev.target === el.tagModal) closeTagModal();
     });
   }
+  if (el.tagModalAvatar) {
+    const openProfileGiftPicker = () => openGiftPicker(state.tagModalSeatIndex, el.tagModalAvatar);
+    el.tagModalAvatar.addEventListener('click', openProfileGiftPicker);
+    el.tagModalAvatar.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
+      openProfileGiftPicker();
+    });
+  }
+
+  document.addEventListener('pointerdown', (event) => {
+    const picker = state.giftPicker;
+    if (picker && !picker.element.contains(event.target) && !picker.anchor.contains(event.target)) closeGiftPicker();
+  });
 
   window.addEventListener('keydown', (ev) => {
     if (ev.key !== 'Escape') return;
     if (el.aiSettingsModal.open) return;
-    if (!el.leaveConfirmModal.hidden) {
+    if (state.giftPicker) {
+      closeGiftPicker(true);
+    } else if (!el.leaveConfirmModal.hidden) {
       setLeaveConfirmOpen(false, true);
     } else if (!el.addAiModal.hidden) {
       closeAddAiModal(true);
@@ -3791,6 +4041,7 @@
   });
 
   window.addEventListener('resize', () => {
+    closeGiftPicker();
     if (state.mode === 'online') resize3D();
   });
 

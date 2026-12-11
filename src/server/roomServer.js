@@ -6,7 +6,7 @@ const protocol = require('../shared/protocol');
 const network = require('./network');
 const { LanDiscoveryResponder } = require('./lanDiscovery');
 
-const { ERROR_CODES, CLIENT_MSG, SERVER_MSG, DEFAULT_CONFIG, DEFAULT_PORT, AVATARS, AI_DIFFICULTIES, PHASES } = protocol;
+const { ERROR_CODES, CLIENT_MSG, SERVER_MSG, DEFAULT_CONFIG, DEFAULT_PORT, AVATARS, AI_DIFFICULTIES, PHASES, GIFT_TYPES } = protocol;
 const PORT_RETRIES = 10;
 const HANDOFF_TIMEOUT_MS = 10_000;
 const MIGRATION_SHUTDOWN_MS = 250;
@@ -14,6 +14,7 @@ const MAX_NICKNAME = 16;
 const DEFAULT_AI_DELAY_MS = 1000;
 const SHOWDOWN_COOLDOWN_MS = 4500;
 const FOLD_COOLDOWN_MS = 3000;
+const GIFT_COOLDOWN_MS = 450;
 const VALID_AVATAR_IDS = new Set(AVATARS.map((a) => a.id));
 const VALID_DIFFICULTY_IDS = new Set(AI_DIFFICULTIES.map((d) => d.id));
 
@@ -767,6 +768,7 @@ class RoomServer {
     try {
       if (this.pendingHandoff &&
           ![CLIENT_MSG.PING, CLIENT_MSG.JOIN, CLIENT_MSG.LEAVE_ROOM, CLIENT_MSG.HOST_HANDOFF_ACK].includes(msg.type)) {
+        if (msg.type === CLIENT_MSG.SEND_GIFT) return;
         this._sendError(ws, ERROR_CODES.BAD_MESSAGE, '房主正在迁移，请稍后操作');
         return;
       }
@@ -791,6 +793,9 @@ class RoomServer {
           break;
         case CLIENT_MSG.SHOW_CARDS:
           this._handleShowCards(ws, msg);
+          break;
+        case CLIENT_MSG.SEND_GIFT:
+          this._handleSendGift(ws, msg);
           break;
         case CLIENT_MSG.SET_AVATAR:
           this._handleSetAvatar(ws, msg);
@@ -1135,6 +1140,22 @@ class RoomServer {
       return;
     }
     this._broadcast();
+  }
+
+  _handleSendGift(ws, { toSeat, giftType }) {
+    const player = this._playerOf(ws);
+    if (!player || !Number.isInteger(toSeat) || !GIFT_TYPES.includes(giftType)) return;
+
+    const target = this.players.get(toSeat);
+    if (!target || target.leftTable || target === player) return;
+
+    const timestamp = Date.now();
+    if (player.lastGiftAt !== undefined && timestamp - player.lastGiftAt < GIFT_COOLDOWN_MS) return;
+
+    player.lastGiftAt = timestamp;
+    const event = { type: SERVER_MSG.GIFT_EVENT, id: network.generateToken(), fromSeat: player.seatIndex, toSeat, giftType, timestamp };
+    for (const member of this.players.values()) this._send(member.ws, event);
+    for (const spectator of this.spectators.keys()) this._send(spectator, event);
   }
 
   _handleSetAvatar(ws, { avatar }) {
