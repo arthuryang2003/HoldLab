@@ -1021,6 +1021,33 @@ input[type="range"] {
   box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.12);
 }
 
+.seat-avatar {
+  display: inline-grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 25px;
+  height: 25px;
+  padding: 0;
+  border: 1px solid var(--gold-border);
+  border-radius: 50%;
+  background: linear-gradient(145deg, #293444, #141923);
+  color: var(--ink);
+  font: 15px/1 "Segoe UI Emoji", "Apple Color Emoji", sans-serif;
+  cursor: pointer;
+}
+
+.seat-avatar:hover,
+.modal-avatar.is-gift-trigger:hover {
+  border-color: var(--gold-bright);
+  box-shadow: 0 0 7px #e6bd6666;
+}
+
+.seat-avatar:focus-visible,
+.modal-avatar.is-gift-trigger:focus-visible {
+  outline: 2px solid var(--gold-bright);
+  outline-offset: 2px;
+}
+
 .seat-identity {
   min-width: 0;
   flex: 1 1 auto;
@@ -1979,6 +2006,28 @@ input[type="range"] {
   font-weight: 900;
 }
 
+.playing-card.card-winning,
+.seat-card.me .playing-card.card-winning,
+.opponent-slot .is-revealed .playing-card.card-winning {
+  border-color: #ffda65;
+  box-shadow:
+    inset 0 0 7px #ffd673a6,
+    0 0 0 1px #f9b82e,
+    0 0 9px #ffe27deb,
+    0 0 19px #ffae38a3;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .playing-card.card-winning {
+    animation: winning-card-lift 1.45s ease-in-out infinite;
+  }
+
+  @keyframes winning-card-lift {
+    0%, 100% { translate: 0 -1px; }
+    50% { translate: 0 -4px; }
+  }
+}
+
 .showdown-amount {
   color: #ffdb85;
   font-weight: 900;
@@ -2850,6 +2899,10 @@ input[type="range"] {
   font-size: 24px;
 }
 
+.modal-avatar.is-gift-trigger {
+  cursor: pointer;
+}
+
 .modal-head h3 {
   margin: 0;
   font-size: 17px;
@@ -3303,10 +3356,144 @@ input[type="range"] {
   }
 }
 
+.gift-picker {
+  position: fixed;
+  z-index: 82;
+  display: flex;
+  gap: 4px;
+  padding: 5px;
+  border: 1px solid #b88d4b;
+  border-radius: 12px;
+  background: #211922;
+  box-shadow: 0 5px 16px #0b080dd4;
+}
+
+.gift-picker-button {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: #ffffff0d;
+  font: 24px/1 "Segoe UI Emoji", "Apple Color Emoji", sans-serif;
+  cursor: pointer;
+}
+
+.gift-picker-button:hover,
+.gift-picker-button:focus-visible {
+  border-color: #e1ba70;
+  background: #ffffff24;
+}
+
+.gift-picker-button:focus-visible {
+  outline: 2px solid #ffdc91;
+  outline-offset: -2px;
+}
+
+.gift-flight,
+.gift-impact {
+  position: fixed;
+  z-index: 83;
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  translate: -50% -50%;
+  font: 36px/1 "Segoe UI Emoji", "Apple Color Emoji", sans-serif;
+  pointer-events: none;
+}
+
+.gift-flight {
+  filter: drop-shadow(0 3px 5px #1b080cab);
+}
+
+.gift-impact-rose {
+  --gift-duration: 720ms;
+  --gift-accent: #ff93b7;
+  filter: drop-shadow(0 0 7px #ff75a4);
+}
+
+.gift-impact-rose .gift-impact-icon {
+  animation: gift-rose-bloom var(--gift-duration) ease-out both;
+}
+
+.gift-impact-tomato {
+  --gift-duration: 560ms;
+  --gift-accent: #f84e32;
+  filter: drop-shadow(0 0 4px #f94226);
+}
+
+.gift-impact-tomato .gift-impact-icon {
+  animation: gift-tomato-splat var(--gift-duration) ease-out both;
+}
+
+.gift-particle {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: var(--gift-size, 7px);
+  height: var(--gift-size, 7px);
+  translate: -50% -50%;
+  background: var(--gift-accent);
+  animation: gift-particle-burst var(--gift-duration) ease-out both;
+}
+
+.gift-impact-rose .gift-particle {
+  border-radius: 80% 15% 80% 20%;
+  background: linear-gradient(135deg, #ffe6f3, #ff5792 75%);
+}
+
+.gift-impact-rose .gift-spark {
+  border-radius: 0;
+  background: #fff0b7;
+  clip-path: polygon(50% 0%, 61% 38%, 100% 50%, 62% 61%, 50% 100%, 38% 61%, 0% 50%, 38% 38%);
+}
+
+.gift-impact-tomato .gift-particle {
+  border-radius: 60% 45% 55% 30%;
+  background: radial-gradient(circle at 35% 30%, #ff9d63, #f03721 75%);
+}
+
+@keyframes gift-rose-bloom {
+  0% { opacity: 0; scale: 0.64; rotate: -13deg; }
+  24% { opacity: 1; scale: 1.22; rotate: 7deg; }
+  55% { opacity: 1; scale: 1.05; rotate: 2deg; }
+  100% { opacity: 0; scale: 0.93; rotate: 9deg; }
+}
+
+@keyframes gift-tomato-splat {
+  0% { opacity: 1; scale: 0.73 1.27; }
+  17% { opacity: 1; scale: 1.45 0.69; }
+  50% { opacity: 0.94; scale: 1.13 0.82; }
+  100% { opacity: 0; scale: 0.95 0.75; }
+}
+
+@keyframes gift-particle-burst {
+  0% { opacity: 0; transform: scale(0.4); }
+  18% { opacity: 1; }
+  100% {
+    opacity: 0;
+    transform: translate(var(--gift-x), var(--gift-y)) rotate(var(--gift-angle)) scale(0.55);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .gift-impact-rose .gift-impact-icon,
+  .gift-impact-tomato .gift-impact-icon {
+    animation: gift-impact-fade 400ms ease-out both;
+  }
+
+  .gift-particle,
   .fold-muck,
   .fold-stamp::after {
     display: none;
+  }
+
+  @keyframes gift-impact-fade {
+    0%, 65% { opacity: 1; }
+    100% { opacity: 0; }
   }
 
   .fold-stamp {
