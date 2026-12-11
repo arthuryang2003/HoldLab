@@ -2,10 +2,14 @@
 
 更新于 2026-12-11。项目启动说明见 [README.md](README.md)，产品需求见 [PROJECT.md](PROJECT.md)，技术架构见 [ARCHITECTURE.md](ARCHITECTURE.md)。
 
-## 当前进度（v0.26.2）
+## 当前进度（v0.26.3）
 
-已完成 **v0.26.2** 优化、123 项自动化测试、Electron 冒烟测试、带「一对 A」图标的 Windows 安装包与便携版构建，并同步推送至 GitHub（`arthuryang2003/HoldLab`）：
+已完成 **v0.26.3** 优化、123 项自动化测试、Electron 冒烟测试、带「一对 A」图标的 Windows 安装包与便携版构建，并同步推送至 GitHub（`arthuryang2003/HoldLab`）：
 
+- **v0.26.3（联网取消按钮、个人名牌放大精简、右下角操作栏恒定锚定与缩放稳定性修复）**：
+  - **取消连接按钮**（`src/client/index.html`, `src/client/app.js`）：加入好友牌桌在局域网探测、EasyTier 组网或 WebSocket 握手期间显示「取消连接」按钮，点击立即中止连接与后台通道、恢复按钮可用，并丢弃迟到回调。
+  - **个人名牌放大与精简**（`src/client/styles.css`, `src/client/app.js`）：显著放大本地玩家名牌（`.my-plaque` 最小宽 `215px`、头像 `44px`、昵称 `17px`、筹码 `18px`、加粗倒计时条），移除冗余的「在线」徽标，仅在离线或展示房主/庄家/买入等关键信息时显示。
+  - **操作栏恒定右下角锚定**（`src/client/app.js`, `src/client/styles.css`）：移除将 `#action-bar` 向上顶起的逻辑，使其始终固定在舞台右下角，基于未缩放 `offsetWidth` 确定性计算 `--action-scale`（窗口极窄时自动切换单列），并在窗口/全屏切换后追加下一帧复排，消除缩放抖动。
 - **v0.26.2（牌桌 HUD 等比缩放与初始/全屏排版修复）**：
   - **统一舞台等比缩放 `--stage-scale`**（`src/client/app.js`, `src/client/styles.css`）：以 `1280×720` 为基准计算 `0.76×–1.50×` 舞台缩放比例，驱动对手名牌、本地名牌与底牌、底池、桌面筹码角标、阶段提示、操作栏与策略面板随 3D 舞台同步等比缩放——初始窗口下紧凑不拥挤、操作栏不再顶上绿毡，全屏/大屏下玩家名牌等元素不再偏小。
   - **基于真实渲染尺寸防碰撞**：所有锚点夹紧与避让改用 `getBoundingClientRect()` 缩放后尺寸计算，避免大屏裁切或小屏与荷官重叠。

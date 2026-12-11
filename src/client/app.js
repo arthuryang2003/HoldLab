@@ -225,6 +225,7 @@
     joinInvite: $('join-invite'),
     joinP2pPeers: $('join-p2p-peers'),
     btnJoin: $('btn-join'),
+    btnJoinCancel: $('btn-join-cancel'),
 
     // Table screen
     tableScreen: $('table-screen'),
@@ -395,6 +396,8 @@
     scene3dWebgl: false,
     scene3dRetryTimer: null,
     scene3dRetries: 0,
+    stageSize: null,
+    stageLayoutFrame: null,
 
     dealerSpeechFrame: null,
     playerTags: loadPlayerTags(),
@@ -431,10 +434,11 @@
     if (el.lobbyError) el.lobbyError.textContent = message || '';
   }
 
-  function setJoinStatus(message) {
+  function setJoinStatus(message, connecting = false) {
     el.joinStatus.hidden = !message;
     el.joinStatus.textContent = message;
-    for (const button of [el.btnJoin, el.btnCreate, el.btnAiStart]) button.disabled = Boolean(message);
+    el.btnJoinCancel.hidden = !connecting;
+    for (const button of [el.btnJoin, el.btnCreate, el.btnAiStart]) button.disabled = connecting;
   }
 
   function displayVersion(value) {
@@ -752,28 +756,29 @@
     };
   }
 
-  function layoutStageActions(width, height, edge, ownBounds, handBounds, scale) {
-    const bar = el.actionBar;
-    if (bar.hidden) return;
+  function layoutStageActions(width, height, actionEdge, rightSeatBounds, handBounds, stageScale) {
+    const actionBar = el.actionBar;
+    if (actionBar.hidden) return;
+
+    const clearance = width - actionEdge - (rightSeatBounds ? rightSeatBounds.right + 12 : 0);
+    actionBar.classList.remove('is-compact');
+    if (rightSeatBounds && clearance < actionBar.offsetWidth * 0.68) {
+      actionBar.classList.add('is-compact');
+    }
+    const availableWidth = Math.max(200, clearance);
+    const actionScale = Math.max(0.68, Math.min(stageScale, availableWidth / Math.max(1, actionBar.offsetWidth)));
+    actionBar.style.setProperty('--action-scale', actionScale);
 
     const gap = 8;
-    const barRect = bar.getBoundingClientRect();
-    let bottom = edge;
-    if (ownBounds && width - edge - barRect.width < ownBounds.right + gap &&
-        height - edge > ownBounds.top - gap && height - edge - barRect.height < ownBounds.bottom + gap) {
-      bottom = height - ownBounds.top + gap;
-    }
-    bar.style.setProperty('--action-bottom', `${bottom}px`);
-
-    const barTop = height - bottom - barRect.height;
+    const barTop = height - actionEdge - actionBar.offsetHeight * actionScale;
     const popover = el.raisePopover;
-    let raiseBottomY = barTop - 9 * scale;
-    if (!popover.hidden && ownBounds &&
-        width - edge - popover.getBoundingClientRect().width < ownBounds.right + gap) {
-      raiseBottomY = Math.min(raiseBottomY, (handBounds ?? ownBounds).top - gap);
+    let raiseBottomY = barTop - 9 * actionScale;
+    if (!popover.hidden && rightSeatBounds &&
+        width - actionEdge - popover.offsetWidth * actionScale < rightSeatBounds.right + gap) {
+      raiseBottomY = Math.min(raiseBottomY, (handBounds ?? rightSeatBounds).top - gap);
     }
-    bar.style.setProperty('--raise-bottom', `${height - bottom - raiseBottomY}px`);
-    bar.style.setProperty('--raise-max-height', `${Math.max(0, raiseBottomY - edge)}px`);
+    actionBar.style.setProperty('--raise-bottom', `${height - actionEdge - raiseBottomY}px`);
+    actionBar.style.setProperty('--raise-max-height', `${Math.max(0, raiseBottomY - actionEdge)}px`);
   }
 
   function layoutDealerSpeech(point, stage, width, height) {
@@ -829,6 +834,16 @@
     const stageWrap = el.stageWrap;
     const width = stageWrap.clientWidth;
     const height = stageWrap.clientHeight;
+    const size = `${width}x${height}/${window.innerWidth}x${window.innerHeight}`;
+    if (state.stageSize !== size) {
+      state.stageSize = size;
+      if (state.stageLayoutFrame === null) {
+        state.stageLayoutFrame = requestAnimationFrame(() => {
+          state.stageLayoutFrame = null;
+          syncStageAnchors();
+        });
+      }
+    }
     if (!width || !height) return;
     const stageScale = Math.max(0.76, Math.min(1.5, Math.min(width / 1280, height / 720)));
     stageWrap.style.setProperty('--stage-scale', stageScale.toFixed(3));
@@ -1343,7 +1358,8 @@
       const plaque = createEl('div', 'seat-identity my-plaque');
       const metaRow = createEl('div', 'seat-meta-row');
       for (const tag of logic.describeSeatTags(seat)) {
-        metaRow.appendChild(createEl('span', `tag ${tag.kind}`, tag.text));
+        if (tag.kind === 'online') continue;
+        metaRow.appendChild(createEl('span', `tag ${tag.kind}`, tag.kind === 'offline' ? '离线' : tag.text));
       }
       plaque.appendChild(topRow);
       if (metaRow.childNodes.length) plaque.appendChild(metaRow);
@@ -2751,7 +2767,7 @@
 
   function setRoomLookupStatus(message, reconnecting) {
     if (reconnecting) setConnectionStatus(message, false, '');
-    else setJoinStatus(message);
+    else setJoinStatus(message, true);
   }
 
   function showRoomLookupProgress(status) {
@@ -2778,13 +2794,13 @@
     try {
       if (!window.holdlab?.p2pConnectRoom) throw new Error('请在桌面客户端中使用内置跨网直连');
       const result = await window.holdlab.p2pConnectRoom(conn.p2p);
-      if (state.conn !== conn) return;
+      if (state.roomLookup !== conn || state.conn !== conn) return;
       if (!result?.ok || !result.localUrl) throw new Error(result?.error || '房间连接失败');
       conn.transportMode = result.mode === 'lan' ? 'lan' : 'p2p';
       setRoomLookupStatus(conn.transportMode === 'lan' ? LAN_JOINING : P2P_JOINING, reconnecting);
       connectWs({ ...conn, wsUrl: result.localUrl });
     } catch (err) {
-      if (state.conn === conn) failP2pConnection(err?.message || '房间连接失败');
+      if (state.roomLookup === conn && state.conn === conn) failP2pConnection(err?.message || '房间连接失败');
     } finally {
       if (state.roomLookup === conn) state.roomLookup = null;
     }
@@ -2899,6 +2915,7 @@
         failP2pConnection('无法建立房间连接，请重试');
       } else if (!state.welcome) {
         state.mode = 'lobby';
+        setJoinStatus('');
         showScreen('lobby');
         setLobbyError(`连接地址无效：${err && err.message ? err.message : err}`);
       } else {
@@ -2958,7 +2975,7 @@
             break;
           }
           clearTimeout(joinTimeout);
-          if (awaitingWelcome && conn.p2p && !state.welcome) setJoinStatus('');
+          if (awaitingWelcome && !el.btnJoinCancel.hidden) setJoinStatus('');
           if (awaitingWelcome && onJoinFailure) stopP2p();
           awaitingWelcome = false;
           state.welcome = msg;
@@ -3008,6 +3025,7 @@
           } else if (!state.welcome) {
             closeWs();
             state.mode = 'lobby';
+            setJoinStatus('');
             showScreen('lobby');
             setLobbyError(errText);
           } else {
@@ -3040,6 +3058,7 @@
         failP2pConnection('房间连接已断开，请确认房主仍在开桌');
       } else if (!state.welcome) {
         state.mode = 'lobby';
+        setJoinStatus('');
         showScreen('lobby');
         setLobbyError('无法连接到房间，请确认房间信息和网络状态');
       } else {
@@ -3228,8 +3247,25 @@
       playerToken: conn.playerToken || readStoredValue(tokenStorageKey(conn.roomCode)) ||
         readStoredValue(tokenStorageKey(conn.roomCode, nickname))
     };
-    if (conn.p2p) connectP2p(joinConn);
-    else connectWs(joinConn);
+    state.pending = true;
+    if (conn.p2p) {
+      connectP2p(joinConn);
+    } else {
+      setJoinStatus('连接中…', true);
+      connectWs(joinConn);
+    }
+  }
+
+  function cancelJoin() {
+    if (el.btnJoinCancel.hidden) return;
+    state.roomLookup = null;
+    state.conn = null;
+    closeWs();
+    stopP2p();
+    state.pending = false;
+    state.mode = 'lobby';
+    setJoinStatus('已取消连接');
+    el.btnJoin.focus();
   }
 
   function parseDirectInvite(raw) {
@@ -3324,6 +3360,7 @@
   if (el.formAi) el.formAi.addEventListener('submit', handleAiQuickStart);
   if (el.formCreate) el.formCreate.addEventListener('submit', handleCreateSubmit);
   if (el.formJoin) el.formJoin.addEventListener('submit', handleJoinSubmit);
+  el.btnJoinCancel.addEventListener('click', cancelJoin);
   el.addAiForm.addEventListener('submit', submitAddAi);
   el.addAiClose.addEventListener('click', () => closeAddAiModal(true));
   el.addAiModal.addEventListener('click', (event) => {

@@ -161,7 +161,10 @@
 
         <p class="join-tip hint">局域网邀请地址也可粘贴到房间号栏。<br>断线后，可用原邀请信息重新入座。</p>
         <p id="join-status" class="join-status" role="status" aria-live="polite" aria-atomic="true" hidden></p>
-        <button type="submit" class="btn gold-btn" id="btn-join">加入好友牌桌</button>
+        <div class="join-actions">
+          <button type="submit" class="btn gold-btn" id="btn-join">加入好友牌桌</button>
+          <button type="button" class="btn ghost" id="btn-join-cancel" hidden>取消连接</button>
+        </div>
       </form>
     </div>
 
