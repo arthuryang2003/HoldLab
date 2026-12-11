@@ -109,22 +109,21 @@ async function listen(t, handler) {
   return `http://127.0.0.1:${server.address().port}`;
 }
 
-test('checks GitHub Releases for a newer version, the current version, and a missing release', async (t) => {
+test('checks the latest GitHub release for a newer or current version', async (t) => {
   const release = {
     tag_name: 'v0.23.1', name: 'Phase 1 patch', body: 'Release notes', published_at: '2026-12-11T00:00:00Z',
     html_url: `https://github.com/${DEFAULT_REPO}/releases/tag/v0.23.1`, assets
   };
   let received;
-  let status = 200;
   const apiBaseUrl = await listen(t, (req, res) => {
     received = req;
-    res.writeHead(status, { 'Content-Type': 'application/json' });
+    res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(release));
   });
   const currentVersion = '0.23.0';
-  const service = new UpdateService({ currentVersion, apiBaseUrl });
+  const service = new UpdateService({ currentVersion, apiBaseUrl, portableExePath: null });
   assert.deepEqual(await service.checkForUpdates(), {
-    ok: true, hasUpdate: true, currentVersion, latestVersion: release.tag_name,
+    ok: true, hasUpdate: true, currentVersion, isPortable: false, latestVersion: release.tag_name,
     releaseName: release.name, notes: release.body, publishedAt: release.published_at,
     htmlUrl: release.html_url, asset: assets[3]
   });
@@ -136,13 +135,53 @@ test('checks GitHub Releases for a newer version, the current version, and a mis
   const latest = await service.checkForUpdates();
   assert.equal(latest.ok, true);
   assert.equal(latest.hasUpdate, false);
+});
 
-  status = 404;
-  assert.deepEqual(await service.checkForUpdates(), {
-    ok: true, hasUpdate: false, currentVersion, latestVersion: currentVersion,
-    message: '当前已是最新版本（GitHub 暂未发布新版安装程序）',
-    releasesUrl: `https://github.com/${DEFAULT_REPO}/releases`
+test('falls back to the first published prerelease and selects the portable asset', async (t) => {
+  const draft = { tag_name: 'v1.0.0', draft: true, assets };
+  const prerelease = { tag_name: 'v0.24.1-rc.1', draft: false, prerelease: true, assets };
+  const requests = [];
+  let releases = [draft, prerelease];
+  const apiBaseUrl = await listen(t, (req, res) => {
+    requests.push(req.url);
+    if (req.url.endsWith('/latest')) {
+      res.writeHead(404).end();
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(releases));
   });
+  const currentVersion = '0.24.0';
+  const service = new UpdateService({ currentVersion, apiBaseUrl, portableExePath: 'HoldLab.exe' });
+  const result = await service.checkForUpdates();
+  assert.equal(result.ok, true);
+  assert.equal(result.hasUpdate, true);
+  assert.equal(result.latestVersion, prerelease.tag_name);
+  assert.equal(result.isPortable, true);
+  assert.deepEqual(result.asset, assets[2]);
+  assert.deepEqual(requests, [`/repos/${DEFAULT_REPO}/releases/latest`, `/repos/${DEFAULT_REPO}/releases?per_page=10`]);
+
+  for (const unpublished of [[draft], []]) {
+    releases = unpublished;
+    assert.deepEqual(await service.checkForUpdates(), {
+      ok: true, hasUpdate: false, currentVersion, isPortable: true, latestVersion: currentVersion,
+      message: '当前已是最新版本（暂无已发布的安装程序）'
+    });
+  }
+});
+
+test('reports an inaccessible repository when both GitHub endpoints return 404', async (t) => {
+  const requests = [];
+  const apiBaseUrl = await listen(t, (req, res) => {
+    requests.push(req.url);
+    res.writeHead(404).end();
+  });
+  const currentVersion = '0.24.0';
+  const service = new UpdateService({ currentVersion, apiBaseUrl, portableExePath: null });
+  assert.deepEqual(await service.checkForUpdates(), {
+    ok: false, currentVersion, isPortable: false,
+    error: '无法获取版本信息：仓库当前可能为私有仓库或暂无访问权限（HTTP 404），请确认 GitHub 仓库已设为公开（Public）'
+  });
+  assert.deepEqual(requests, [`/repos/${DEFAULT_REPO}/releases/latest`, `/repos/${DEFAULT_REPO}/releases?per_page=10`]);
 });
 
 test('downloads a redirected installer with progress, verifies bytes, and passes it to the launcher', async (t) => {
@@ -159,7 +198,11 @@ test('downloads a redirected installer with progress, verifies bytes, and passes
     res.writeHead(200, { 'Content-Length': bytes.length }).end(bytes);
   });
   const launched = [];
-  const updater = new UpdateService({ currentVersion: '0.23.0', downloadDir, launcher: (filePath) => launched.push(filePath) });
+  const updater = new UpdateService({
+    currentVersion: '0.23.0', downloadDir,
+    portableExePath: path.join(downloadDir, 'HoldLab.exe'),
+    launcher: (filePath) => launched.push(filePath)
+  });
   const progress = [];
   const fileName = 'HoldLab-Setup.exe';
   const filePath = path.join(downloadDir, fileName);
@@ -171,6 +214,75 @@ test('downloads a redirected installer with progress, verifies bytes, and passes
   assert.deepEqual(await fs.readFile(filePath), bytes);
   assert.deepEqual(await fs.readdir(downloadDir), [fileName]);
   assert.deepEqual(progress.at(-1), { received: bytes.length, total: bytes.length, percent: 100 });
-  assert.deepEqual(await updater.installUpdate(filePath), { ok: true });
+  assert.deepEqual(await updater.installUpdate(filePath), { ok: true, mode: 'installer' });
   assert.deepEqual(launched, [filePath]);
+});
+
+test('tries GitHub and its mirrors in order, replacing a stale partial download', async (t) => {
+  const downloadDir = await fs.mkdtemp(path.join(os.tmpdir(), 'holdlab-update-'));
+  t.after(() => fs.rm(downloadDir, { recursive: true, force: true }));
+  const fileName = 'HoldLab.exe';
+  const filePath = path.join(downloadDir, fileName);
+  await fs.writeFile(`${filePath}.part`, 'stale');
+  const downloadUrl = `https://github.com/${DEFAULT_REPO}/releases/download/v0.24.1/${fileName}`;
+  const redirectedUrl = 'https://assets.example.test/HoldLab.exe';
+  const bytes = Buffer.from([0x4d, 0x5a, 0x04, 0x01]);
+  const fetchMock = t.mock.method(globalThis, 'fetch', async (url) => {
+    switch (url.href) {
+      case downloadUrl: return new Response('unavailable', { status: 503 });
+      case `https://gh-proxy.com/${downloadUrl}`: throw new Error('connection failed');
+      case `https://ghfast.top/${downloadUrl}`: return Response.redirect(redirectedUrl);
+      case redirectedUrl: return new Response(bytes, { headers: { 'Content-Length': bytes.length } });
+      default: throw new Error(`Unexpected URL ${url.href}`);
+    }
+  });
+  const updater = new UpdateService({ currentVersion: '0.24.0', downloadDir, portableExePath: null });
+  assert.deepEqual(await updater.downloadUpdate({ downloadUrl, fileName }), {
+    ok: true, filePath, fileName, size: bytes.length
+  });
+  assert.deepEqual(fetchMock.mock.calls.map(({ arguments: [url] }) => url.href), [
+    downloadUrl, `https://gh-proxy.com/${downloadUrl}`, `https://ghfast.top/${downloadUrl}`, redirectedUrl
+  ]);
+  assert.deepEqual(await fs.readFile(filePath), bytes);
+  assert.deepEqual(await fs.readdir(downloadDir), [fileName]);
+});
+
+test('detects the portable executable, stages its update separately, and launches an in-place updater', async (t) => {
+  const downloadDir = await fs.mkdtemp(path.join(os.tmpdir(), 'holdlab-update-'));
+  t.after(() => fs.rm(downloadDir, { recursive: true, force: true }));
+  const fileName = 'HoldLab.exe';
+  const portableExePath = path.join(downloadDir, fileName);
+  const previousPortablePath = process.env.PORTABLE_EXECUTABLE_FILE;
+  process.env.PORTABLE_EXECUTABLE_FILE = portableExePath;
+  t.after(() => {
+    if (previousPortablePath === undefined) delete process.env.PORTABLE_EXECUTABLE_FILE;
+    else process.env.PORTABLE_EXECUTABLE_FILE = previousPortablePath;
+  });
+  await fs.writeFile(portableExePath, 'old version');
+  const baseUrl = await listen(t, (_req, res) => res.writeHead(200).end('new version'));
+  const launched = [];
+  const updater = new UpdateService({
+    currentVersion: '0.24.0', downloadDir,
+    launcher: () => assert.fail('expected portable launcher'),
+    portableLauncher: (scriptPath, paths) => launched.push({ scriptPath, paths })
+  });
+  assert.equal(updater.isPortable, true);
+  const download = await updater.downloadUpdate({ downloadUrl: `${baseUrl}/${fileName}`, fileName });
+  assert.deepEqual(download, {
+    ok: true, filePath: path.join(downloadDir, 'HoldLab-updates', fileName), fileName, size: 11
+  });
+  assert.equal(await fs.readFile(portableExePath, 'utf8'), 'old version');
+  assert.equal(await fs.readFile(download.filePath, 'utf8'), 'new version');
+  assert.deepEqual(await updater.installUpdate(download.filePath), { ok: true, mode: 'portable' });
+  assert.equal(launched.length, 1);
+  const [{ scriptPath, paths }] = launched;
+  assert.deepEqual(paths, { source: download.filePath, target: portableExePath });
+  assert.equal(path.dirname(scriptPath), downloadDir);
+  assert.equal(path.extname(scriptPath), '.cmd');
+  const script = await fs.readFile(scriptPath, 'utf8');
+  assert.ok(script.includes('chcp 65001'));
+  assert.ok(script.includes('ping -n 3 127.0.0.1'));
+  assert.ok(script.includes('move /Y "%HOLDLAB_UPDATE_SOURCE%" "%HOLDLAB_UPDATE_TARGET%"'));
+  assert.ok(script.includes('start "" /b "%HOLDLAB_UPDATE_TARGET%"'));
+  assert.ok(script.includes('del /f /q "%~f0"'));
 });
