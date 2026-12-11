@@ -663,6 +663,9 @@ class RoomServer {
         case CLIENT_MSG.ACTION:
           this._handleAction(ws, msg);
           break;
+        case CLIENT_MSG.SET_AVATAR:
+          this._handleSetAvatar(ws, msg);
+          break;
         case CLIENT_MSG.SET_DEALER:
           this._handleSetDealer(ws, msg);
           break;
@@ -692,9 +695,12 @@ class RoomServer {
 
   _bind(ws, player, reconnected, msg = {}) {
     if (this.pendingHandoff) msg = {};
-    if (!reconnected && msg.avatar && this.engine.setPlayerAvatar(player.seatIndex, msg.avatar)) player.avatar = msg.avatar;
-    if (typeof msg.nickname === 'string') {
-      const nickname = sanitizeNickname(msg.nickname, player.nickname);
+    if (VALID_AVATAR_IDS.has(msg.avatar)) {
+      player.avatar = msg.avatar;
+      this.engine.setPlayerAvatar(player.seatIndex, msg.avatar);
+    }
+    const nickname = sanitizeNickname(msg.nickname, player.nickname);
+    if (nickname !== player.nickname) {
       this.engine.setPlayerNickname(player.seatIndex, nickname);
       player.nickname = nickname;
     }
@@ -807,7 +813,7 @@ class RoomServer {
     const identity = this._newIdentity(msg, clientUid, restoredProfile?.nickname || '好友');
     if (restoredProfile) {
       identity.playerId = restoredProfile.playerId ?? clientUid;
-      identity.avatar = restoredProfile.avatar;
+      identity.avatar = VALID_AVATAR_IDS.has(msg.avatar) ? msg.avatar : restoredProfile.avatar;
       identity.restoredProfile = restoredProfile;
     }
     if (msg.seatIndex == null && msg.chooseSeat === true) {
@@ -976,6 +982,21 @@ class RoomServer {
       this._sendState(p.seatIndex);
       return;
     }
+    this._broadcast();
+  }
+
+  _handleSetAvatar(ws, { avatar }) {
+    const player = this._playerOf(ws);
+    if (!player) {
+      this._sendError(ws, ERROR_CODES.NOT_JOINED, '请先加入房间');
+      return;
+    }
+    if (!VALID_AVATAR_IDS.has(avatar)) {
+      this._sendError(ws, ERROR_CODES.BAD_MESSAGE, '无效的玩家形象');
+      return;
+    }
+    player.avatar = avatar;
+    this.engine.setPlayerAvatar(player.seatIndex, avatar);
     this._broadcast();
   }
 

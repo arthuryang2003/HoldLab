@@ -7,7 +7,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const WebSocket = require('ws');
 const { RoomServer } = require('../src/server/roomServer');
 const { stackedDeck } = require('../src/engine/deck');
-const { CLIENT_MSG, SERVER_MSG, ACTION_TYPES, PHASES } = require('../src/shared/protocol');
+const { CLIENT_MSG, SERVER_MSG, ACTION_TYPES, PHASES, ERROR_CODES } = require('../src/shared/protocol');
 
 async function startRoom(t, options = {}) {
   const room = new RoomServer({
@@ -73,7 +73,7 @@ function sendAction(client, handId, actionId, actionType, targetStreetBet) {
   client.send(CLIENT_MSG.ACTION, { handId, actionId, actionType, targetStreetBet });
 }
 
-test('the previous host reclaims their seat and ledger by room code and UID after handoff', async (t) => {
+test('the previous host reclaims their seat and ledger with a new avatar and nickname after handoff', async (t) => {
   const old = await startRoom(t, {
     maxSeats: 3, startingStack: 100,
     deckFactory: () => stackedDeck(['Kc', 'Kd', 'As', 'Ad', '2h', '7c', '9s', 'Jd', '3c'])
@@ -107,23 +107,28 @@ test('the previous host reclaims their seat and ledger by room code and UID afte
   assert.equal(newHost.welcome.isHost, true);
   assert.equal(newHost.initial.seats[newHostSeat].isHost, true);
 
-  const returned = await restored.connect({ clientUid });
+  const returned = await restored.connect({ clientUid, avatar: 'fox', nickname: '  Returning Host  ' });
   assert.equal(returned.welcome.seatIndex, host.welcome.seatIndex);
   assert.equal(returned.welcome.isHost, false);
   assert.equal(returned.welcome.choosingSeat, false);
-  const ledgerFields = ['avatar', 'stack', 'totalBuyIn', 'rebuyCount', 'stats', 'netProfit'];
+  const returnedSeat = returned.initial.seats[host.welcome.seatIndex];
+  assert.equal(returnedSeat.avatar, 'fox');
+  assert.equal(returnedSeat.nickname, 'Returning Host');
+  const ledgerFields = ['stack', 'totalBuyIn', 'rebuyCount', 'stats', 'netProfit'];
   for (const field of ledgerFields) {
-    assert.deepEqual(returned.initial.seats[host.welcome.seatIndex][field], before[field], field);
+    assert.deepEqual(returnedSeat[field], before[field], field);
   }
 
   returned.send(CLIENT_MSG.LEAVE_ROOM);
   await returned.closed;
-  const chooser = await restored.connect({ clientUid, chooseSeat: true });
+  const chooser = await restored.connect({ clientUid, chooseSeat: true, nickname: ' \t ' });
   assert.equal(chooser.welcome.seatIndex, null);
   assert.equal(chooser.welcome.choosingSeat, true);
   chooser.send(CLIENT_MSG.TAKE_SEAT, { seatIndex: 2 });
   assert.equal((await chooser.receive(SERVER_MSG.WELCOME)).seatIndex, 2);
   const seated = await chooser.state((view) => view.viewerSeat === 2);
+  assert.equal(seated.seats[2].avatar, 'fox');
+  assert.equal(seated.seats[2].nickname, 'Returning Host');
   for (const field of ledgerFields) {
     assert.deepEqual(seated.seats[2][field], before[field], field);
   }
@@ -143,7 +148,7 @@ test('the previous host can rejoin a migrated hand without undoing their departu
   firstFriend.send(CLIENT_MSG.HOST_HANDOFF_ACK, { lanUrl: restored.info.localUrl });
   await Promise.all([host.closed, firstFriend.closed, secondFriend.closed]);
   const newHost = await restored.connect({ clientUid: firstFriend.welcome.clientUid });
-  const returned = await restored.connect({ clientUid: host.welcome.clientUid });
+  const returned = await restored.connect({ clientUid: host.welcome.clientUid, avatar: 'rabbit', nickname: ' \t ' });
   assert.equal(newHost.welcome.isHost, true);
   assert.equal(returned.welcome.seatIndex, 0);
   assert.equal(returned.initial.handId, before.handId);
@@ -151,12 +156,64 @@ test('the previous host can rejoin a migrated hand without undoing their departu
   assert.equal(returned.initial.seats[0].folded, true);
   assert.equal(returned.initial.seats[0].connected, true);
   assert.equal(returned.initial.legalActions, null);
-  assert.equal(returned.initial.seats[0].stats.handsPlayed, 1);
+  assert.equal(returned.initial.seats[0].avatar, 'rabbit');
+  const savedSeat = snapshot.engine.seats[0];
+  assert.equal(returned.initial.seats[0].nickname, savedSeat.nickname);
+  for (const field of ['stack', 'totalBuyIn', 'rebuyCount', 'stats']) {
+    assert.deepEqual(returned.initial.seats[0][field], savedSeat[field], field);
+  }
 
   sendAction(newHost, before.handId, 'end-migrated-hand', ACTION_TYPES.FOLD);
   const ended = await returned.state((view) => view.phase === PHASES.HAND_OVER);
   assert.equal(ended.seats[0].stack, before.seats[0].stack);
   assert.equal(ended.seats[0].connected, true);
+});
+
+test('a seated player can switch avatars between hands and mid-hand', async (t) => {
+  const server = await startRoom(t, { maxSeats: 2 });
+  const host = await connectHost(server);
+  const friend = await connectFriend(server, 'A', 1);
+  const observer = await server.connect({ chooseSeat: true });
+
+  observer.send(CLIENT_MSG.SET_AVATAR, { avatar: 'fox' });
+  assert.equal((await observer.receive(SERVER_MSG.ERROR)).code, ERROR_CODES.NOT_JOINED);
+  friend.send(CLIENT_MSG.SET_AVATAR, { avatar: 'unknown' });
+  const invalid = await friend.receive(SERVER_MSG.ERROR);
+  assert.equal(invalid.code, ERROR_CODES.BAD_MESSAGE);
+  assert.equal(invalid.message, '无效的玩家形象');
+
+  friend.send(CLIENT_MSG.SET_AVATAR, { avatar: 'fox' });
+  for (const client of [host, friend, observer]) {
+    const waiting = await client.state((view) => view.seats[1]?.avatar === 'fox');
+    assert.equal(waiting.phase, PHASES.WAITING);
+  }
+
+  host.send(CLIENT_MSG.START_HAND);
+  const preflop = await host.state((view) => view.phase === PHASES.PREFLOP);
+  assert.equal(preflop.seats[1].avatar, 'fox');
+  friend.send(CLIENT_MSG.SET_AVATAR, { avatar: 'rabbit' });
+  for (const client of [host, friend, observer]) {
+    const updated = await client.state((view) => view.seats[1]?.avatar === 'rabbit');
+    assert.equal(updated.handId, preflop.handId);
+    assert.equal(updated.actingSeat, preflop.actingSeat);
+    assert.equal(updated.pot, preflop.pot);
+    assert.equal(updated.seats[1].stack, preflop.seats[1].stack);
+  }
+
+  sendAction(host, preflop.handId, 'fold-after-avatar-change', ACTION_TYPES.FOLD);
+  for (const client of [host, friend, observer]) {
+    const settled = await client.state((view) => view.phase === PHASES.HAND_OVER);
+    assert.equal(settled.seats[1].avatar, 'rabbit');
+  }
+
+  const { playerToken } = friend.welcome;
+  const rejoined = await server.connect({ playerToken, avatar: 'unknown', nickname: ' \t ' });
+  assert.equal(rejoined.initial.seats[1].avatar, 'rabbit');
+  assert.equal(rejoined.initial.seats[1].nickname, 'Friend A');
+
+  const renamed = await server.connect({ playerToken, avatar: 'shiba', nickname: '  New Nickname  ' });
+  assert.equal(renamed.initial.seats[1].avatar, 'shiba');
+  assert.equal(renamed.initial.seats[1].nickname, 'New Nickname');
 });
 
 test('all-in runout broadcasts both hands and matching equities from preflop through the river', async (t) => {
