@@ -73,6 +73,104 @@ function sendAction(client, handId, actionId, actionType, targetStreetBet) {
   client.send(CLIENT_MSG.ACTION, { handId, actionId, actionType, targetStreetBet });
 }
 
+test('a folded player keeps seeing their hole cards while the hand continues', async (t) => {
+  const server = await startRoom(t, { maxSeats: 3 });
+  const host = await connectHost(server);
+  const firstFriend = await connectFriend(server, 'A', 1);
+  const secondFriend = await connectFriend(server, 'B', 2);
+  const observer = await server.connect({ chooseSeat: true });
+  host.send(CLIENT_MSG.START_HAND);
+  const preflop = await host.state((view) => view.phase === PHASES.PREFLOP && view.actingSeat === 0);
+  const hostCards = preflop.seats[0].holeCards;
+  assert.equal(hostCards.length, 2);
+  sendAction(host, preflop.handId, 'fold-three-handed', ACTION_TYPES.FOLD);
+
+  for (const client of [host, firstFriend, secondFriend, observer]) {
+    const view = await client.state((state) => state.seats[0]?.folded);
+    assert.equal(view.phase, PHASES.PREFLOP);
+    assert.deepEqual(view.seats[0].holeCards, client === host ? hostCards : null);
+    assert.equal(view.seats[0].canShowCards, false);
+    assert.equal(view.seats[0].shownCards, false);
+  }
+
+  host.send(CLIENT_MSG.SHOW_CARDS, { handId: preflop.handId });
+  assert.equal((await host.receive(SERVER_MSG.ERROR)).code, ERROR_CODES.ILLEGAL_ACTION);
+  sendAction(firstFriend, preflop.handId, 'end-three-handed', ACTION_TYPES.FOLD);
+  const ended = await observer.state((view) => view.phase === PHASES.HAND_OVER);
+  assert.equal(ended.seats[0].holeCards, null);
+  assert.equal(ended.seats[0].shownCards, false);
+});
+
+test('both players can independently reveal their hole cards after a fold win', async (t) => {
+  const server = await startRoom(t, { maxSeats: 2 });
+  const host = await connectHost(server);
+  const friend = await connectFriend(server, 'A', 1);
+  const observer = await server.connect({ chooseSeat: true });
+  const hostCards = ['As', 'Ad'];
+  const friendCards = ['Kc', 'Kd'];
+  const clients = [host, friend, observer];
+
+  host.send(CLIENT_MSG.START_HAND);
+  const { handId } = await host.state((view) => view.phase === PHASES.PREFLOP);
+  sendAction(host, handId, 'fold-heads-up', ACTION_TYPES.FOLD);
+  let settlementLog;
+  for (const client of clients) {
+    const view = await client.state((state) => state.phase === PHASES.HAND_OVER);
+    if (client === host) settlementLog = view.actionLog;
+    assert.equal(view.seats[0].folded, true);
+    assert.deepEqual(view.seats.map((seat) => seat.holeCards), [
+      client === host ? hostCards : null,
+      client === friend ? friendCards : null
+    ]);
+    assert.deepEqual(view.seats.map((seat) => seat.canShowCards), [true, true]);
+    assert.deepEqual(view.seats.map((seat) => seat.shownCards), [false, false]);
+  }
+
+  observer.send(CLIENT_MSG.SHOW_CARDS, { handId });
+  assert.equal((await observer.receive(SERVER_MSG.ERROR)).code, ERROR_CODES.NOT_JOINED);
+  host.send(CLIENT_MSG.SHOW_CARDS, { handId: handId + 1 });
+  assert.equal((await host.receive(SERVER_MSG.ERROR)).code, ERROR_CODES.STALE_HAND);
+  host.send(CLIENT_MSG.SHOW_CARDS, { handId });
+  let revealLog;
+  for (const client of clients) {
+    const view = await client.state((state) => state.seats[0].shownCards);
+    if (client === host) revealLog = view.actionLog;
+    assert.deepEqual(view.seats[0].holeCards, hostCards);
+    assert.deepEqual(view.seats[1].holeCards, client === friend ? friendCards : null);
+    assert.deepEqual(view.seats.map((seat) => seat.shownCards), [true, false]);
+    assert.deepEqual(view.seats.map((seat) => seat.canShowCards), [false, true]);
+  }
+  assert.equal(revealLog.length, settlementLog.length + 1);
+  assert.equal(revealLog.at(-1).seatIndex, 0);
+
+  host.send(CLIENT_MSG.SHOW_CARDS, { handId });
+  const retried = await host.state();
+  assert.deepEqual(retried.seats[0].holeCards, hostCards);
+  assert.equal(retried.seats[0].shownCards, true);
+  assert.deepEqual(retried.actionLog, revealLog);
+
+  friend.send(CLIENT_MSG.SHOW_CARDS, { handId });
+  for (const client of clients) {
+    const view = await client.state((state) => state.seats[1].shownCards);
+    assert.deepEqual(view.seats.map((seat) => seat.holeCards), [hostCards, friendCards]);
+    assert.deepEqual(view.seats.map((seat) => seat.shownCards), [true, true]);
+    assert.deepEqual(view.seats.map((seat) => seat.canShowCards), [false, false]);
+  }
+
+  const restored = await startRoom(t, { snapshot: server.room.exportSnapshot() });
+  const restoredHost = await restored.connect({ clientUid: host.welcome.clientUid });
+  await restored.connect({ clientUid: friend.welcome.clientUid });
+  const restoredObserver = await restored.connect({ chooseSeat: true });
+  assert.equal(restoredObserver.initial.handId, handId);
+  assert.deepEqual(restoredObserver.initial.seats.map((seat) => seat.holeCards), [hostCards, friendCards]);
+  assert.deepEqual(restoredObserver.initial.seats.map((seat) => seat.shownCards), [true, true]);
+  restoredHost.send(CLIENT_MSG.START_HAND);
+  const next = await restoredObserver.state((view) => view.phase === PHASES.PREFLOP);
+  assert.notEqual(next.handId, handId);
+  assert.deepEqual(next.seats.map((seat) => seat.holeCards), [null, null]);
+  assert.deepEqual(next.seats.map((seat) => seat.shownCards), [false, false]);
+});
+
 test('the previous host reclaims their seat and ledger with a new avatar and nickname after handoff', async (t) => {
   const old = await startRoom(t, {
     maxSeats: 3, startingStack: 100,
@@ -265,6 +363,11 @@ test('all-in runout broadcasts both hands and matching equities from preflop thr
   assert.equal(left.settlement.reason, 'showdown');
   assert.deepEqual(right.settlement, left.settlement);
   assert.deepEqual(left.seats.map((seat) => seat.stack), [100, 100]);
+  for (const view of [left, right]) {
+    assert.deepEqual(view.seats.map((seat) => seat.holeCards), [['2c', '3d'], ['4c', '5d']]);
+    assert.deepEqual(view.seats.map((seat) => seat.canShowCards), [false, false]);
+    assert.deepEqual(view.seats.map((seat) => seat.shownCards), [false, false]);
+  }
 });
 
 test('only the host can pause, resume, and disable a running turn timer', async (t) => {

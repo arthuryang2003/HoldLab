@@ -179,6 +179,7 @@ class PokerEngine {
       allIn: false,
       inHand: false,
       holeCards: null,
+      shownCards: false,
       lastAction: null,
       lastActionType: null,
       raiseLevel: 0,
@@ -352,6 +353,7 @@ class PokerEngine {
       p.allIn = false;
       p.inHand = p.stack > 0;
       p.holeCards = null;
+      p.shownCards = false;
       p.lastAction = null;
       p.lastActionType = null;
       p.raiseLevel = 0;
@@ -894,19 +896,37 @@ class PokerEngine {
     return { ok: true };
   }
 
+  showCards(seatIndex, handId) {
+    if (this.phase !== PHASES.HAND_OVER || !(this.handId > 0)) {
+      return fail(ERROR_CODES.ILLEGAL_ACTION, '只能在本手结束后亮牌');
+    }
+    if (handId != null && handId !== this.handId) {
+      return fail(ERROR_CODES.STALE_HAND, '该亮牌请求属于另一手牌');
+    }
+    const p = this.seats[seatIndex];
+    if (!p?.inHand || !Array.isArray(p.holeCards) || p.holeCards.length !== 2) {
+      return fail(ERROR_CODES.ILLEGAL_ACTION, '该座位没有可亮出的底牌');
+    }
+    if (p.shownCards === true) return { ok: true, alreadyShown: true };
+    p.shownCards = true;
+    this.log(seatIndex, `${p.nickname} 亮出了底牌 ${fmtCards(p.holeCards)}`);
+    return { ok: true };
+  }
+
   // ---------------------------------------------------------------- views
 
   getSeatView(viewerSeat, meta = {}) {
     const revealShowdown =
       this.settlement && this.settlement.reason === 'showdown' && this.settlement.handId === this.handId;
+    const handOver = this.phase === PHASES.HAND_OVER;
     const seats = this.seats.map((p) => {
       if (!p) return null;
       const hasCards = !!(p.inHand && p.holeCards && !p.folded);
-      let holeCards = null;
-      if (p.holeCards && p.inHand) {
-        if (p.seatIndex === viewerSeat) holeCards = p.holeCards.slice();
-        else if ((revealShowdown || this.allInRunout) && !p.folded) holeCards = p.holeCards.slice();
-      }
+      const shownCards = !!p.shownCards;
+      const revealed = ((revealShowdown || this.allInRunout) && !p.folded) || (handOver && shownCards);
+      const holeCards = p.inHand && p.holeCards && (p.seatIndex === viewerSeat || revealed)
+        ? p.holeCards.slice()
+        : null;
       return {
         seatIndex: p.seatIndex,
         nickname: p.nickname,
@@ -929,6 +949,9 @@ class PokerEngine {
         isButton: this.handId > 0 && p.seatIndex === this.buttonSeat,
         hasCards,
         holeCards,
+        shownCards,
+        canShowCards: handOver && p.inHand && Array.isArray(p.holeCards) && p.holeCards.length === 2
+          && !shownCards && !(revealShowdown && !p.folded),
         lastAction: p.lastAction,
         lastActionType: p.lastActionType,
         raiseLevel: p.raiseLevel
@@ -1020,7 +1043,9 @@ class PokerEngine {
       ...state
     };
     for (const p of fields.seats) {
-      if (p) p.connected = !!p.isAI;
+      if (!p) continue;
+      p.connected = !!p.isAI;
+      p.shownCards = p.shownCards === true;
     }
     const actionIds = new Set(state.processedActionIds);
     for (const key of Object.keys(this.exportSnapshot())) {

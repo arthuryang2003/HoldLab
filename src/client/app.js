@@ -1297,11 +1297,15 @@
   }
 
   function renderSeatCard(seat, view, isMe, leadingEquity) {
+    const handOver = view?.phase === protocol.PHASES.HAND_OVER;
+    const shownCards = handOver && seat.shownCards;
+    const showFoldBadge = isMe && seat.folded && seat.holeCards?.length;
     const classes = ['seat-card'];
     if (isMe) classes.push('me');
     else classes.push('clickable', 'is-opponent');
     if (view && view.actingSeat === seat.seatIndex) classes.push('acting');
     if (seat.folded) classes.push('folded');
+    if (shownCards) classes.push('has-shown-cards');
     const action = logic.describeSeatAction(seat);
     if (action.isAllIn) classes.push('allin');
 
@@ -1311,7 +1315,7 @@
       card.addEventListener('click', () => openTagModal(seat.seatIndex));
     }
 
-    const bubble = renderActionBubble(seat, action);
+    const bubble = showFoldBadge ? null : renderActionBubble(seat, action);
     if (bubble) card.appendChild(bubble);
 
     const nameLine = createEl('div', 'seat-name-line');
@@ -1349,8 +1353,10 @@
       const infoCol = createEl('div', 'seat-identity');
       const stackLine = createEl('div', 'seat-stack-line');
       stackLine.appendChild(stack);
-      if (statusBadge) stackLine.appendChild(statusBadge);
-      else if (pill) stackLine.appendChild(pill);
+      if (!showFoldBadge) {
+        if (statusBadge) stackLine.appendChild(statusBadge);
+        else if (pill) stackLine.appendChild(pill);
+      }
       infoCol.append(nameLine, stackLine);
       topRow.append(avCircle, infoCol);
 
@@ -1399,8 +1405,8 @@
     }
 
     // Cards wrap
-    const isShowdown = view?.phase === protocol.PHASES.HAND_OVER && view.settlement?.reason === 'showdown';
-    const revealed = !isMe && !seat.folded && (isShowdown || (view.allInRunout && seat.inHand));
+    const isShowdown = handOver && view.settlement?.reason === 'showdown';
+    const revealed = !isMe && (shownCards || (!seat.folded && (isShowdown || (view?.allInRunout && seat.inHand))));
     let holeCards = seat.holeCards;
     if (revealed && isShowdown && !holeCards?.length) {
       holeCards = view.settlement.showdown?.find((hand) => hand.seatIndex === seat.seatIndex)?.holeCards;
@@ -1421,12 +1427,26 @@
       if (view?.myHandStrength?.detail && !seat.folded) {
         cardsCol.appendChild(createEl('div', 'my-hand-strength', view.myHandStrength.detail));
       }
+      const cardActions = createEl('div', 'my-card-actions');
+      if (showFoldBadge) cardActions.appendChild(createEl('span', 'card-status is-folded', '已弃牌'));
+      if (shownCards) {
+        cardActions.appendChild(createEl('span', 'card-status', '已亮牌'));
+      } else if (handOver && seat.canShowCards) {
+        const showButton = createEl('button', 'btn small champagne btn-show-cards', '亮牌');
+        showButton.type = 'button';
+        showButton.addEventListener('click', () => {
+          sendWs({ type: protocol.CLIENT_MSG.SHOW_CARDS, handId: view.handId });
+        });
+        cardActions.appendChild(showButton);
+      }
+      if (cardActions.childNodes.length) cardsCol.appendChild(cardActions);
       if (cardsCol.childNodes.length) card.appendChild(cardsCol);
     } else if (revealed && holeCards?.length) {
       const headCards = createEl('div', 'cards is-revealed showdown-head-cards');
       for (const c of holeCards) {
         headCards.appendChild(renderCard(c, false));
       }
+      if (shownCards) headCards.appendChild(createEl('span', 'card-status', '亮牌'));
       card.appendChild(headCards);
     }
 
