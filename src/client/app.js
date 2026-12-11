@@ -290,7 +290,6 @@
     actionBar: $('action-bar'),
     btnFold: $('btn-fold'),
     btnCheckCall: $('btn-checkcall'),
-    potOdds: $('pot-odds'),
     btnOpenRaise: $('btn-open-raise'),
     btnCloseRaise: $('btn-close-raise'),
     raisePopover: $('raise-popover'),
@@ -1624,7 +1623,6 @@
     el.btnCheckCall.dataset.actionType = derived.checkCall.actionType || '';
     el.btnCheckCall.classList.toggle('is-call', derived.checkCall.actionType === 'call');
     el.btnCheckCall.classList.toggle('is-check', derived.checkCall.actionType === 'check');
-    el.potOdds.textContent = derived.potOddsText || '';
     el.btnOpenRaise.hidden = !canSize;
     if (turnChanged || !canSize) setRaiseOpen(false);
     if (!canSize) return;

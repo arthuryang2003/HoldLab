@@ -2147,18 +2147,6 @@ input[type="range"] {
   box-shadow: 0 0 14px rgba(244, 217, 146, 0.55), inset 0 1px 0 rgba(255, 250, 224, 0.45);
 }
 
-.pot-odds {
-  max-width: 94px;
-  padding-inline: 3px;
-  color: var(--gold-bright);
-  font-size: 11.5px;
-  font-variant-numeric: tabular-nums;
-}
-
-.pot-odds:empty {
-  display: none;
-}
-
 .raise-popover {
   right: 0;
   bottom: max(calc(100% + 9px), calc(var(--raise-bottom, 0px) / var(--action-scale, var(--stage-scale, 1))));
@@ -3259,12 +3247,6 @@ input[type="range"] {
     min-width: clamp(108px, 10cqw, 126px);
     padding-inline: 15px;
   }
-
-  .action-bar:not(.is-compact) .pot-odds {
-    grid-area: 2 / 1 / 3 / -1;
-    max-width: 230px;
-    padding-inline: 0;
-  }
 }
 
 @container (max-width: 580px) {
@@ -3284,10 +3266,6 @@ input[type="range"] {
 
   .my-plaque {
     position: static;
-  }
-
-  .pot-odds {
-    max-width: 75px;
   }
 }
 
