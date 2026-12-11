@@ -1,4 +1,5 @@
 import * as THREE from './vendor/three.module.js';
+import './audio.js';
 
 /**
  * HoldLab v0.6 — 3D Table, Animal Avatars, Anime Dealers & Animation Engine
@@ -24,10 +25,10 @@ const DEALER_PALETTES = {
 };
 
 const SUIT_META = {
-  s: { symbol: '♠', color: '#111827' },
-  h: { symbol: '♥', color: '#d62828' },
-  d: { symbol: '♦', color: '#d62828' },
-  c: { symbol: '♣', color: '#111827' }
+  s: { symbol: '♠', color: '#0f172a' },
+  h: { symbol: '♥', color: '#d91b24' },
+  d: { symbol: '♦', color: '#d91b24' },
+  c: { symbol: '♣', color: '#0f172a' }
 };
 
 // Balanced clockwise seat angles (in radians on XZ plane, +Z = bottom/camera, -Z = top/dealer).
@@ -53,9 +54,10 @@ const AVATAR_SCALE = 0.9;
 const TABLE_TOP_Y = 0.88;
 const BOARD_TILT_RAD = THREE.MathUtils.degToRad(13.5);
 const BOARD_Z = TABLE_RZ * 0.08;
-const BOARD_SPACING = 0.98;
-const BOARD_CARD_WIDTH = 0.86;
-const BOARD_CARD_DEPTH = 1.22;
+const BOARD_SPACING = 1.19;
+const BOARD_CARD_WIDTH = 1.02;
+const BOARD_CARD_DEPTH = 1.44;
+const BOARD_HALF_WIDTH = 2 * BOARD_SPACING + BOARD_CARD_WIDTH / 2;
 const BOARD_Y = TABLE_TOP_Y + 0.022 + Math.sin(BOARD_TILT_RAD) * (BOARD_CARD_DEPTH * 0.5);
 const DEALER_POT_POS = new THREE.Vector3(0, TABLE_TOP_Y, -TABLE_RZ * 0.59);
 const DEALER_POS = new THREE.Vector3(0, 0, -(TABLE_OUTER_RZ + 1.02));
@@ -68,6 +70,7 @@ const DEAL_WINDUP = 0.12;
 const TAU = Math.PI * 2;
 const BET_CHIP_SCALE = 0.69;
 const STACK_CHIP_SCALE = 0.68;
+const POT_PAYOUT_STAGGER = 0.22;
 const DEALER_CHEER_DURATION = 3.4;
 
 // ------------------------------------------------------------------ easing helpers
@@ -210,26 +213,26 @@ function createCardBackTexture() {
   return tex;
 }
 
-function createCardFaceTexture(cardCode) {
+function createCardFaceTexture(cardCode, maxAnisotropy) {
   const code = typeof cardCode === 'string' ? cardCode : '?s';
   const rawRank = code.slice(0, -1).toUpperCase() || '?';
   const suitKey = code.slice(-1).toLowerCase();
   const rank = rawRank === 'T' ? '10' : rawRank;
   const meta = SUIT_META[suitKey] || SUIT_META.s;
 
-  const tex = paintedTexture(512, 720, (ctx, width, height) => {
-    const paper = ctx.createLinearGradient(0, 0, width, height);
-    paper.addColorStop(0, '#ffffff');
-    paper.addColorStop(1, '#f8fafc');
-    ctx.fillStyle = paper;
+  const tex = paintedTexture(768, 1080, (ctx) => {
+    const width = 512;
+    const height = 720;
+    ctx.scale(1.5, 1.5);
+    ctx.fillStyle = '#fffdf8';
     ctx.fillRect(0, 0, width, height);
 
-    ctx.strokeStyle = '#c8ac76';
-    ctx.lineWidth = 4;
+    ctx.strokeStyle = '#967748';
+    ctx.lineWidth = 6;
     ctx.beginPath();
     ctx.roundRect(9, 9, width - 18, height - 18, 27);
     ctx.stroke();
-    ctx.strokeStyle = '#cbd5e1';
+    ctx.strokeStyle = '#d3c5ad';
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.roundRect(19, 19, width - 38, height - 38, 20);
@@ -238,21 +241,22 @@ function createCardFaceTexture(cardCode) {
     ctx.fillStyle = meta.color;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = '250px "Segoe UI Symbol", Arial, sans-serif';
+    ctx.font = '900 325px "Segoe UI Symbol", Arial, sans-serif';
     ctx.fillText(meta.symbol, width / 2, height / 2);
 
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
     for (let corner = 0; corner < 2; corner++) {
-      ctx.font = 'bold 116px "Segoe UI", Arial, sans-serif';
-      ctx.fillText(rank, 39, 131);
-      ctx.font = '86px "Segoe UI Symbol", Arial, sans-serif';
-      ctx.fillText(meta.symbol, 42, 218);
+      ctx.font = '900 156px "Segoe UI", Arial, sans-serif';
+      ctx.fillText(rank, 34, 150);
+      ctx.font = '900 112px "Segoe UI Symbol", Arial, sans-serif';
+      ctx.fillText(meta.symbol, 36, 250);
       ctx.translate(width, height);
       ctx.rotate(Math.PI);
     }
   });
-  tex.anisotropy = 8;
+  tex.anisotropy = Math.max(1, Math.min(16, maxAnisotropy));
+  tex.generateMipmaps = true;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;
   return tex;
@@ -2424,7 +2428,8 @@ function createSceneController() {
   // ---------------------------------------------------------------- helpers
   function getCardFaceMat(code) {
     if (!cardFaceCache.has(code)) {
-      cardFaceCache.set(code, unlit(0xffffff, { map: createCardFaceTexture(code), toneMapped: false }));
+      const map = createCardFaceTexture(code, renderer.capabilities.getMaxAnisotropy());
+      cardFaceCache.set(code, unlit(0xffffff, { map, toneMapped: false }));
     }
     return cardFaceCache.get(code);
   }
@@ -2506,6 +2511,7 @@ function createSceneController() {
   }
 
   function spawnActionRipple(origin, action, delay = 0) {
+    if (action === 'check') window.HoldLabAudio?.playCheck?.();
     const { colors, duration, radius } = ACTION_RIPPLES[action];
     colors.forEach((color, index) => {
       const mesh = placeMesh(fxGroup, new THREE.RingGeometry(0.86, 1, 56), unlit(color, {
@@ -2579,6 +2585,7 @@ function createSceneController() {
     if (!initialized) return;
     const rec = seatRecords.get(seatIndex);
     if (!rec || rec.latestSeat?.folded !== false) return;
+    window.HoldLabAudio?.playFold?.();
 
     const sources = [...rec.holeCardsGroup.children];
     for (let i = flyingCards.length - 1; i >= 0; i--) {
@@ -2671,6 +2678,7 @@ function createSceneController() {
           origin.copy(DEAL_ORIGIN);
           if (dealerObj) dealerObj.rightWrist.localToWorld(origin.set(0, 0.04, 0.207));
           mesh.visible = true;
+          window.HoldLabAudio?.playDeal?.();
         }
         rec.holeCardsGroup.localToWorld(cardSlot(slot, end));
         const u = clamp01(elapsed / DEAL_DURATION);
@@ -2699,7 +2707,6 @@ function createSceneController() {
   } = {}) {
     const sliding = kind !== 'bet';
     const seatPos = kind === 'payout' ? endPos : startPos;
-    const boardHalfWidth = 2 * BOARD_SPACING + BOARD_CARD_WIDTH / 2;
     const boardHalfDepth = BOARD_CARD_DEPTH / 2;
     const aroundBoard = sliding && seatPos.z > BOARD_Z - boardHalfDepth - 0.33;
     const duration = aroundBoard ? 0.82 : sliding ? 0.58 : 0.44;
@@ -2717,6 +2724,7 @@ function createSceneController() {
         target.z += (Math.floor(i / 3) % 2 - 0.5) * 0.09;
       }
       const origin = startPos.clone();
+      if (kind === 'payout') origin.y += i * 0.046 * scale;
       origin.y = Math.max(origin.y, TABLE_TOP_Y + 0.024 * scale);
       target.y = Math.max(target.y, TABLE_TOP_Y + 0.024 * scale);
       const mid = origin.clone().lerp(target, 0.5);
@@ -2726,7 +2734,7 @@ function createSceneController() {
       if (aroundBoard) {
         // Keep sweeps and passing payouts clear of the community cards.
         const side = seatPos.x < -0.05 ? -1 : 1;
-        const outside = side * (boardHalfWidth + 0.48 + (i % 3) * 0.06);
+        const outside = side * (BOARD_HALF_WIDTH + 0.48 + (i % 3) * 0.06);
         const back = BOARD_Z - boardHalfDepth - 0.41;
         const front = BOARD_Z + boardHalfDepth + 0.40;
         const waypoints = [new THREE.Vector3(outside, TABLE_TOP_Y + 0.08, back)];
@@ -2772,6 +2780,7 @@ function createSceneController() {
     rec.leanTimer = 0.65;
     launchChipArc(origin, pile.betChipsGroup.position, movingDenominations(amount, 6), {
       tag: pile,
+      onLaunch: () => window.HoldLabAudio?.playBet?.(),
       onLand: () => {
         pile.incoming -= amount;
         refreshBetPile(pile);
@@ -2796,6 +2805,7 @@ function createSceneController() {
       launchChipSweep(pile.betChipsGroup.position, DEALER_POT_POS, movingDenominations(pile.amount, 6), {
         delay: delay + index * 0.025,
         onLaunch: () => {
+          if (index === 0) window.HoldLabAudio?.playChipCollect?.();
           betsGroup.remove(pile.betChipsGroup);
           retiringBets.delete(pile);
         },
@@ -2807,69 +2817,61 @@ function createSceneController() {
     });
   }
 
-  function startPayout(payouts) {
-    const recipients = [...payouts].filter(([seatIndex]) => seatRecords.has(seatIndex));
-    if (!recipients.length) {
+  function animatePotToWinners(winners, pot = potTarget) {
+    const payouts = winners instanceof Map
+      ? Array.from(winners, ([seatIndex, amount]) => ({ seatIndex, amount }))
+      : (winners ?? []).map((winner, index, list) => typeof winner === 'object' && winner
+        ? { ...winner, amount: winner.amount ?? winner.payout ?? splitPotShare(pot, list.length, index) }
+        : { seatIndex: winner, amount: splitPotShare(pot, list.length, index) });
+    const batches = new Map();
+    for (const { seatIndex, amount, potType, potLabel } of payouts) {
+      const rec = seatRecords.get(Number(seatIndex));
+      const value = Math.floor(Number(amount));
+      if (!rec || !Number.isFinite(value) || value <= 0) continue;
+      const key = JSON.stringify([potType ?? 'main', potLabel ?? '']);
+      if (!batches.has(key)) batches.set(key, { potType, recipients: [] });
+      batches.get(key).recipients.push({ rec, amount: value });
+    }
+    if (!batches.size) {
       potTarget = 0;
       refreshPotChips();
       return;
     }
     dealerCheerTimer = DEALER_CHEER_DURATION;
     dealerWaveTimer = 0;
-    const chips = [...potGroup.children];
-    // A compressed pot can contain fewer visible chips than there are winners.
-    while (chips.length < recipients.length && potTarget > 0) {
-      const chip = createChipMesh(chips.length % chipMatBank.length);
-      chip.position.set((chips.length % 3 - 1) * 0.39, 0.024 + Math.floor(chips.length / 3) * 0.052, 0.39);
-      potGroup.add(chip);
-      chips.push(chip);
-    }
-    potTarget = 0;
-    potAmountShown = 0;
-
-    const totalPaid = recipients.reduce((sum, [, amount]) => sum + amount, 0);
-    const allocations = recipients.map(([seatIndex, amount]) => ({
-      rec: seatRecords.get(seatIndex), share: amount / totalPaid, chips: []
-    }));
-    chips.forEach((chip, index) => {
-      const allocation = allocations[index] || allocations.reduce((best, entry) =>
-        entry.share * (index + 1) - entry.chips.length > best.share * (index + 1) - best.chips.length
-          ? entry : best);
-      allocation.chips.push({ chip, index });
-    });
-    for (const { rec, chips: winnings } of allocations) {
-      const target = seatAngleToStackPos(rec.angle);
-      let remaining = winnings.length;
-      const payoutAmount = rec.payoutPending;
-      const finish = () => {
-        rec.payoutPending = 0;
-        refreshPersonalStack(rec);
-        spawnSparkles(target.clone().add(new THREE.Vector3(0, 0.22, 0)), 18, 0xffdf78, 1.35);
-      };
-      rec.celebrateTimer = 3;
-      if (!winnings.length) finish();
-      winnings.forEach(({ chip, index }, i) => {
-        const origin = DEALER_POT_POS.clone().add(chip.position);
-        const landing = target.clone();
-        landing.x += (i % 3 - 1) * 0.085;
-        landing.z += (Math.floor(i / 3) % 3 - 1) * 0.075;
-        launchChipArc(origin, landing, [chip.userData.denomIndex], {
+    let celebrated = false;
+    const ordered = [...batches.values()].sort((a, b) =>
+      Number(b.potType === 'main') - Number(a.potType === 'main'));
+    ordered.forEach(({ recipients }, batchIndex) => {
+      const paid = recipients.reduce((sum, entry) => sum + entry.amount, 0);
+      recipients.forEach(({ rec, amount }, index) => {
+        const target = seatAngleToStackPos(rec.angle);
+        const origin = DEALER_POT_POS.clone();
+        origin.x += (index - (recipients.length - 1) / 2) * 0.17;
+        origin.y += 0.12;
+        launchChipArc(origin, target, movingDenominations(amount, 6), {
           kind: 'payout',
           scale: STACK_CHIP_SCALE,
-          delay: index * 0.045,
-          onLaunch: () => potGroup.remove(chip),
+          delay: batchIndex * POT_PAYOUT_STAGGER,
+          onLaunch: index === 0 ? () => {
+            potTarget = batchIndex === ordered.length - 1 ? 0 : Math.max(0, potTarget - paid);
+            refreshPotChips();
+            window.HoldLabAudio?.playChipCollect?.();
+          } : null,
           onLand: () => {
-            remaining--;
-            if (remaining === 0) {
-              finish();
-            } else {
-              rec.payoutPending = Math.round(payoutAmount * remaining / winnings.length);
-              refreshPersonalStack(rec);
+            if (seatRecords.get(rec.latestSeat.seatIndex) !== rec) return;
+            rec.payoutPending = Math.max(0, rec.payoutPending - amount);
+            rec.celebrateTimer = 3;
+            refreshPersonalStack(rec);
+            spawnSparkles(target.clone().add(new THREE.Vector3(0, 0.22, 0)), 18, 0xffdf78, 1.35);
+            if (!celebrated) {
+              celebrated = true;
+              window.HoldLabAudio?.playWin?.();
             }
           }
         });
       });
-    }
+    });
   }
 
   function resetChipAnimations() {
@@ -2949,11 +2951,22 @@ function createSceneController() {
   }
 
   function seatAngleToBetPos(angle) {
-    return new THREE.Vector3(
-      Math.cos(angle) * (TABLE_RX * 0.57),
-      TABLE_TOP_Y,
-      Math.sin(angle) * (TABLE_RZ * 0.57)
-    );
+    const x = Math.cos(angle);
+    const z = Math.sin(angle);
+    const pos = new THREE.Vector3(x * TABLE_RX * 0.57, TABLE_TOP_Y, z * TABLE_RZ * 0.57);
+    if (z < -0.60) {
+      // Upper seats sit behind the board, with wagers moved toward the side rails.
+      pos.x = Math.sign(x) * Math.min(4.15, 3.2 + (0.88 + z) * 4.3);
+      pos.z -= 0.53;
+    } else if (Math.abs(z) <= 0.59) {
+      // Side-seat badges use the same lane as their chips, above the hole cards.
+      pos.x = Math.sign(x) * (BOARD_HALF_WIDTH + 1.01 + Math.min(0, z) * 0.48);
+      pos.z = -1.25 + Math.min(0, z) * 2.65;
+    } else if (Math.abs(x) > 0.25) {
+      pos.x *= 0.64;
+      pos.z = Math.max(BOARD_Z + BOARD_CARD_DEPTH / 2 + 0.59, pos.z - 0.10);
+    }
+    return pos;
   }
 
   function seatAngleToStackPos(angle) {
@@ -2970,7 +2983,7 @@ function createSceneController() {
     pos.z *= 0.72 / 0.76;
     // Leave space at both ends of the community row for the larger hole cards.
     if (Math.abs(pos.z - BOARD_Z) < BOARD_CARD_DEPTH && Math.abs(pos.x) > BOARD_SPACING * 2) {
-      pos.x = Math.sign(pos.x) * Math.max(2 * BOARD_SPACING + BOARD_CARD_WIDTH / 2 + 0.72, Math.abs(pos.x));
+      pos.x = Math.sign(pos.x) * Math.max(BOARD_HALF_WIDTH + 0.86, Math.abs(pos.x));
     }
     return pos;
   }
@@ -3004,15 +3017,24 @@ function createSceneController() {
     return [...set].filter((n) => Number.isFinite(n));
   }
 
+  function splitPotShare(amount, count, index) {
+    const chips = Math.max(0, Math.floor(Number(amount) || 0));
+    return Math.floor(chips / count) + (index < chips % count ? 1 : 0);
+  }
+
   function settlementPayouts(settlement, winnerSeatSet, pot) {
-    const payouts = new Map();
-    for (const seatIndex of winnerSeatSet) {
-      const payout = Number(settlement.payouts?.[seatIndex]);
-      const potShare = (settlement.pots ?? []).reduce((total, sidePot) =>
-        sidePot.winners?.includes(seatIndex) ? total + (Number(sidePot.amount) || 0) / sidePot.winners.length : total, 0);
-      payouts.set(seatIndex, payout > 0 ? payout : potShare || pot / winnerSeatSet.size);
-    }
-    return payouts;
+    const payouts = (settlement.pots ?? []).flatMap(({ amount, winners }, index) =>
+      (winners ?? []).map((seatIndex, order) => ({
+        seatIndex: Number(seatIndex),
+        amount: splitPotShare(amount, winners.length, order),
+        potType: index === 0 ? 'main' : 'side',
+        potLabel: String(index)
+      })).filter(payout => payout.amount > 0));
+    if (payouts.length) return payouts;
+    return [...winnerSeatSet].map((seatIndex, index) => ({
+      seatIndex,
+      amount: Number(settlement.payouts?.[seatIndex]) || splitPotShare(pot, winnerSeatSet.size, index)
+    }));
   }
 
   function removeShowdownMark(mesh) {
@@ -3060,7 +3082,7 @@ function createSceneController() {
 
   function updateSeatHoleCards(rec) {
     const seat = rec.latestSeat;
-    const count = !seat.folded && (seat.hasCards || rec.revealedCards?.length) ? rec.landedCards : 0;
+    const count = rec.revealedCards?.length || (!seat.folded && seat.hasCards ? rec.landedCards : 0);
     const cards = Array.from({ length: count }, (_, slot) => rec.revealedCards?.[slot] ?? null);
     const key = cards.join('|') + ':' + count + ':' + (rec.revealedCards ? rec.holeCardsGroup.rotation.y : 'normal');
     if (key === rec.cardKey) return;
@@ -3071,10 +3093,10 @@ function createSceneController() {
       mesh.userData.cardCode = code;
       if (rec.revealedCards) {
         const yaw = rec.holeCardsGroup.rotation.y;
-        const offset = slot === 0 ? -0.33 : 0.33;
+        const offset = slot === 0 ? -0.40 : 0.40;
         mesh.position.set(offset * Math.cos(yaw), 0.105, offset * Math.sin(yaw));
         mesh.rotation.set(BOARD_TILT_RAD, -yaw, 0, 'YXZ');
-        mesh.scale.setScalar(0.94);
+        mesh.scale.setScalar(1.06);
       } else {
         mesh.scale.setScalar(0.76);
         cardSlot(slot, mesh.position);
@@ -3082,6 +3104,16 @@ function createSceneController() {
       }
       rec.holeCardsGroup.add(mesh);
     });
+  }
+
+  function positionSeatHoleCards(rec, revealed) {
+    rec.revealedCards = revealed?.length ? revealed : null;
+    if (rec.revealedCards) rec.landedCards = 2;
+    const pos = seatAngleToPos(rec.angle);
+    rec.holeCardsGroup.position.copy(rec.revealedCards
+      ? seatAngleToShowdownPos(rec.angle) : seatAngleToCardPos(rec.angle));
+    rec.holeCardsGroup.rotation.y = Math.atan2(pos.x, pos.z);
+    updateSeatHoleCards(rec);
   }
 
   function removeBoardCard(item) {
@@ -3303,7 +3335,10 @@ function createSceneController() {
         item.flipDelay -= dt;
         continue;
       }
-      item.mesh.visible = true;
+      if (!item.mesh.visible) {
+        item.mesh.visible = true;
+        window.HoldLabAudio?.playDeal?.();
+      }
       item.flipProgress = Math.min(1, item.flipProgress + dt * 2.45);
       const p = easeOutCubic(item.flipProgress);
       item.mesh.rotation.z = Math.PI * (1 - p);
@@ -3363,13 +3398,7 @@ function createSceneController() {
         for (const [seatIndex, rec] of seatRecords) {
           if (rec.folded) continue;
           const revealed = showdownBySeat.get(seatIndex)?.holeCards ?? rec.latestSeat?.holeCards ?? null;
-          if (!revealed) continue;
-          rec.revealedCards = revealed;
-          rec.landedCards = 2;
-          const pos = seatAngleToPos(rec.angle);
-          rec.holeCardsGroup.position.copy(seatAngleToShowdownPos(rec.angle));
-          rec.holeCardsGroup.rotation.y = Math.atan2(pos.x, pos.z);
-          updateSeatHoleCards(rec);
+          positionSeatHoleCards(rec, revealed);
         }
         syncShowdownMarks(showdownBySeat, winnerSeatSet);
       }
@@ -3377,7 +3406,7 @@ function createSceneController() {
     if (pendingPayout && sweepingAmount === 0 && showdownRevealDelay <= 0) {
       const payouts = pendingPayout;
       pendingPayout = null;
-      startPayout(payouts);
+      animatePotToWinners(payouts);
     }
 
     animateActionRipples(dt);
@@ -3499,8 +3528,8 @@ function createSceneController() {
     showdownFrameGeo = new THREE.ShapeGeometry(frame);
     showdownShadeGeo = new THREE.PlaneGeometry(0.987, 0.987);
     showdownFrameMat = unlit(0xffdb58, { transparent: true, depthWrite: false, toneMapped: false });
-    showdownShadeMat = unlit(0x182032, { transparent: true, opacity: 0.29, depthWrite: false });
-    boardShadowGeo = new THREE.PlaneGeometry(1.12, 1.48);
+    showdownShadeMat = unlit(0x182032, { transparent: true, opacity: 0.14, depthWrite: false });
+    boardShadowGeo = new THREE.PlaneGeometry(BOARD_CARD_WIDTH + 0.26, BOARD_CARD_DEPTH + 0.26);
     boardShadowMat = unlit(0xffffff, {
       map: createBoardShadowTexture(), transparent: true, opacity: 0.36, depthWrite: false
     });
@@ -3647,7 +3676,13 @@ function createSceneController() {
     }
     if (resetHand || showdown) clearDeal();
     if (resetHand || !showdown) clearShowdownMarks();
-    if (newSettlement) pendingPayout = settlementPayouts(view.settlement, winnerSeatSet, pot);
+    const payoutTotals = new Map();
+    if (newSettlement) {
+      pendingPayout = settlementPayouts(view.settlement, winnerSeatSet, pot);
+      for (const { seatIndex, amount } of pendingPayout) {
+        payoutTotals.set(seatIndex, (payoutTotals.get(seatIndex) ?? 0) + amount);
+      }
+    }
 
     const activeSeatIds = new Set(ordered.map(seat => seat.seatIndex));
     for (const [seatIndex, rec] of seatRecords) {
@@ -3730,14 +3765,13 @@ function createSceneController() {
 
       rec.angle = angle;
       rec.latestSeat = seat;
-      const canRevealNow = showdown && !seat.folded && showdownRevealDelay <= 0;
-      rec.revealedCards = canRevealNow
-        ? showdownBySeat.get(seat.seatIndex)?.holeCards ?? seat.holeCards ?? null : null;
-      if (rec.revealedCards) rec.landedCards = 2;
-      if (newSettlement) rec.payoutPending = pendingPayout.get(seat.seatIndex) ?? 0;
-      const pos = seatAngleToPos(angle);
-      rec.holeCardsGroup.position.copy(rec.revealedCards ? seatAngleToShowdownPos(angle) : seatAngleToCardPos(angle));
-      rec.holeCardsGroup.rotation.y = Math.atan2(pos.x, pos.z);
+      const showAtShowdown = showdown && !seat.folded && showdownRevealDelay <= 0;
+      const showAllIn = view.allInRunout && seat.inHand && !seat.folded && !ending;
+      const revealed = showAtShowdown
+        ? showdownBySeat.get(seat.seatIndex)?.holeCards ?? seat.holeCards
+        : (showAllIn || (ending && seat.shownCards)) ? seat.holeCards : null;
+      if (newSettlement) rec.payoutPending = payoutTotals.get(seat.seatIndex) ?? 0;
+      positionSeatHoleCards(rec, revealed);
       const betPos = seatAngleToBetPos(angle);
       rec.stackChipsGroup.position.copy(seatAngleToStackPos(angle));
       rec.isActing = !idle && !seat.folded && view.actingSeat === seat.seatIndex;
@@ -3779,7 +3813,6 @@ function createSceneController() {
       refreshBetPile(pile);
       refreshPersonalStack(rec);
 
-      updateSeatHoleCards(rec);
       if (seat.isButton || view.buttonSeat === seat.seatIndex) {
         dealerButtonMesh.visible = true;
         dealerButtonMesh.position.copy(seatAngleToButtonPos(angle));
