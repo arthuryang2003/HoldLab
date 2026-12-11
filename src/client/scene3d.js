@@ -1887,8 +1887,11 @@ function createAnimalAvatar(type, assets) {
   const model = assets.animals.get(type);
   const root = new THREE.Group();
   root.scale.setScalar(AVATAR_SCALE);
+  // Gift motion layers over the body and head's existing pose animation.
+  const reactionPivot = new THREE.Group();
+  root.add(reactionPivot);
   const bodyPivot = model.body.clone();
-  root.add(bodyPivot);
+  reactionPivot.add(bodyPivot);
   const headGroup = bodyPivot.getObjectByName('head');
   const ears = headGroup.children.filter(node => node.name === 'ear');
   const arms = bodyPivot.children.filter(node => node.name === 'arm');
@@ -1898,10 +1901,104 @@ function createAnimalAvatar(type, assets) {
   halo.rotation.x = -Math.PI / 2;
   halo.visible = false;
   return {
-    type, root, bodyPivot, headGroup, ears, arms, faces: model.faces,
+    type, root, reactionPivot, bodyPivot, headGroup, ears, arms, faces: model.faces,
     face: headGroup.getObjectByName('face'), chest: bodyPivot.getObjectByName('chest'),
     tail: bodyPivot.getObjectByName('tail'), halo, haloMat
   };
+}
+
+function createGiftProjectile(tomato) {
+  const group = new THREE.Group();
+  const orb = new THREE.SphereGeometry(1, 24, 16);
+  const green = new THREE.MeshStandardMaterial({ color: 0x398b32, roughness: 0.57 });
+  if (tomato) {
+    const skin = new THREE.MeshPhysicalMaterial({
+      color: 0xf02620, roughness: 0.29, clearcoat: 0.5, emissive: 0x690400, emissiveIntensity: 0.38
+    });
+    sculptOval(group, orb, skin, 0, 0, 0, 0.245, 0.198, 0.234);
+    const calyx = new THREE.Shape();
+    for (let i = 0; i < 10; i++) {
+      const angle = i * TAU / 10;
+      const radius = i % 2 === 0 ? 0.152 : 0.051;
+      const x = Math.cos(angle) * radius;
+      const y = Math.sin(angle) * radius;
+      if (i === 0) calyx.moveTo(x, y);
+      else calyx.lineTo(x, y);
+    }
+    calyx.closePath();
+    placeMesh(group, new THREE.ShapeGeometry(calyx), green, 0, 0.191, 0).rotation.x = -Math.PI / 2;
+    beam(group, green, new THREE.Vector3(0, 0.185, 0), new THREE.Vector3(0.024, 0.252, 0.012), 0.022);
+    return group;
+  }
+
+  beam(group, green, new THREE.Vector3(0.045, -0.42, 0), new THREE.Vector3(0, 0.105, 0), 0.021);
+  for (const side of [-1, 1]) {
+    const leaf = sculptOval(group, orb, green, side * 0.09, side * 0.095 - 0.16, 0, 0.117, 0.043, 0.021);
+    leaf.rotation.set(0.3 * side, 0, 0.57 * side);
+  }
+  sculptOval(group, orb, green, 0, 0.088, 0, 0.122, 0.058, 0.122);
+  const layers = [
+    { color: 0xa81030, count: 6, radius: 0.13, height: 0.15, width: 0.115, tilt: 0.64 },
+    { color: 0xe73a54, count: 5, radius: 0.09, height: 0.211, width: 0.086, tilt: 0.4 },
+    { color: 0xf75e72, count: 3, radius: 0.042, height: 0.266, width: 0.058, tilt: 0.24 }
+  ];
+  for (const { color, count, radius, height, width, tilt } of layers) {
+    const material = new THREE.MeshStandardMaterial({
+      color, roughness: 0.46, emissive: color, emissiveIntensity: 0.19
+    });
+    for (let i = 0; i < count; i++) {
+      const angle = (i + 0.35 / count) * TAU / count;
+      const petal = sculptOval(group, orb, material, Math.sin(angle) * radius, height,
+        Math.cos(angle) * radius, width, width * 1.21, width * 0.40);
+      petal.rotation.set(tilt, angle, 0.18, 'YXZ');
+    }
+  }
+  return group;
+}
+
+function createTomatoStain() {
+  const outline = new THREE.Shape();
+  const points = [0.98, 0.66, 0.86, 0.56, 1.31, 0.62, 0.83, 1.12, 0.63, 1.2, 0.64, 0.89, 1.16, 0.64]
+    .map((radius, i, radii) => {
+      const angle = i * TAU / radii.length;
+      return new THREE.Vector2(Math.cos(angle) * radius * 0.228, Math.sin(angle) * radius * 0.146);
+    });
+  const midpoint = (a, b) => a.clone().lerp(b, 0.5);
+  const start = midpoint(points.at(-1), points[0]);
+  outline.moveTo(start.x, start.y);
+  points.forEach((point, i) => {
+    const end = midpoint(point, points[(i + 1) % points.length]);
+    outline.quadraticCurveTo(point.x, point.y, end.x, end.y);
+  });
+  outline.closePath();
+  return new THREE.Mesh(new THREE.ShapeGeometry(outline), unlit(0xd91924, {
+    transparent: true, opacity: 0.82, depthWrite: false, side: THREE.DoubleSide
+  }));
+}
+
+function createGiftGlowTexture() {
+  return paintedTexture(64, 64, (ctx, width, height) => {
+    const gradient = ctx.createRadialGradient(width / 2, height / 2, 0, width / 2, height / 2, width / 2);
+    gradient.addColorStop(0, '#ffffffff');
+    gradient.addColorStop(0.46, '#ffffffa0');
+    gradient.addColorStop(1, '#ffffff00');
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, width, height);
+  });
+}
+
+function createRoseCheeks(headGroup) {
+  const group = new THREE.Group();
+  const material = unlit(0xff79a7, {
+    map: createGiftGlowTexture(), transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide
+  });
+  const patch = new THREE.PlaneGeometry(0.27, 0.17);
+  for (const side of [-1, 1]) {
+    const cheek = placeMesh(group, patch, material, side * 0.327, -0.092, 0.342);
+    cheek.rotation.y = side * 0.77;
+  }
+  headGroup.add(group);
+  return { group, material };
 }
 
 
@@ -2458,6 +2555,8 @@ function createSceneController() {
   const seatChairs = new Map();
   const seatRecords = new Map();
   const seatAngles = new Map();
+  const giftFlights = new Set();
+  const giftReactions = new Map();
   const boardCardMeshes = [];
   const flyingCards = [];
   const foldingCards = [];
@@ -3251,6 +3350,216 @@ function createSceneController() {
     return pts;
   }
 
+  function removeGiftMesh(mesh) {
+    if (!mesh) return;
+    mesh.removeFromParent();
+    disposeObjects(mesh, true);
+  }
+
+  function giftTarget(avatar, tomato) {
+    const surface = tomato ? avatar.headGroup : avatar.chest;
+    const offset = tomato
+      ? new THREE.Vector3(0, -0.165, avatar.type === 'shark' ? 0.495 : 0.535)
+      : new THREE.Vector3(0, 0.73, 0.65);
+    return { surface, offset };
+  }
+
+  function playGiftAnimation(fromSeat, toSeat, giftType) {
+    const from = seatRecords.get(fromSeat)?.avatarObj;
+    const to = seatRecords.get(toSeat)?.avatarObj;
+    if (!initialized || !from || !to || from === to || (giftType !== 'tomato' && giftType !== 'rose')) return false;
+
+    const tomato = giftType === 'tomato';
+    const start = from.headGroup.getWorldPosition(new THREE.Vector3());
+    const { surface, offset } = giftTarget(to, tomato);
+    const end = surface.localToWorld(offset.clone());
+    const arc = THREE.MathUtils.clamp(start.distanceTo(end) * 0.22, 0.65, 2.05);
+    const mesh = createGiftProjectile(tomato);
+    mesh.position.copy(start);
+    fxGroup.add(mesh);
+    giftFlights.add({
+      fromSeat, toSeat, from, to, start, surface, offset, end, arc, mesh, tomato,
+      startedAt: clock.elapsedTime, duration: tomato ? 0.62 : 0.70
+    });
+    return true;
+  }
+
+  function clearGiftReaction(avatar) {
+    const reaction = giftReactions.get(avatar);
+    if (!reaction) return;
+    removeGiftMesh(reaction.squash);
+    removeGiftMesh(reaction.decal);
+    removeGiftMesh(reaction.group);
+    avatar.reactionPivot.position.set(0, 0, 0);
+    avatar.reactionPivot.rotation.set(0, 0, 0);
+    giftReactions.delete(avatar);
+  }
+
+  function startGiftReaction(flight, t) {
+    const { to: avatar, tomato, mesh, surface, offset, end } = flight;
+    const previousPosition = avatar.reactionPivot.position.clone();
+    const previousRotation = avatar.reactionPivot.rotation.clone();
+    clearGiftReaction(avatar);
+
+    let squash = null;
+    let decal;
+    let decalMaterial;
+    if (tomato) {
+      squash = mesh;
+      surface.add(squash);
+      squash.position.copy(offset);
+      squash.position.z += 0.09;
+      squash.rotation.set(0, 0, -0.36);
+      decal = createTomatoStain();
+      decal.position.copy(offset);
+      decal.rotation.z = -0.27;
+      decalMaterial = decal.material;
+      surface.add(decal);
+    } else {
+      removeGiftMesh(mesh);
+      ({ group: decal, material: decalMaterial } = createRoseCheeks(avatar.headGroup));
+    }
+
+    const group = new THREE.Group();
+    group.position.copy(end);
+    fxGroup.add(group);
+    const orb = new THREE.SphereGeometry(1, 12, 8);
+    const material = new THREE.MeshStandardMaterial({
+      color: tomato ? 0xff271f : 0xff6f9d, emissive: tomato ? 0x9e1009 : 0xdc3d77,
+      emissiveIntensity: 0.52, roughness: 0.4, transparent: true, depthWrite: false
+    });
+    const count = tomato ? 15 : 10;
+    const particles = [];
+    const phase = Math.random() * TAU;
+    for (let i = 0; i < count; i++) {
+      const angle = phase + (i + Math.random() * 0.65) * TAU / count;
+      if (tomato) {
+        const size = 0.032 + Math.random() * 0.047;
+        const speed = 0.65 + Math.random() * 1.3;
+        const velocity = new THREE.Vector3(Math.cos(angle) * speed, 0.9 + Math.random() * 1.3, Math.sin(angle) * speed);
+        const drop = sculptOval(group, orb, material, 0, 0, 0, size, size * 1.38, size);
+        drop.quaternion.setFromUnitVectors(drop.up, velocity.clone().normalize());
+        particles.push({ mesh: drop, velocity, size });
+      } else {
+        const radius = 0.27 + Math.random() * 0.53;
+        const size = 0.044 + Math.random() * 0.050;
+        const petal = sculptOval(group, orb, material, 0, 0, 0, size * 0.75, size * 1.32, size * 0.32);
+        particles.push({ mesh: petal, angle, radius, size, rise: 0.69 + Math.random() * 0.59 });
+      }
+    }
+    let glowMaterial = null;
+    if (!tomato) {
+      glowMaterial = unlit(0xffc6de, {
+        map: createGiftGlowTexture(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending
+      });
+      const glowPlane = new THREE.PlaneGeometry(1, 1);
+      for (let i = 0; i < 4; i++) {
+        const glow = placeMesh(group, glowPlane, glowMaterial, 0, 0, 0);
+        particles.push({ mesh: glow, angle: phase + i * TAU / 4, radius: 0.46, size: 0.22, rise: 0.92, glow: true });
+      }
+    }
+    giftReactions.set(avatar, {
+      tomato, startedAt: t, previousPosition, previousRotation,
+      squash, decal, decalMaterial, group, material, glowMaterial, particles
+    });
+  }
+
+  function animateGifts(t) {
+    for (const flight of giftFlights) {
+      const { fromSeat, toSeat, from, to, start, surface, offset, end, arc, mesh, tomato } = flight;
+      if (seatRecords.get(fromSeat)?.avatarObj !== from || seatRecords.get(toSeat)?.avatarObj !== to) {
+        removeGiftMesh(mesh);
+        giftFlights.delete(flight);
+        continue;
+      }
+      const progress = clamp01((t - flight.startedAt) / flight.duration);
+      surface.localToWorld(end.copy(offset));
+      mesh.position.copy(start).lerp(end, progress);
+      mesh.position.y += 4 * arc * progress * (1 - progress);
+      if (progress < 1) {
+        if (tomato) mesh.rotation.set(-TAU * 1.65 * progress, TAU * progress, 0.42);
+        else mesh.rotation.set(0.18 * Math.sin(TAU * progress), 0.8 * progress, -0.42 + progress * 0.68);
+        continue;
+      }
+      giftFlights.delete(flight);
+      startGiftReaction(flight, t);
+    }
+
+    for (const [avatar, reaction] of giftReactions) {
+      const { tomato, group, particles, material, glowMaterial, decalMaterial, previousPosition, previousRotation } = reaction;
+      const age = t - reaction.startedAt;
+      if (age >= (tomato ? 0.90 : 1.50)) {
+        clearGiftReaction(avatar);
+        continue;
+      }
+
+      const pivot = avatar.reactionPivot;
+      const poseEnd = tomato ? 0.90 : 1.40;
+      const blend = THREE.MathUtils.smoothstep(age, 0, tomato ? 0.045 : 0.16);
+      const remaining = 1 - THREE.MathUtils.smoothstep(age, tomato ? 0.06 : 0.24, poseEnd);
+      const mix = (previous, next) => THREE.MathUtils.lerp(previous, next * remaining, blend);
+      if (tomato) {
+        const shake = Math.sin(TAU * 9.5 * age);
+        const recoil = Math.exp(-age * 5);
+        pivot.position.set(mix(previousPosition.x, shake * 0.073), mix(previousPosition.y, 0),
+          mix(previousPosition.z, -0.13 * recoil));
+        pivot.rotation.set(mix(previousRotation.x, -0.27 * recoil), mix(previousRotation.y, shake * 0.09),
+          mix(previousRotation.z, -shake * 0.09));
+      } else {
+        const sway = Math.sin(TAU * 1.65 * age);
+        const hop = Math.sin(TAU * 1.45 * age) ** 2;
+        pivot.position.set(mix(previousPosition.x, 0.042 * sway), mix(previousPosition.y, 0.105 * hop),
+          mix(previousPosition.z, 0));
+        pivot.rotation.set(mix(previousRotation.x, 0.15 * hop), mix(previousRotation.y, 0.21 * sway),
+          mix(previousRotation.z, -0.12 * sway));
+      }
+
+      if (reaction.squash) {
+        if (age < 0.095) {
+          const crush = age / 0.095;
+          reaction.squash.scale.set(1 + 0.35 * crush, 1 + 0.17 * crush, 0.76 - 0.69 * crush);
+        } else {
+          removeGiftMesh(reaction.squash);
+          reaction.squash = null;
+        }
+      }
+
+      const decalFade = 1 - THREE.MathUtils.smoothstep(age, tomato ? 0.26 : 0.56, poseEnd);
+      if (tomato) decalMaterial.opacity = 0.82 * decalFade;
+      else decalMaterial.opacity = 0.94 * blend * decalFade;
+      const particleLife = tomato ? 0.75 : 1.50;
+      if (!group) continue;
+      if (age >= particleLife) {
+        removeGiftMesh(group);
+        reaction.group = null;
+        continue;
+      }
+      const progress = age / particleLife;
+      const fade = 1 - THREE.MathUtils.smoothstep(progress, 0.27, 1);
+      material.opacity = fade;
+      if (glowMaterial) glowMaterial.opacity = 0.85 * fade;
+      for (const particle of particles) {
+        const { mesh: fleck, size, velocity, angle, radius, rise, glow } = particle;
+        if (tomato) {
+          fleck.position.copy(velocity).multiplyScalar(age);
+          fleck.position.y -= 2.8 * age * age;
+          const shrinking = size * (1 - 0.89 * progress);
+          fleck.scale.set(shrinking, shrinking * 1.38, shrinking);
+        } else {
+          const spin = angle + age * 2.7;
+          const orbit = radius * (0.52 + 0.70 * progress);
+          fleck.position.set(Math.cos(spin) * orbit, rise * age, Math.sin(spin) * orbit);
+          if (glow) {
+            fleck.quaternion.copy(camera.quaternion);
+            fleck.scale.setScalar(size * (0.8 + 0.20 * Math.sin(spin * 2)));
+          } else {
+            fleck.rotation.set(spin * 1.4, spin * 0.55, spin);
+          }
+        }
+      }
+    }
+  }
+
   // ---------------------------------------------------------------- animation loop
   function animate() {
     if (!initialized) return;
@@ -3375,6 +3684,8 @@ function createSceneController() {
       halo.visible = haloMat.opacity > 0.012;
       halo.scale.setScalar(1 + Math.sin(t * 4.5) * 0.066);
     }
+
+    animateGifts(t);
 
     if (actingRecord) {
       const pulse = 0.7 + 0.28 * Math.sin(t * 5.5);
@@ -3743,6 +4054,7 @@ function createSceneController() {
     const activeSeatIds = new Set(ordered.map(seat => seat.seatIndex));
     for (const [seatIndex, rec] of seatRecords) {
       if (activeSeatIds.has(seatIndex)) continue;
+      clearGiftReaction(rec.avatarObj);
       rec.chair.remove(rec.avatarObj.root);
       disposeObjects(rec.avatarObj.root, false, new Set(), characterAssets.resources);
       clearSeatHoleCards(rec);
@@ -3802,6 +4114,7 @@ function createSceneController() {
       }
       if (rec.avatarObj?.type !== avatarType) {
         if (rec.avatarObj) {
+          clearGiftReaction(rec.avatarObj);
           rec.chair.remove(rec.avatarObj.root);
           rec.avatarObj.haloMat.dispose();
         }
@@ -3951,6 +4264,14 @@ function createSceneController() {
     return { x, y };
   }
 
+  function getSeatCharacterScreenPos(seatIndex) {
+    const head = seatRecords.get(seatIndex)?.avatarObj?.headGroup;
+    const size = projectionSize();
+    if (!head || !size) return null;
+    const { x, y } = projectToContainer(head.getWorldPosition(new THREE.Vector3()), size);
+    return { x, y };
+  }
+
   function getAnchors() {
     const size = projectionSize();
     if (!size) return null;
@@ -4017,6 +4338,9 @@ function createSceneController() {
     }
 
     if (scene) {
+      for (const { mesh } of giftFlights) removeGiftMesh(mesh);
+      giftFlights.clear();
+      for (const avatar of giftReactions.keys()) clearGiftReaction(avatar);
       clearActionRipples();
       clearShowdownMarks();
       clearFoldEffects();
@@ -4087,7 +4411,9 @@ function createSceneController() {
     resize,
     dispose,
     getAnchors,
-    getSeatStackScreenPos
+    getSeatStackScreenPos,
+    getSeatCharacterScreenPos,
+    playGiftAnimation
   };
 }
 
