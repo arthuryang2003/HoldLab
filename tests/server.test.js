@@ -84,7 +84,7 @@ class Client {
 
 async function setupRoom(t) {
   const { RoomServer } = require('../src/server/roomServer');
-  const room = new RoomServer({ port: 0, host: '127.0.0.1', smallBlind: 10, bigBlind: 20, startingStack: 2000, deckFactory: () => fixedDeck() });
+  const room = new RoomServer({ port: 0, host: '127.0.0.1', smallBlind: 10, bigBlind: 20, startingStack: 2000, aiDelayMs: 0, deckFactory: () => fixedDeck() });
   const info = await room.start();
   const clients = [];
   const connect = async () => {

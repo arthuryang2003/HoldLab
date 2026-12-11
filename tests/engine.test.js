@@ -280,7 +280,10 @@ test('fixed deck: fold settlement, chip conservation, no reveal, button rotation
   assert.equal(engine.phase, PHASES.HAND_OVER);
   assert.equal(engine.actingSeat, null);
   assert.equal(engine.settlement.reason, 'fold');
-  assert.deepEqual(engine.settlement.pots, [{ amount: 40, eligibleSeats: [0], winners: [0] }]);
+  assert.deepEqual(engine.settlement.pots, [{
+    amount: 40, eligibleSeats: [0], winners: [0], potIndex: 0, potType: 'main', potLabel: '底池',
+    payouts: { 0: 40 }, winningHandName: null
+  }]);
   assert.deepEqual(engine.settlement.payouts, { 0: 40 });
   assert.deepEqual(engine.settlement.netChange, { 0: 20, 1: -20 });
   assert.deepEqual(engine.settlement.showdown, []);
@@ -352,7 +355,10 @@ test('fixed deck: full four streets to showdown verifies hand rank, winner, pot 
 
   assert.equal(engine.phase, PHASES.HAND_OVER);
   assert.equal(engine.settlement.reason, 'showdown');
-  assert.deepEqual(engine.settlement.pots, [{ amount: 800, eligibleSeats: [0, 1], winners: [0] }]);
+  assert.deepEqual(engine.settlement.pots, [{
+    amount: 800, eligibleSeats: [0, 1], winners: [0], potIndex: 0, potType: 'main', potLabel: '底池',
+    payouts: { 0: 800 }, winningHandName: '顺子'
+  }]);
   assert.deepEqual(engine.settlement.payouts, { 0: 800 });
   assert.deepEqual(engine.settlement.netChange, { 0: 400, 1: -400 });
 
@@ -457,6 +463,7 @@ test('split pot: odd chip goes to first seat left of button', () => {
   assert.equal(oddEngine.settlement.pots[0].amount, 25);
   // Left of button (seat 0) is seat 2 before seat 0 -> seat 2 gets odd chip (13 vs 12)
   assert.deepEqual(oddEngine.settlement.pots[0].winners, [2, 0]);
+  assert.deepEqual(oddEngine.settlement.pots[0].payouts, { 2: 13, 0: 12 });
   assert.deepEqual(oddEngine.settlement.payouts, { 2: 13, 0: 12 });
   assert.equal(totalChips(oddEngine), 3000);
 });
@@ -494,7 +501,10 @@ test('all-in: preflop all-in and call automatically runs out all 5 board cards t
   assert.equal(engine.phase, PHASES.HAND_OVER);
   assert.deepEqual(engine.board, ['2h', '7c', '9s', 'Jd', '3c']);
   assert.equal(engine.settlement.reason, 'showdown');
-  assert.deepEqual(engine.settlement.pots, [{ amount: 4000, eligibleSeats: [0, 1], winners: [0] }]);
+  assert.deepEqual(engine.settlement.pots, [{
+    amount: 4000, eligibleSeats: [0, 1], winners: [0], potIndex: 0, potType: 'main', potLabel: '底池',
+    payouts: { 0: 4000 }, winningHandName: '一对'
+  }]);
   assert.deepEqual(engine.settlement.payouts, { 0: 4000 });
   assert.equal(engine.seats[0].stack, 4000);
   assert.equal(engine.seats[1].stack, 0);
@@ -527,7 +537,10 @@ test('all-in: deeper stack shoves, short stack calls -> excess refunded and run-
   assert.equal(engine.board.length, 5);
   assert.equal(engine.settlement.reason, 'showdown');
   // Effective all-in is 500 each -> pot 1000, seat 0 gets 1500 uncalled excess back
-  assert.deepEqual(engine.settlement.pots, [{ amount: 1000, eligibleSeats: [0, 1], winners: [1] }]);
+  assert.deepEqual(engine.settlement.pots, [{
+    amount: 1000, eligibleSeats: [0, 1], winners: [1], potIndex: 0, potType: 'main', potLabel: '底池',
+    payouts: { 1: 1000 }, winningHandName: '三条'
+  }]);
   assert.deepEqual(engine.settlement.payouts, { 1: 1000 });
   assert.equal(engine.seats[0].stack, 1500);
   assert.equal(engine.seats[1].stack, 1000);

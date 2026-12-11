@@ -333,6 +333,7 @@ test('engine: 4-seat multi-way all-in side pots & stats tracking', () => {
   // Side pot 1: 200*3 = 600 (eligible 0,2,3 -> BB wins with AA)
   // Side pot 2: 700*2 = 1400 (eligible 0,3 -> UTG wins with KK)
   assert.equal(engine.settlement.pots.length, 3);
+  assert.deepEqual(engine.settlement.pots.map((pot) => pot.potLabel), ['主池', '边池 1', '边池 2']);
   assert.equal(engine.seats[2].stack, 1000); // won 400 + 600
   assert.equal(engine.seats[3].stack, 1400); // won 1400
   assert.equal(engine.seats[0].stack, 0);
@@ -373,6 +374,7 @@ test('RoomServer: 1 human + 5 AI plays 2+ hands with autoStart, stats, chip cons
     aiDifficulty: 'standard',
     dealerAvatar: 'miku',
     aiDelayMs: 5,
+    handOverCooldownMs: 0,
     autoStart: true,
     aiRng: rng
   });

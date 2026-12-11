@@ -191,6 +191,47 @@
     return msg;
   }
 
+  function settlementPotEntries(settlement) {
+    const pots = settlement.pots || [];
+    const showdown = new Map((settlement.showdown || []).map((hand) => [hand.seatIndex, hand]));
+    return pots.map((pot, index) => {
+      const potIndex = pot.potIndex ?? index;
+      const potType = pot.potType ?? (potIndex === 0 ? 'main' : 'side');
+      let potLabel = pot.potLabel;
+      if (potLabel === undefined) {
+        if (pots.length === 1) potLabel = '底池';
+        else if (potType === 'main') potLabel = '主池';
+        else potLabel = pots.length === 2 ? '边池' : `边池 ${potIndex}`;
+      }
+      const winners = pot.winners || [];
+      if (!winners.length) return [];
+      // Legacy pots already list tied winners in odd-chip order.
+      const share = Math.floor(pot.amount / winners.length);
+      const remainder = pot.amount % winners.length;
+      return winners.map((seatIndex, winnerIndex) => {
+        let handName = pot.winningHandName;
+        if (handName === undefined) {
+          const hand = showdown.get(seatIndex);
+          handName = hand?.handName || null;
+          if (handName === '高牌' && hand.bestFive?.length) {
+            const { rank } = protocol.formatCard(hand.bestFive[0]);
+            if (rank !== '?') handName = `高牌 ${rank}`;
+          }
+        }
+        return {
+          seatIndex,
+          entry: {
+            potLabel,
+            potType,
+            amount: pot.payouts?.[seatIndex] ?? (share + Number(winnerIndex < remainder)),
+            handName,
+            isHighCard: Boolean(handName?.startsWith('高牌'))
+          }
+        };
+      });
+    });
+  }
+
   function describeSettlement(view) {
     const st = view && view.settlement;
     if (!st) return null;
@@ -198,10 +239,19 @@
     const winnersSet = new Set();
     (st.pots || []).forEach((p) => (p.winners || []).forEach((w) => winnersSet.add(w)));
     const winners = Array.from(winnersSet).map(nameOf);
-    const pots = (st.pots || []).map((p, idx) => {
-      const label = idx === 0 ? '主池' : `边池 ${idx}`;
-      const ws = (p.winners || []).map(nameOf).join('、') || '—';
-      return `${label} ${p.amount} → ${ws}`;
+    const pots = settlementPotEntries(st).map((entries, index) => {
+      const pot = st.pots[index];
+      if (st.pots.length === 1 && pot.potLabel === undefined) {
+        const names = entries.map(({ seatIndex }) => nameOf(seatIndex)).join('、') || '—';
+        return `主池 ${pot.amount} → ${names}`;
+      }
+      if (!entries.length) return `${pot.potLabel || '底池'} ${pot.amount} → —`;
+      return entries.map(({ seatIndex, entry }) => {
+        const award = `赢得${entry.potLabel} +${entry.amount}`;
+        if (entry.isHighCard) return `${nameOf(seatIndex)} 凭${entry.handName} ${award}`;
+        if (entry.handName) return `${nameOf(seatIndex)} 组成${entry.handName}，${award}`;
+        return `${nameOf(seatIndex)} ${award}`;
+      }).join('；');
     });
     const showdown = (st.showdown || []).map((s) => ({
       name: nameOf(s.seatIndex),
@@ -228,9 +278,13 @@
     if (!settlement) return [];
 
     const winners = new Set();
-    for (const pot of settlement.pots || []) {
-      for (const seatIndex of pot.winners || []) {
-        if (Number.isInteger(seatIndex) && seatIndex >= 0) winners.add(seatIndex);
+    const entriesBySeat = new Map();
+    for (const entries of settlementPotEntries(settlement)) {
+      for (const { seatIndex, entry } of entries) {
+        if (!Number.isInteger(seatIndex) || seatIndex < 0) continue;
+        winners.add(seatIndex);
+        if (!entriesBySeat.has(seatIndex)) entriesBySeat.set(seatIndex, []);
+        entriesBySeat.get(seatIndex).push(entry);
       }
     }
     const payouts = settlement.payouts || {};
@@ -249,7 +303,8 @@
         handName: hand?.handName || '',
         bestFive: hand?.bestFive || [],
         payout: Number(payouts[seatIndex]) || 0,
-        netChange: settlement.netChange?.[seatIndex] ?? null
+        netChange: settlement.netChange?.[seatIndex] ?? null,
+        potEntries: entriesBySeat.get(seatIndex) || []
       };
     });
   }

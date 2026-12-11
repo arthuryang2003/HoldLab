@@ -3,7 +3,7 @@
 const protocol = require('../shared/protocol');
 const { createShuffledDeck } = require('./deck');
 const { computeAllInEquities } = require('./equity');
-const { evaluateHand, compareScores } = require('./evaluator');
+const { CATEGORY, evaluateHand, compareScores } = require('./evaluator');
 const coach = require('./coach');
 
 const { ERROR_CODES, ACTION_TYPES, PHASES, AVATARS, DEALER_AVATARS, AI_DIFFICULTIES } = protocol;
@@ -102,6 +102,18 @@ function clone(obj) {
 
 function fail(code, message) {
   return { ok: false, code, message };
+}
+
+function describePots(pots) {
+  return pots.map((pot, potIndex) => ({
+    potIndex,
+    potType: potIndex === 0 ? 'main' : 'side',
+    potLabel: pots.length === 1 ? '底池' : potIndex === 0 ? '主池' :
+      pots.length === 2 ? '边池' : `边池 ${potIndex}`,
+    winningHandName: null,
+    payouts: {},
+    ...pot
+  }));
 }
 
 /**
@@ -596,7 +608,7 @@ class PokerEngine {
     let leftover = 0;
     for (const p of inHand) leftover += Math.max(0, p.totalCommitted - prev);
     if (leftover > 0 && pots.length) pots[pots.length - 1].amount += leftover;
-    return pots;
+    return describePots(pots);
   }
 
   /** Seats ordered clockwise starting left of the button (odd-chip order). */
@@ -616,10 +628,16 @@ class PokerEngine {
     winner.stack += pot;
     this.log(winner.seatIndex, `${winner.nickname} 赢得 ${pot}`);
     const eligible = [winner.seatIndex];
+    const payouts = { [winner.seatIndex]: pot };
     this.endHand({
       reason: 'fold',
-      pots: [{ amount: pot, eligibleSeats: eligible, winners: eligible.slice() }],
-      payouts: { [winner.seatIndex]: pot },
+      pots: describePots([{
+        amount: pot,
+        eligibleSeats: eligible,
+        winners: eligible.slice(),
+        payouts: { ...payouts }
+      }]),
+      payouts,
       showdown: []
     });
   }
@@ -657,11 +675,16 @@ class PokerEngine {
       }
       winners = this.oddChipOrder(winners);
       pot.winners = winners;
+      const winningHand = results[winners[0]];
+      pot.winningHandName = winningHand.category === CATEGORY.HIGH_CARD
+        ? `${winningHand.handName} ${rankLabel(winningHand.score[1])}`
+        : winningHand.handName;
       const share = Math.floor(pot.amount / winners.length);
       let remainder = pot.amount - share * winners.length;
       for (const seat of winners) {
         const amt = share + (remainder > 0 ? 1 : 0);
         if (remainder > 0) remainder -= 1;
+        pot.payouts[seat] = amt;
         payouts[seat] = (payouts[seat] || 0) + amt;
       }
     }
@@ -949,6 +972,9 @@ class PokerEngine {
         isButton: this.handId > 0 && p.seatIndex === this.buttonSeat,
         hasCards,
         holeCards,
+        revealedHandStrength: holeCards !== null && (revealed || (handOver && p.seatIndex === viewerSeat))
+          ? describeCurrentHand(p.holeCards, this.board)
+          : null,
         shownCards,
         canShowCards: handOver && p.inHand && Array.isArray(p.holeCards) && p.holeCards.length === 2
           && !shownCards && !(revealShowdown && !p.folded),
@@ -960,6 +986,11 @@ class PokerEngine {
     const viewerHoleCards = this.seats[viewerSeat] && this.seats[viewerSeat].inHand
       ? this.seats[viewerSeat].holeCards
       : null;
+    const pot = this.potTotal();
+    // Folded players' bets also stay out of the collected pot until the street closes.
+    const streetBets = BETTING_PHASES.has(this.phase)
+      ? seats.reduce((sum, p) => sum + (p?.inHand ? p.streetBet : 0), 0)
+      : 0;
     const view = {
       roomId: meta.roomId ?? null,
       roomCode: meta.roomCode ?? null,
@@ -979,7 +1010,8 @@ class PokerEngine {
       actingSeat: this.actingSeat,
       allInRunout: this.allInRunout,
       allInEquities: this.allInEquities ? clone(this.allInEquities) : null,
-      pot: this.potTotal(),
+      pot,
+      collectedPot: Math.max(0, pot - streetBets),
       currentBet: this.currentBet,
       minRaiseIncrement: this.minRaiseIncrement,
       board: this.board.slice(),

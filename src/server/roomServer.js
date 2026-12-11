@@ -6,11 +6,14 @@ const protocol = require('../shared/protocol');
 const network = require('./network');
 const { LanDiscoveryResponder } = require('./lanDiscovery');
 
-const { ERROR_CODES, CLIENT_MSG, SERVER_MSG, DEFAULT_CONFIG, DEFAULT_PORT, AVATARS, AI_DIFFICULTIES } = protocol;
+const { ERROR_CODES, CLIENT_MSG, SERVER_MSG, DEFAULT_CONFIG, DEFAULT_PORT, AVATARS, AI_DIFFICULTIES, PHASES } = protocol;
 const PORT_RETRIES = 10;
 const HANDOFF_TIMEOUT_MS = 10_000;
 const MIGRATION_SHUTDOWN_MS = 250;
 const MAX_NICKNAME = 16;
+const DEFAULT_AI_DELAY_MS = 1000;
+const SHOWDOWN_COOLDOWN_MS = 4500;
+const FOLD_COOLDOWN_MS = 3000;
 const VALID_AVATAR_IDS = new Set(AVATARS.map((a) => a.id));
 const VALID_DIFFICULTY_IDS = new Set(AI_DIFFICULTIES.map((d) => d.id));
 
@@ -55,8 +58,12 @@ class RoomServer {
     const rawAiCount = Math.floor(Number(opts.aiCount) || 0);
     this.aiCount = Math.max(0, Math.min(7, Number.isFinite(rawAiCount) ? rawAiCount : 0));
     this.aiDifficulty = sanitizeDifficulty(opts.aiDifficulty, 'standard');
-    const rawDelay = opts.aiDelayMs !== undefined && opts.aiDelayMs !== null ? Number(opts.aiDelayMs) : 650;
-    this.aiDelayMs = Number.isFinite(rawDelay) ? Math.max(0, rawDelay) : 650;
+    const rawDelay = Number(opts.aiDelayMs ?? snapshot?.aiDelayMs ?? DEFAULT_AI_DELAY_MS);
+    this.aiDelayMs = Number.isFinite(rawDelay) ? Math.max(0, rawDelay) : DEFAULT_AI_DELAY_MS;
+    const override = opts.handOverCooldownMs;
+    const rawCooldown = override !== undefined ? Number(override) : snapshot?.handOverCooldownOverrideMs;
+    this.handOverCooldownOverrideMs = Number.isFinite(rawCooldown) ? Math.max(0, rawCooldown) : null;
+    this.handOverCooldownMs = this.handOverCooldownOverrideMs ?? (this.aiDelayMs > 0 ? SHOWDOWN_COOLDOWN_MS : 0);
     this.allInRunoutDelayMs = opts.allInRunoutDelayMs !== undefined
       ? Math.max(0, Number(opts.allInRunoutDelayMs)) : 1500;
     this.offlineLeaveMs = opts.offlineLeaveMs !== undefined ? Math.max(0, Number(opts.offlineLeaveMs)) : 15_000;
@@ -115,6 +122,10 @@ class RoomServer {
     this.info = null;
     this.aiTimer = null;
     this.runoutTimer = null;
+    const restoredHandOver = snapshot && this.engine.phase === PHASES.HAND_OVER;
+    this.cooldownHandId = restoredHandOver ? this.engine.handId : null;
+    this.nextHandAllowedAt = restoredHandOver ? snapshot.nextHandAllowedAt || 0 : 0;
+    this.handOverTimer = null;
     this.turnTimer = null;
     this.turnDeadlineMs = null;
     this.timedTurn = null;
@@ -179,6 +190,7 @@ class RoomServer {
     this.wss = new WebSocketServer({ server: this.httpServer });
     this.wss.on('connection', (ws) => this._onConnection(ws));
     this.wss.on('error', () => {});
+    this._scheduleHandOverCooldown();
     for (const player of this._remainingHumans()) {
       if (!player.ws) this._scheduleOfflineLeave(player);
     }
@@ -254,6 +266,7 @@ class RoomServer {
   }
 
   exportSnapshot() {
+    this._scheduleHandOverCooldown();
     return {
       roomId: this.roomId,
       roomCode: this.roomCode,
@@ -261,6 +274,9 @@ class RoomServer {
       enableP2p: this.enableP2p,
       p2pPeers: Array.isArray(this.p2pPeers) ? [...this.p2pPeers] : this.p2pPeers,
       engine: this.engine.exportSnapshot(),
+      aiDelayMs: this.aiDelayMs,
+      handOverCooldownOverrideMs: this.handOverCooldownOverrideMs,
+      nextHandAllowedAt: this._nextHandAllowedAt(),
       departedPlayers: structuredClone([...this.departedPlayers]),
       paused: this.paused,
       pausedRemainingMs: this.pausedRemainingMs,
@@ -278,6 +294,7 @@ class RoomServer {
     this._clearAiTimer();
     this._clearTurnTimer();
     this._clearRunoutTimer();
+    this._clearHandOverCooldown();
     for (const ws of this.sockets) {
       try { ws.terminate(); } catch (_) { /* ignore */ }
     }
@@ -308,7 +325,8 @@ class RoomServer {
       inviteAddress: info.inviteAddress || null,
       inviteText: info.inviteText || null,
       paused: this.paused,
-      turnDeadlineMs: this.turnDeadlineMs
+      turnDeadlineMs: this.turnDeadlineMs,
+      nextHandAllowedAt: this._nextHandAllowedAt()
     };
   }
 
@@ -322,22 +340,60 @@ class RoomServer {
     this._send(ws, { type: SERVER_MSG.ERROR, code, message });
   }
 
-  _sendState(seatIndex) {
+  _sendState(seatIndex, meta = this._meta()) {
     const p = this.players.get(seatIndex);
     if (!p || !p.ws) return;
-    this._send(p.ws, { type: SERVER_MSG.STATE, view: this.engine.getSeatView(seatIndex, this._meta()) });
+    this._send(p.ws, { type: SERVER_MSG.STATE, view: this.engine.getSeatView(seatIndex, meta) });
   }
 
   _broadcast() {
     this._pruneDepartedSeats();
+    this._scheduleHandOverCooldown();
     this._scheduleHumanTurn();
-    for (const seatIndex of this.players.keys()) this._sendState(seatIndex);
+    const meta = this._meta();
+    for (const seatIndex of this.players.keys()) this._sendState(seatIndex, meta);
     if (this.spectators.size > 0) {
-      const view = this.engine.getSeatView(null, this._meta());
+      const view = this.engine.getSeatView(null, meta);
       for (const ws of this.spectators.keys()) this._send(ws, { type: SERVER_MSG.STATE, view });
     }
     this._scheduleAiTurn();
     this._scheduleRunoutStep();
+  }
+
+  _nextHandAllowedAt() {
+    return this.engine.phase === PHASES.HAND_OVER && this.cooldownHandId === this.engine.handId &&
+      this.nextHandAllowedAt > Date.now() ? this.nextHandAllowedAt : null;
+  }
+
+  _clearHandOverCooldown() {
+    clearTimeout(this.handOverTimer);
+    this.handOverTimer = null;
+    this.cooldownHandId = null;
+    this.nextHandAllowedAt = 0;
+  }
+
+  _scheduleHandOverCooldown() {
+    const { phase, handId, settlement } = this.engine;
+    if (this._stopped || this.roomClosing || phase !== PHASES.HAND_OVER) {
+      this._clearHandOverCooldown();
+      return;
+    }
+    if (this.cooldownHandId !== handId) {
+      this._clearHandOverCooldown();
+      const delay = settlement?.reason === 'fold' && this.handOverCooldownOverrideMs === null && this.aiDelayMs > 0
+        ? FOLD_COOLDOWN_MS
+        : this.handOverCooldownMs;
+      this.cooldownHandId = handId;
+      this.nextHandAllowedAt = delay > 0 ? Date.now() + delay : 0;
+    }
+    // Keep the hand marker after expiry so later broadcasts cannot restart its cooldown.
+    const deadline = this._nextHandAllowedAt();
+    if (deadline === null || this.handOverTimer !== null) return;
+    this.handOverTimer = setTimeout(() => {
+      this.handOverTimer = null;
+      this._broadcast();
+    }, Math.min(2_147_483_647, Math.max(0, deadline - Date.now())));
+    this.handOverTimer?.unref?.();
   }
 
   _clearRunoutTimer() {
@@ -475,6 +531,7 @@ class RoomServer {
     if (!this.engine.canStartHand()) return;
     const res = this.engine.startHand();
     if (res && res.ok) {
+      this._clearHandOverCooldown();
       this._broadcast();
     }
   }
@@ -683,6 +740,7 @@ class RoomServer {
     this._clearAiTimer();
     this._clearTurnTimer();
     this._clearRunoutTimer();
+    this._clearHandOverCooldown();
     if (reason !== 'migrated') {
       for (const spectator of this.spectators.keys()) this._send(spectator, { type: SERVER_MSG.ROOM_CLOSED, reason });
     }
@@ -1018,6 +1076,10 @@ class RoomServer {
       this._sendError(ws, ERROR_CODES.NOT_HOST, '只有房主可以开始新一手');
       return;
     }
+    if (this._nextHandAllowedAt() !== null) {
+      this._sendError(ws, ERROR_CODES.CANNOT_START, '本局刚结束，请稍候查看牌面');
+      return;
+    }
     if (!this.engine.canStartHand()) {
       this._sendError(ws, ERROR_CODES.CANNOT_START, '现在无法开始新一手（需要两人入座且没有进行中的牌局）');
       return;
@@ -1027,6 +1089,7 @@ class RoomServer {
       this._sendError(ws, res.code || ERROR_CODES.CANNOT_START, res.message || '无法开始新一手');
       return;
     }
+    this._clearHandOverCooldown();
     this._broadcast();
   }
 
