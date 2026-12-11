@@ -663,6 +663,9 @@ class RoomServer {
         case CLIENT_MSG.ACTION:
           this._handleAction(ws, msg);
           break;
+        case CLIENT_MSG.SHOW_CARDS:
+          this._handleShowCards(ws, msg);
+          break;
         case CLIENT_MSG.SET_AVATAR:
           this._handleSetAvatar(ws, msg);
           break;
@@ -980,6 +983,20 @@ class RoomServer {
     }
     if (res.duplicate) {
       this._sendState(p.seatIndex);
+      return;
+    }
+    this._broadcast();
+  }
+
+  _handleShowCards(ws, { handId }) {
+    const player = this._playerOf(ws);
+    if (!player) {
+      this._sendError(ws, ERROR_CODES.NOT_JOINED, '请先入座');
+      return;
+    }
+    const result = this.engine.showCards(player.seatIndex, handId);
+    if (!result.ok) {
+      this._sendError(ws, result.code, result.message);
       return;
     }
     this._broadcast();

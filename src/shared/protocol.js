@@ -39,6 +39,7 @@
     JOIN: 'join',
     START_HAND: 'start_hand',
     ACTION: 'action',
+    SHOW_CARDS: 'show_cards',
     SET_AVATAR: 'set_avatar',
     SET_DEALER: 'set_dealer',
     SET_PAUSED: 'set_paused',
