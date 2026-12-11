@@ -263,16 +263,17 @@ function createCardFaceTexture(cardCode, maxAnisotropy) {
   return tex;
 }
 
-function createCardGeometry(width, thickness, depth) {
-  const x = width / 2;
-  const y = depth / 2;
-  const r = width * 0.09;
-  const shape = new THREE.Shape();
+function traceRoundedRect(shape, x, y, r) {
   shape.moveTo(-x + r, -y);
   shape.lineTo(x - r, -y).quadraticCurveTo(x, -y, x, -y + r);
   shape.lineTo(x, y - r).quadraticCurveTo(x, y, x - r, y);
   shape.lineTo(-x + r, y).quadraticCurveTo(-x, y, -x, y - r);
   shape.lineTo(-x, -y + r).quadraticCurveTo(-x, -y, -x + r, -y);
+  return shape;
+}
+
+function createCardGeometry(width, thickness, depth) {
+  const shape = traceRoundedRect(new THREE.Shape(), width / 2, depth / 2, width * 0.09);
 
   const geometry = new THREE.ExtrudeGeometry(shape, {
     depth: thickness, bevelEnabled: false, curveSegments: 8
@@ -291,7 +292,22 @@ function createCardGeometry(width, thickness, depth) {
     uv.setXY(i, position.getX(i) / width + 0.5, 0.5 + (i < capSize ? -v : v));
   }
   geometry.translate(0, 0, -thickness / 2);
-  return geometry.rotateX(-Math.PI / 2);
+  geometry.rotateX(-Math.PI / 2);
+  geometry.computeBoundingBox();
+  return geometry;
+}
+
+function createShowdownHaloTexture() {
+  return paintedTexture(256, 352, (ctx, width, height) => {
+    const margin = 21;
+    ctx.shadowColor = '#fff';
+    ctx.shadowBlur = 13;
+    ctx.strokeStyle = '#ffffff80';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.roundRect(margin, margin, width - 2 * margin, height - 2 * margin, 22);
+    ctx.stroke();
+  });
 }
 
 function createBoardShadowTexture() {
@@ -2452,6 +2468,7 @@ function createSceneController() {
   let showdownShadeGeo = null;
   let showdownFrameMat = null;
   let showdownShadeMat = null;
+  let showdownHaloMat = null;
   const particles = []; // { sprite, vel, life, maxLife, baseScale }
   const actionRipples = [];
 
@@ -2684,6 +2701,7 @@ function createSceneController() {
         fxGroup.add(mesh);
         flyingCards.push({
           mesh, rec, seatIndex: seat.seatIndex, slot,
+          playsSound: slot === 0 && index === 0,
           launchesAt: start + DEAL_STAGGER * (slot * eligible.length + index),
           end: new THREE.Vector3(), origin: new THREE.Vector3()
         });
@@ -2710,7 +2728,7 @@ function createSceneController() {
           origin.copy(DEAL_ORIGIN);
           if (dealerObj) dealerObj.rightWrist.localToWorld(origin.set(0, 0.04, 0.207));
           mesh.visible = true;
-          window.HoldLabAudio?.playDeal?.();
+          if (flight.playsSound) window.HoldLabAudio?.playDeal?.();
         }
         rec.holeCardsGroup.localToWorld(cardSlot(slot, end));
         const u = clamp01(elapsed / DEAL_DURATION);
@@ -2805,7 +2823,7 @@ function createSceneController() {
   }
 
   function launchBet(rec, pile, amount) {
-    const origin = seatAngleToStackPos(rec.angle);
+    const origin = rec.stackChipsGroup.getWorldPosition(new THREE.Vector3());
     const top = rec.stackChipsGroup.children.reduce((height, chip) => Math.max(height, chip.position.y), 0);
     origin.y += top;
     pile.incoming += amount;
@@ -2878,7 +2896,7 @@ function createSceneController() {
     ordered.forEach(({ recipients }, batchIndex) => {
       const paid = recipients.reduce((sum, entry) => sum + entry.amount, 0);
       recipients.forEach(({ rec, amount }, index) => {
-        const target = seatAngleToStackPos(rec.angle);
+        const target = rec.stackChipsGroup.getWorldPosition(new THREE.Vector3());
         const origin = DEALER_POT_POS.clone();
         origin.x += (index - (recipients.length - 1) / 2) * 0.17;
         origin.y += 0.12;
@@ -3078,21 +3096,29 @@ function createSceneController() {
   function markShowdownCard(mesh, winner, anchor = mesh, boardCard = null) {
     if (showdownMarks.get(mesh)?.winner === winner) return;
     removeShowdownMark(mesh);
-    const { width, height, depth } = mesh.geometry.parameters;
+    const bounds = mesh.geometry.boundingBox;
+    const { x: width, z: depth } = bounds.getSize(new THREE.Vector3());
     const overlay = placeMesh(mesh, winner ? showdownFrameGeo : showdownShadeGeo,
-      winner ? showdownFrameMat : showdownShadeMat, 0, height / 2 + 0.004, 0);
+      winner ? showdownFrameMat : showdownShadeMat, 0, bounds.max.y + 0.004, 0);
     overlay.rotation.x = -Math.PI / 2;
     overlay.scale.set(width, depth, 1);
+    if (winner && boardCard) {
+      // The halo follows the tilted card but sits behind its face.
+      const halo = placeMesh(overlay, showdownShadeGeo, showdownHaloMat, 0, 0, -0.009);
+      halo.scale.set(1.22, 1.16, 1);
+    }
     overlay.visible = false;
     showdownMarks.set(mesh, { overlay, anchor, baseY: anchor.position.y, winner, boardCard });
   }
 
   function animateShowdownMarks(time) {
-    showdownFrameMat.opacity = 0.83 + 0.17 * Math.sin(time * 4.2);
+    const pulse = Math.sin(time * 3.4);
+    showdownFrameMat.opacity = 0.91 + 0.09 * pulse;
+    showdownHaloMat.opacity = 0.68 + 0.18 * pulse;
     for (const [mesh, mark] of showdownMarks) {
       if (mark.boardCard && mark.boardCard.flipProgress < 1) continue;
       if (mark.winner) {
-        mark.anchor.position.y = mark.baseY + 0.16 + 0.023 * Math.sin(time * 3.4 + mesh.position.x);
+        mark.anchor.position.y = mark.baseY + 0.13 + 0.023 * Math.sin(time * 3.4 + mark.anchor.position.x);
         if (!mark.overlay.visible) {
           spawnSparkles(mesh.getWorldPosition(new THREE.Vector3()), 9, 0xffdc6d, 1.0);
         }
@@ -3159,8 +3185,9 @@ function createSceneController() {
     }
     for (const [seatIndex, rec] of seatRecords) {
       if (!rec.revealedCards) continue;
+      const bestFive = winnerSeatSet.has(seatIndex) ? showdownBySeat.get(seatIndex)?.bestFive : null;
       for (const mesh of rec.holeCardsGroup.children) {
-        markShowdownCard(mesh, winnerSeatSet.has(seatIndex) && winningBestFiveSet.has(mesh.userData.cardCode));
+        markShowdownCard(mesh, bestFive?.includes(mesh.userData.cardCode) ?? false);
       }
     }
   }
@@ -3195,7 +3222,8 @@ function createSceneController() {
       ring.rotation.x = -Math.PI / 2;
       boardGroup.add(group);
       boardCardMeshes[i] = {
-        group, mesh, shadowPlane, ring, ringMat, code, flipProgress: 0, flipDelay: newCards++ * 0.19
+        group, mesh, shadowPlane, ring, ringMat, code, flipProgress: 0,
+        playsSound: newCards === 0, flipDelay: newCards++ * 0.19
       };
     }
   }
@@ -3363,7 +3391,7 @@ function createSceneController() {
       }
       if (!item.mesh.visible) {
         item.mesh.visible = true;
-        window.HoldLabAudio?.playDeal?.();
+        if (item.playsSound) window.HoldLabAudio?.playDeal?.();
       }
       item.flipProgress = Math.min(1, item.flipProgress + dt * 2.45);
       const p = easeOutCubic(item.flipProgress);
@@ -3546,15 +3574,16 @@ function createSceneController() {
 
     cardGeo = createCardGeometry(0.68, 0.018, 0.96);
     boardCardGeo = createCardGeometry(BOARD_CARD_WIDTH, 0.022, BOARD_CARD_DEPTH);
-    const frame = new THREE.Shape();
-    frame.moveTo(-0.52, -0.515).lineTo(0.52, -0.515).lineTo(0.52, 0.515).lineTo(-0.52, 0.515).closePath();
-    const cutout = new THREE.Path();
-    cutout.moveTo(-0.455, -0.466).lineTo(-0.455, 0.466).lineTo(0.455, 0.466).lineTo(0.455, -0.466).closePath();
-    frame.holes.push(cutout);
+    const frame = traceRoundedRect(new THREE.Shape(), 0.524, 0.518, 0.095);
+    frame.holes.push(traceRoundedRect(new THREE.Path(), 0.497, 0.497, 0.078));
     showdownFrameGeo = new THREE.ShapeGeometry(frame);
     showdownShadeGeo = new THREE.PlaneGeometry(0.987, 0.987);
-    showdownFrameMat = unlit(0xffdb58, { transparent: true, depthWrite: false, toneMapped: false });
-    showdownShadeMat = unlit(0x182032, { transparent: true, opacity: 0.14, depthWrite: false });
+    showdownFrameMat = unlit(0xffdc69, { transparent: true, depthWrite: false, toneMapped: false });
+    showdownShadeMat = unlit(0x182032, { transparent: true, opacity: 0.10, depthWrite: false });
+    showdownHaloMat = unlit(0xffbe42, {
+      map: createShowdownHaloTexture(), transparent: true, depthWrite: false,
+      blending: THREE.AdditiveBlending, toneMapped: false
+    });
     boardShadowGeo = new THREE.PlaneGeometry(BOARD_CARD_WIDTH + 0.26, BOARD_CARD_DEPTH + 0.26);
     boardShadowMat = unlit(0xffffff, {
       map: createBoardShadowTexture(), transparent: true, opacity: 0.36, depthWrite: false
@@ -3894,30 +3923,44 @@ function createSceneController() {
     renderer.setSize(w, h, false);
   }
 
-  function getAnchors() {
+  function projectionSize() {
     if (!initialized || !camera || !container) return null;
     const width = container.clientWidth;
     const height = container.clientHeight;
     if (width <= 0 || height <= 0) return null;
-
     camera.updateMatrixWorld();
-    function projectToContainer(worldVec3) {
-      const v = worldVec3.clone().project(camera);
-      const x = (v.x + 1) * width / 2;
-      const y = (1 - v.y) * height / 2;
-      return {
-        x: Math.round(x * 10) / 10,
-        y: Math.round(y * 10) / 10,
-        visible: v.z >= -1 && v.z <= 1 && x >= -40 && x <= width + 40 && y >= -40 && y <= height + 40
-      };
-    }
+    return { width, height };
+  }
+
+  function projectToContainer(worldVec3, { width, height }) {
+    const v = worldVec3.clone().project(camera);
+    const x = (v.x + 1) * width / 2;
+    const y = (1 - v.y) * height / 2;
+    return {
+      x: Math.round(x * 10) / 10,
+      y: Math.round(y * 10) / 10,
+      visible: v.z >= -1 && v.z <= 1 && x >= -40 && x <= width + 40 && y >= -40 && y <= height + 40
+    };
+  }
+
+  function getSeatStackScreenPos(seatIndex) {
+    const stack = seatRecords.get(seatIndex)?.stackChipsGroup;
+    const size = projectionSize();
+    if (!stack || !size) return null;
+    const { x, y } = projectToContainer(stack.getWorldPosition(new THREE.Vector3()), size);
+    return { x, y };
+  }
+
+  function getAnchors() {
+    const size = projectionSize();
+    if (!size) return null;
 
     const seats = {};
     for (const [seatIndex, angle] of seatAngles) {
       if (!seatRecords.has(seatIndex)) {
         const chair = seatChairs.get(seatIndex);
         const center = chair.localToWorld(characterAssets.chairCenter.clone());
-        const { x, y } = projectToContainer(center);
+        const { x, y } = projectToContainer(center, size);
         seats[seatIndex] = { x, y, visible: true, isEmpty: true };
         continue;
       }
@@ -3925,15 +3968,15 @@ function createSceneController() {
       pos.x += Math.cos(angle) * 0.48;
       pos.y = -0.18;
       pos.z += Math.sin(angle) * 0.48;
-      const basePt = projectToContainer(pos);
+      const basePt = projectToContainer(pos, size);
 
       const headPos = seatAngleToPos(angle);
       headPos.y = 2.82;
-      const headPt = projectToContainer(headPos);
+      const headPt = projectToContainer(headPos, size);
 
       const betPos = seatAngleToBetPos(angle);
       betPos.y = TABLE_TOP_Y + 0.16;
-      const betPt = projectToContainer(betPos);
+      const betPt = projectToContainer(betPos, size);
 
       seats[seatIndex] = {
         x: basePt.x,
@@ -3950,12 +3993,11 @@ function createSceneController() {
     potAnchor.y = TABLE_TOP_Y + 0.42;
     const myEdge = new THREE.Vector3(0, TABLE_TOP_Y + 0.05, TABLE_OUTER_RZ * 0.94);
     return {
-      dealerPot: projectToContainer(potAnchor),
-      dealerSpeech: projectToContainer(DEALER_SPEECH_POS),
-      myEdge: projectToContainer(myEdge),
+      dealerPot: projectToContainer(potAnchor, size),
+      dealerSpeech: projectToContainer(DEALER_SPEECH_POS, size),
+      myEdge: projectToContainer(myEdge, size),
       seats,
-      width,
-      height,
+      ...size,
       webgl: true
     };
   }
@@ -3982,6 +4024,7 @@ function createSceneController() {
         feltTex, cardBackTex, starTex, dealerBtnTex, cardGeo, boardCardGeo, boardShadowGeo,
         boardShadowMat, boardShadowMat.map, cardEdgeMat, cardBackMat, chipGeo,
         showdownFrameGeo, showdownShadeGeo, showdownFrameMat, showdownShadeMat,
+        showdownHaloMat, showdownHaloMat.map,
         scene.environment, ...Object.values(dealerFaceTextures).flat(), ...characterAssets.resources
       ]);
       for (const material of cardFaceCache.values()) resources.add(material).add(material.map);
@@ -3998,7 +4041,7 @@ function createSceneController() {
     feltTex = cardBackTex = starTex = dealerBtnTex = dealerFaceTextures = null;
     cardGeo = cardEdgeMat = cardBackMat = chipGeo = chipMatBank = null;
     boardCardGeo = boardShadowGeo = boardShadowMat = null;
-    showdownFrameGeo = showdownShadeGeo = showdownFrameMat = showdownShadeMat = null;
+    showdownFrameGeo = showdownShadeGeo = showdownFrameMat = showdownShadeMat = showdownHaloMat = null;
 
     if (renderer) {
       renderer.dispose();
@@ -4043,7 +4086,8 @@ function createSceneController() {
     setDealer,
     resize,
     dispose,
-    getAnchors
+    getAnchors,
+    getSeatStackScreenPos
   };
 }
 

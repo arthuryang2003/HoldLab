@@ -10,6 +10,8 @@
   let context;
   let master;
   let noiseBuffer;
+  let softNoiseBuffer;
+  let lastDeal = -Infinity;
   let resuming = false;
 
   try {
@@ -29,6 +31,8 @@
         context = nextContext;
         master = nextMaster;
         noiseBuffer = undefined;
+        softNoiseBuffer = undefined;
+        lastDeal = -Infinity;
       }
 
       if (context.state !== 'running') {
@@ -58,16 +62,17 @@
     if (!muted && context?.state === 'running') render(context.currentTime + 0.005);
   }
 
-  function envelope(source, start, duration, level, attack) {
+  function envelope(source, start, duration, level, attack, body = 0) {
     const gain = context.createGain();
     gain.gain.setValueAtTime(0, start);
     gain.gain.linearRampToValueAtTime(level, start + attack);
+    if (body) gain.gain.linearRampToValueAtTime(level * 0.24, start + attack + body);
     gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
     source.connect(gain);
     gain.connect(master);
   }
 
-  function noise(start, duration, { level, type, frequency, q, attack, sweep = [], highpass }) {
+  function noise(start, duration, { level, type, frequency, q, attack, sweep = [], soft = false, body }) {
     if (!noiseBuffer) {
       noiseBuffer = context.createBuffer(1, context.sampleRate, context.sampleRate);
       const samples = noiseBuffer.getChannelData(0);
@@ -76,8 +81,24 @@
       }
     }
 
+    if (soft && !softNoiseBuffer) {
+      softNoiseBuffer = context.createBuffer(1, context.sampleRate, context.sampleRate);
+      const samples = softNoiseBuffer.getChannelData(0);
+      const white = noiseBuffer.getChannelData(0);
+      const smoothing = [120, 520, 2200].map((frequency) => Math.exp(-2 * Math.PI * frequency / context.sampleRate));
+      let low = 0;
+      let mid = 0;
+      let high = 0;
+      for (let i = 0; i < samples.length; i += 1) {
+        low = smoothing[0] * low + (1 - smoothing[0]) * white[i];
+        mid = smoothing[1] * mid + (1 - smoothing[1]) * white[i];
+        high = smoothing[2] * high + (1 - smoothing[2]) * white[i];
+        samples[i] = 0.45 * low + 0.3 * mid + 0.2 * high + 0.05 * white[i];
+      }
+    }
+
     const source = context.createBufferSource();
-    source.buffer = noiseBuffer;
+    source.buffer = soft ? softNoiseBuffer : noiseBuffer;
     const filter = context.createBiquadFilter();
     filter.type = type;
     filter.frequency.setValueAtTime(frequency, start);
@@ -86,23 +107,14 @@
     }
     filter.Q.value = q;
     source.connect(filter);
-    let output = filter;
-    if (highpass) {
-      const edgeFilter = context.createBiquadFilter();
-      edgeFilter.type = 'highpass';
-      edgeFilter.frequency.value = highpass;
-      edgeFilter.Q.value = 0.7;
-      filter.connect(edgeFilter);
-      output = edgeFilter;
-    }
-    envelope(output, start, duration, level, attack);
-    source.start(start, Math.random() * (noiseBuffer.duration - duration));
+    envelope(filter, start, duration, level, attack, body);
+    source.start(start, Math.random() * (source.buffer.duration - duration));
     source.stop(start + duration);
   }
 
-  function tone(start, duration, level, frequency, { endFrequency = frequency, attack = 0.002 } = {}) {
+  function tone(start, duration, level, frequency, { endFrequency = frequency, attack = 0.002, type = 'sine' } = {}) {
     const oscillator = context.createOscillator();
-    oscillator.type = 'sine';
+    oscillator.type = type;
     oscillator.frequency.setValueAtTime(frequency, start);
     oscillator.frequency.exponentialRampToValueAtTime(endFrequency, start + duration);
     envelope(oscillator, start, duration, level, attack);
@@ -110,14 +122,15 @@
     oscillator.stop(start + duration);
   }
 
-  function ceramicClick(start, level, brightness, duration) {
-    noise(start, duration, {
-      level, type: 'highpass', frequency: 2400 * brightness, q: 0.7, attack: 0.0007,
+  function ceramicClick(start, level, pitch = 1) {
+    noise(start, 0.003, {
+      level: level * 0.065, type: 'highpass', frequency: 6000, q: 0.7, attack: 0.0005,
     });
-    tone(start, 0.012, level * 0.28, 2600, { attack: 0.0007 });
-    tone(start, 0.010, level * 0.21 * brightness, 4150, { attack: 0.0007 });
-    tone(start, 0.008, level * 0.14 * brightness, 5850, { attack: 0.0007 });
-    tone(start, 0.006, level * 0.09 * brightness, 7600, { attack: 0.0007 });
+    const attack = 0.0007;
+    tone(start, 0.028, level * 0.47, 3450 * pitch, { attack });
+    tone(start, 0.023, level * 0.30, 5180 * pitch, { attack, type: 'triangle' });
+    tone(start, 0.019, level * 0.15, 7420 * pitch, { attack });
+    tone(start, 0.016, level * 0.08, 9500 * pitch, { attack });
   }
 
   function woodKnock(start, level) {
@@ -137,29 +150,41 @@
   window.HoldLabAudio = {
     playDeal() {
       emit((start) => {
-        noise(start, 0.085, {
-          level: 0.24, type: 'bandpass', frequency: 1800, q: 0.75, attack: 0.011,
-          sweep: [[0.027, 4200], [0.085, 1200]], highpass: 620,
-        });
-        noise(start + 0.009, 0.012, {
-          level: 0.035, type: 'highpass', frequency: 4600, q: 0.7, attack: 0.001,
+        if (start - lastDeal < 0.17) return;
+        lastDeal = start;
+        noise(start, 0.112, {
+          level: 0.34, type: 'bandpass', frequency: 600, q: 0.7, attack: 0.022,
+          body: 0.065, soft: true, sweep: [[0.037, 1450], [0.103, 550]],
         });
       });
     },
     playBet() {
       emit((start) => {
-        ceramicClick(start, 0.25, 0.92, 0.016);
-        ceramicClick(start + 0.026, 0.18, 1.12, 0.012);
-        ceramicClick(start + 0.054, 0.14, 1.02, 0.018);
+        ceramicClick(start, 0.25);
+        if (Math.random() < 0.65) ceramicClick(start + 0.040, 0.14, 1.04);
       });
     },
     playChipCollect() {
       emit((start) => {
-        ceramicClick(start, 0.14, 0.83, 0.018);
-        ceramicClick(start + 0.034, 0.19, 1.13, 0.013);
-        ceramicClick(start + 0.063, 0.15, 0.97, 0.016);
-        ceramicClick(start + 0.104, 0.11, 1.22, 0.012);
-        ceramicClick(start + 0.14, 0.08, 0.89, 0.015);
+        ceramicClick(start, 0.19, 0.98);
+        ceramicClick(start + 0.048, 0.16, 1.04);
+        ceramicClick(start + 0.103, 0.12, 1.01);
+        if (Math.random() < 0.65) ceramicClick(start + 0.165, 0.08, 0.97);
+      });
+    },
+    playGiftRose() {
+      emit((start) => {
+        pluck(start, 0.19, 0.105, 523.25);
+        pluck(start + 0.024, 0.21, 0.078, 659.25);
+      });
+    },
+    playGiftTomato() {
+      emit((start) => {
+        tone(start, 0.092, 0.16, 210, { endFrequency: 83, attack: 0.007 });
+        noise(start + 0.007, 0.076, {
+          level: 0.18, type: 'bandpass', frequency: 1200, q: 1.15, attack: 0.008,
+          soft: true, sweep: [[0.048, 375], [0.072, 260]],
+        });
       });
     },
     playCheck() {
