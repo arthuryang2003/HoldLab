@@ -1,11 +1,18 @@
 # 德州扑克好友教学桌 · 开发进度
 
-更新于 2026-12-11。项目启动说明见 [README.md](README.md)，产品需求见 [PROJECT.md](PROJECT.md)，技术架构见 [ARCHITECTURE.md](ARCHITECTURE.md)。
+更新于 2026-12-12。项目启动说明见 [README.md](README.md)，产品需求见 [PROJECT.md](PROJECT.md)，技术架构见 [ARCHITECTURE.md](ARCHITECTURE.md)。
 
-## 当前进度（v0.27.1）
+## 当前进度（v0.28.0）
 
-已完成 **v0.27.1** 修复、133 项自动化测试、Electron 冒烟测试、带「一对 A」图标的 Windows 安装包与便携版构建，并同步推送至 GitHub（`arthuryang2003/HoldLab`）：
+已完成 **v0.28.0** 牌桌清晰度、音效系统、节奏与结算动画全面升级、138 项自动化测试、Electron 冒烟测试、带「一对 A」图标的 Windows 安装包与便携版构建，并同步推送至 GitHub（`arthuryang2003/HoldLab`）：
 
+- **v0.28.0（公共牌清晰度与防遮挡、Web Audio 牌桌音效、弃牌保留花色、放慢看牌节奏、主/边池与高牌结算、自身数据弹窗、有时效摊牌提示、亮牌牌型、赢池飞行动画与上一轮底池纯数字）**：
+  - **公共牌清晰度与防遮挡**（`src/client/scene3d.js`, `src/client/app.js`, `src/client/styles.css`）：放大 3D 公共牌尺寸并升级为 768×1080 高对比度加粗点数与花色纹理；调整右上角及右侧座位下注/ALL-IN 锚点并增加 2D 公共牌安全区与手牌区避让，消除右上角下注遮挡公共牌及右侧双人 ALL-IN 遮挡右手边手牌的问题。
+  - **牌桌音效系统**（`src/client/audio.js`, `src/client/index.html`, `src/client/app.js`）：新增纯 Web Audio 合成音效引擎（发牌、下注筹码、筹码归池/派发、过牌敲桌、弃牌滑牌、胜利庆祝），顶栏新增静音/音效开关并本地持久化。
+  - **弃牌保留清晰花色**（`src/client/styles.css`）：移除弃牌手牌的完全灰度滤镜，改用低饱和微暗样式保留红心/方块与黑桃/梅花的花色辨识度。
+  - **放慢牌局节奏与看牌冷却**（`src/server/roomServer.js`, `src/client/app.js`）：AI 默认行动间隔调至 1000ms；每局结束后增加看牌冷却（摊牌 4.5s、弃牌收池 3.0s），冷却期间服务端拦截提前开局，房主「下一局」按钮展示看牌倒计时并在到期后自动解锁。
+  - **边池与高牌结算明细、亮牌牌型展示**（`src/engine/game.js`, `src/client/clientLogic.js`, `src/client/app.js`）：结算奖池按主池/边池逐一记录赢家与分得金额，明确展示「赢得边池」及「凭高牌 X 赢得边池」文案；摊牌自动公开与主动「亮牌」均下发并展示对应成牌牌型（`revealedHandStrength`）。
+  - **结算筹码飞行动画、有时效恭喜提示、上一轮池子纯数字、紧凑策略框与自身数据弹窗**（`src/engine/game.js`, `src/client/scene3d.js`, `src/client/app.js`, `src/client/styles.css`）：荷官面前仅显示上一轮收池后的纯数字（`collectedPot`），当街下注不改变该数字直至本轮收池刷新；结算时主池/边池筹码与金额胶囊分批飞向赢家并弹出 `+XXX` 获胜飘字；摊牌恭喜横幅约 4.2 秒后自动淡出；缩小策略推荐面板占屏比例；点击自身名牌可随时查看个人牌局统计数据。
 - **v0.27.1（直接关闭软件自动离桌防卡局、口袋对翻前标记「已成」）**：
   - **直接关闭软件自动离桌与断线兜底**（`src/client/app.js`, `src/main/main.js`, `src/server/roomServer.js`）：非房主玩家直接点右上角关闭窗口时在 `beforeunload`/`pagehide` 立即发送 `LEAVE_ROOM` 离桌（自动弃牌并归档筹码/形象）；房主直接关闭窗口且桌上仍有其他在线真人时，主进程短暂拦截关闭（最多 2.5 秒）自动完成房主无缝迁移后再退出；遇到进程崩溃/断网等异常掉线时，服务端 15 秒宽限期后自动离桌弃牌并保留玩家档案以便后续重进，彻底消除「不限时房间掉线卡死」。
   - **口袋对翻前一对标记「已成」**（`src/engine/handOdds.js`, `tests/coach.test.js`）：口袋对子在翻前直接将「一对」标为 `已成`，成牌概率标题栏自动汇总展示「到河牌变大：XX.X%」，消除翻牌一对高于到河牌一对的显示困惑。

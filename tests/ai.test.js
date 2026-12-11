@@ -374,6 +374,7 @@ test('RoomServer: 1 human + 5 AI plays 2+ hands with autoStart, stats, chip cons
     aiDifficulty: 'standard',
     dealerAvatar: 'miku',
     aiDelayMs: 5,
+    allInRunoutDelayMs: 0,
     handOverCooldownMs: 0,
     autoStart: true,
     aiRng: rng
