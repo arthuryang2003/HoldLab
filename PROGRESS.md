@@ -2,10 +2,17 @@
 
 更新于 2026-12-12。项目启动说明见 [README.md](README.md)，产品需求见 [PROJECT.md](PROJECT.md)，技术架构见 [ARCHITECTURE.md](ARCHITECTURE.md)。
 
-## 当前进度（v0.28.0）
+## 当前进度（v0.29.0 · 本地待确认，未发布 Release）
 
-已完成 **v0.28.0** 牌桌清晰度、音效系统、节奏与结算动画全面升级、138 项自动化测试、Electron 冒烟测试、带「一对 A」图标的 Windows 安装包与便携版构建，并同步推送至 GitHub（`arthuryang2003/HoldLab`）：
+已完成 **v0.29.0** 拟真音效、3D 公共牌质感、下注框统一与对齐、慢速带数字结算筹码飞行、策略弹窗关闭按钮及翻前概率表完整性修复（140 项自动化测试与 Electron 冒烟测试全部通过，待用户实机确认后再发布 GitHub Release）：
 
+- **v0.29.0（拟真音效重做、统一半透明底池/下注框、下注位置对正玩家底牌、慢速带数字筹码飞行、「结算中」文案、公共牌高级质感、策略关闭按钮、全量 169 手翻前概率校验）**：
+  - **拟真牌桌音效**（`src/client/audio.js`）：重做发牌咻咻刷牌声、清脆黏土/陶瓷筹码撞击与收池流声、实木桌指节「笃笃」两声敲击声、柔滑弃牌声与克制温暖的胜利和弦。
+  - **3D 公共牌质感与座位筹码对齐**（`src/client/scene3d.js`）：公共牌改为与英雄手牌同款的象牙白渐变圆角纸牌、700 字重精致排版与宝石红/炭黑配色；2–8 人桌下注筹码统一放在玩家盖牌正前方径向线上，消除荷官左手边与玩家右手边下注歪斜。
+  - **统一下注框与底池框样式、紧贴筹码对齐**（`src/client/styles.css`, `src/client/app.js`）：个人下注框（`.seat-bet-pill`）与荷官底池框（`#pot-display`）统一半透明深色毛玻璃与细金边样式；下注数字框直接贴合各自 3D 筹码投影，移除横向推歪避让。
+  - **慢速带数字筹码飞行与「结算中」文案**（`src/client/scene3d.js`, `src/client/app.js`, `src/client/styles.css`）：3D 与 2D 赢池飞行同步放慢至 `1650ms`（多池间隔 `550ms`），飞行筹码标签附带金色筹码图标与醒目金额数字并在赢家处停留 `2200ms`；冷却提示由「看牌中」改为「结算中」。
+  - **策略推荐面板关闭按钮**（`src/client/index.html`, `src/client/styles.css`, `src/client/app.js`）：标题栏右上角新增 `×` 关闭按钮并同步复位左下角开关状态。
+  - **翻前概率表完整性修复**（`src/engine/handOdds.js`, `scripts/generate-preflop-odds.js`, `src/engine/preflopOddsTable.json`, `tests/coach.test.js`）：修复非同花起手牌被同花分支吞掉约 4% 河牌样本的问题并重算全量 169 手翻前表（`86o` 一对翻牌 `28.96%` / 河牌 `35.95%`），新增全量 169 手非口袋对 `riverPct > nextStreetPct` 自动化测试。
 - **v0.28.0（公共牌清晰度与防遮挡、Web Audio 牌桌音效、弃牌保留花色、放慢看牌节奏、主/边池与高牌结算、自身数据弹窗、有时效摊牌提示、亮牌牌型、赢池飞行动画与上一轮底池纯数字）**：
   - **公共牌清晰度与防遮挡**（`src/client/scene3d.js`, `src/client/app.js`, `src/client/styles.css`）：放大 3D 公共牌尺寸并升级为 768×1080 高对比度加粗点数与花色纹理；调整右上角及右侧座位下注/ALL-IN 锚点并增加 2D 公共牌安全区与手牌区避让，消除右上角下注遮挡公共牌及右侧双人 ALL-IN 遮挡右手边手牌的问题。
   - **牌桌音效系统**（`src/client/audio.js`, `src/client/index.html`, `src/client/app.js`）：新增纯 Web Audio 合成音效引擎（发牌、下注筹码、筹码归池/派发、过牌敲桌、弃牌滑牌、胜利庆祝），顶栏新增静音/音效开关并本地持久化。
