@@ -1,7 +1,5 @@
 'use strict';
 
-const preflopTable = require('./preflopOddsTable.json');
-
 const RANKS = '23456789TJQKA';
 const SUITS = 'shdc';
 
@@ -42,7 +40,7 @@ for (let c = 0; c < 52; c++) {
   CARD_STR[c] = RANKS[r] + SUITS[s];
 }
 
-const STRAIGHT_TABLE = new Uint8Array(8192);
+const STRAIGHT_RANKS = new Uint16Array(8192);
 const POPCOUNT_TABLE = new Uint8Array(8192);
 for (let m = 0; m < 8192; m++) {
   let pc = 0;
@@ -54,12 +52,15 @@ for (let m = 0; m < 8192; m++) {
   POPCOUNT_TABLE[m] = pc;
 }
 
+const ROYAL_MASK = 0x1f << 8;
 const STRAIGHT_MASKS = [0x100f];
-STRAIGHT_TABLE[0x100f] = 1;
 for (let low = 0; low <= 8; low++) {
-  const mask = 0x1f << low;
-  STRAIGHT_MASKS.push(mask);
-  STRAIGHT_TABLE[mask] = low === 8 ? 2 : 1;
+  STRAIGHT_MASKS.push(0x1f << low);
+}
+for (let ranks = 0; ranks < STRAIGHT_RANKS.length; ranks++) {
+  for (const straight of STRAIGHT_MASKS) {
+    if ((ranks & straight) === straight) STRAIGHT_RANKS[ranks] |= straight;
+  }
 }
 
 function parseCard(card) {
@@ -97,126 +98,59 @@ function parseCards(holes, board = []) {
   return { holeIds, boardIds, seen };
 }
 
-function eval5Cat(c0, c1, c2, c3, c4, holeRankMask) {
-  const s0 = CARD_SUIT[c0];
-  const isFlush =
-    s0 === CARD_SUIT[c1] &&
-    s0 === CARD_SUIT[c2] &&
-    s0 === CARD_SUIT[c3] &&
-    s0 === CARD_SUIT[c4];
-
-  const r0 = CARD_RANK[c0];
-  const r1 = CARD_RANK[c1];
-  const r2 = CARD_RANK[c2];
-  const r3 = CARD_RANK[c3];
-  const r4 = CARD_RANK[c4];
-
-  const m0 = 1 << r0;
-  const m1 = 1 << r1;
-  const m2 = 1 << r2;
-  const m3 = 1 << r3;
-  const m4 = 1 << r4;
-  const mask = m0 | m1 | m2 | m3 | m4;
-
-  if (isFlush) {
-    const st = STRAIGHT_TABLE[mask];
-    if (st === 2) return CAT.ROYAL_FLUSH;
-    if (st === 1) return CAT.STRAIGHT_FLUSH;
-    return CAT.FLUSH;
+// Cards use the 0..51 encoding above. Shared by live odds and the preflop generator.
+function evaluateCategory(h0, h1, ...board) {
+  const h0Rank = 1 << CARD_RANK[h0];
+  const h1Rank = 1 << CARD_RANK[h1];
+  const holeRankMask = h0Rank | h1Rank;
+  const h0Suit = CARD_SUIT[h0];
+  const h1Suit = CARD_SUIT[h1];
+  const suitRanks = [0, 0, 0, 0];
+  suitRanks[h0Suit] = h0Rank;
+  suitRanks[h1Suit] |= h1Rank;
+  for (const card of board) {
+    suitRanks[CARD_SUIT[card]] |= 1 << CARD_RANK[card];
   }
 
-  if (STRAIGHT_TABLE[mask] > 0) return CAT.STRAIGHT;
+  // At most one suit can have five cards. A straight flush must use a hole rank in that suit.
+  const flushSuit = POPCOUNT_TABLE[suitRanks[h0Suit]] >= 5 ? h0Suit : h1Suit;
+  const flushRanks = suitRanks[flushSuit];
+  const hasFlush = POPCOUNT_TABLE[flushRanks] >= 5;
+  if (hasFlush) {
+    const suitedHoleRanks = (flushSuit === h0Suit ? h0Rank : 0)
+      | (flushSuit === h1Suit ? h1Rank : 0);
+    if ((flushRanks & ROYAL_MASK) === ROYAL_MASK && (suitedHoleRanks & ROYAL_MASK)) {
+      return CAT.ROYAL_FLUSH;
+    }
+    if (STRAIGHT_RANKS[flushRanks] & suitedHoleRanks) return CAT.STRAIGHT_FLUSH;
+  }
 
-  const unique = POPCOUNT_TABLE[mask];
-  if (unique === 5) return CAT.HIGH_CARD;
+  const [spades, hearts, diamonds, clubs] = suitRanks;
+  const firstSuits = spades | hearts;
+  const lastSuits = diamonds | clubs;
+  const firstPairs = spades & hearts;
+  const lastPairs = diamonds & clubs;
+  // A rank appears at most once per suit, so these masks represent counts of at least 2, 3, and 4.
+  const pairs = firstPairs | lastPairs | (firstSuits & lastSuits);
+  const trips = (firstPairs & lastSuits) | (lastPairs & firstSuits);
+  const quads = firstPairs & lastPairs;
+  const pairedHoleRanks = pairs & holeRankMask;
 
-  const dup2 = m0 & m1;
-  const s2 = m0 | m1;
-  const dup3 = dup2 | (s2 & m2);
-  const s3 = s2 | m2;
-  const dup4 = dup3 | (s3 & m3);
-  const s4 = s3 | m3;
-  const dupMask = dup4 | (s4 & m4);
-
-  if ((dupMask & holeRankMask) === 0) return CAT.HIGH_CARD;
-  if (unique === 4) return CAT.ONE_PAIR;
-
-  const eq =
-    (r0 === r1 ? 1 : 0) +
-    (r0 === r2 ? 1 : 0) +
-    (r0 === r3 ? 1 : 0) +
-    (r0 === r4 ? 1 : 0) +
-    (r1 === r2 ? 1 : 0) +
-    (r1 === r3 ? 1 : 0) +
-    (r1 === r4 ? 1 : 0) +
-    (r2 === r3 ? 1 : 0) +
-    (r2 === r4 ? 1 : 0) +
-    (r3 === r4 ? 1 : 0);
-
-  if (eq === 6) return CAT.QUADS;
-  if (eq === 4) return CAT.FULL_HOUSE;
-  if (eq === 3) return CAT.TRIPS;
-  if (eq === 2) return CAT.TWO_PAIR;
-  return CAT.ONE_PAIR;
-}
-
-function best6UsingHole(h0, h1, b0, b1, b2, b3) {
-  const holeRankMask = (1 << CARD_RANK[h0]) | (1 << CARD_RANK[h1]);
-  let best = 0;
-  let c;
-  if ((c = eval5Cat(h0, h1, b0, b1, b2, holeRankMask)) > best) best = c;
-  if ((c = eval5Cat(h0, h1, b0, b1, b3, holeRankMask)) > best) best = c;
-  if ((c = eval5Cat(h0, h1, b0, b2, b3, holeRankMask)) > best) best = c;
-  if ((c = eval5Cat(h0, h1, b1, b2, b3, holeRankMask)) > best) best = c;
-  if ((c = eval5Cat(h0, b0, b1, b2, b3, holeRankMask)) > best) best = c;
-  if ((c = eval5Cat(h1, b0, b1, b2, b3, holeRankMask)) > best) best = c;
-  return best;
-}
-
-function best7UsingHole(h0, h1, b0, b1, b2, b3, b4) {
-  const holeRankMask = (1 << CARD_RANK[h0]) | (1 << CARD_RANK[h1]);
-  let best = 0;
-  let c;
-  if ((c = eval5Cat(h0, h1, b0, b1, b2, holeRankMask)) > best) best = c;
-  if ((c = eval5Cat(h0, h1, b0, b1, b3, holeRankMask)) > best) best = c;
-  if ((c = eval5Cat(h0, h1, b0, b1, b4, holeRankMask)) > best) best = c;
-  if ((c = eval5Cat(h0, h1, b0, b2, b3, holeRankMask)) > best) best = c;
-  if ((c = eval5Cat(h0, h1, b0, b2, b4, holeRankMask)) > best) best = c;
-  if ((c = eval5Cat(h0, h1, b0, b3, b4, holeRankMask)) > best) best = c;
-  if ((c = eval5Cat(h0, h1, b1, b2, b3, holeRankMask)) > best) best = c;
-  if ((c = eval5Cat(h0, h1, b1, b2, b4, holeRankMask)) > best) best = c;
-  if ((c = eval5Cat(h0, h1, b1, b3, b4, holeRankMask)) > best) best = c;
-  if ((c = eval5Cat(h0, h1, b2, b3, b4, holeRankMask)) > best) best = c;
-
-  if ((c = eval5Cat(h0, b0, b1, b2, b3, holeRankMask)) > best) best = c;
-  if ((c = eval5Cat(h0, b0, b1, b2, b4, holeRankMask)) > best) best = c;
-  if ((c = eval5Cat(h0, b0, b1, b3, b4, holeRankMask)) > best) best = c;
-  if ((c = eval5Cat(h0, b0, b2, b3, b4, holeRankMask)) > best) best = c;
-  if ((c = eval5Cat(h0, b1, b2, b3, b4, holeRankMask)) > best) best = c;
-
-  if ((c = eval5Cat(h1, b0, b1, b2, b3, holeRankMask)) > best) best = c;
-  if ((c = eval5Cat(h1, b0, b1, b2, b4, holeRankMask)) > best) best = c;
-  if ((c = eval5Cat(h1, b0, b1, b3, b4, holeRankMask)) > best) best = c;
-  if ((c = eval5Cat(h1, b0, b2, b3, b4, holeRankMask)) > best) best = c;
-  if ((c = eval5Cat(h1, b1, b2, b3, b4, holeRankMask)) > best) best = c;
-
-  return best;
+  if (quads & holeRankMask) return CAT.QUADS;
+  // With a triplet and two distinct repeated ranks, any repeated hole rank can join a full house.
+  if (trips && pairedHoleRanks && (pairs & (pairs - 1))) return CAT.FULL_HOUSE;
+  if (hasFlush) return CAT.FLUSH;
+  if (STRAIGHT_RANKS[firstSuits | lastSuits] & holeRankMask) return CAT.STRAIGHT;
+  if (trips & holeRankMask) return CAT.TRIPS;
+  if (h0Rank !== h1Rank && pairedHoleRanks === holeRankMask) return CAT.TWO_PAIR;
+  if (pairedHoleRanks) return CAT.ONE_PAIR;
+  return CAT.HIGH_CARD;
 }
 
 function bestHandUsingHole(holes, board) {
   const { holeIds, boardIds } = parseCards(holes, board);
-  const [h0, h1] = holeIds;
-  const holeRankMask = (1 << CARD_RANK[h0]) | (1 << CARD_RANK[h1]);
-  if (boardIds.length === 3) {
-    return eval5Cat(h0, h1, boardIds[0], boardIds[1], boardIds[2], holeRankMask);
-  }
-  if (boardIds.length === 4) {
-    return best6UsingHole(h0, h1, boardIds[0], boardIds[1], boardIds[2], boardIds[3]);
-  }
-  if (boardIds.length === 5) {
-    return best7UsingHole(h0, h1, boardIds[0], boardIds[1], boardIds[2], boardIds[3], boardIds[4]);
-  }
-  return CAT.HIGH_CARD;
+  if (boardIds.length === 0) return CAT.HIGH_CARD;
+  return evaluateCategory(holeIds[0], holeIds[1], ...boardIds);
 }
 
 function canonicalHandKey(holes) {
@@ -259,6 +193,7 @@ function analyzeHandOdds(holes, board = []) {
 
   // Preflop
   if (boardIds.length === 0) {
+    const preflopTable = require('./preflopOddsTable.json');
     const key = canonicalHandKey(holes);
     const data = preflopTable.hands[key];
     const flopTotal = preflopTable.meta.flopTotal;
@@ -288,8 +223,7 @@ function analyzeHandOdds(holes, board = []) {
   // Flop
   if (boardIds.length === 3) {
     const [b0, b1, b2] = boardIds;
-    const holeRankMask = (1 << CARD_RANK[h0]) | (1 << CARD_RANK[h1]);
-    const currentCat = eval5Cat(h0, h1, b0, b1, b2, holeRankMask);
+    const currentCat = evaluateCategory(h0, h1, b0, b1, b2);
     const rem = remainingCards(seen);
     const nextStreetTotal = rem.length; // 47
     const riverTotal = (nextStreetTotal * (nextStreetTotal - 1)) / 2; // 1081
@@ -299,9 +233,9 @@ function analyzeHandOdds(holes, board = []) {
 
     for (let i = 0; i < nextStreetTotal; i++) {
       const t = rem[i];
-      nextHitsArr[best6UsingHole(h0, h1, b0, b1, b2, t)]++;
+      nextHitsArr[evaluateCategory(h0, h1, b0, b1, b2, t)]++;
       for (let j = i + 1; j < nextStreetTotal; j++) {
-        riverHitsArr[best7UsingHole(h0, h1, b0, b1, b2, t, rem[j])]++;
+        riverHitsArr[evaluateCategory(h0, h1, b0, b1, b2, t, rem[j])]++;
       }
     }
 
@@ -330,7 +264,7 @@ function analyzeHandOdds(holes, board = []) {
   // Turn
   if (boardIds.length === 4) {
     const [b0, b1, b2, b3] = boardIds;
-    const currentCat = best6UsingHole(h0, h1, b0, b1, b2, b3);
+    const currentCat = evaluateCategory(h0, h1, b0, b1, b2, b3);
     const rem = remainingCards(seen);
     const riverTotal = rem.length; // 46
 
@@ -339,7 +273,7 @@ function analyzeHandOdds(holes, board = []) {
 
     for (let i = 0; i < riverTotal; i++) {
       const r = rem[i];
-      const cat = best7UsingHole(h0, h1, b0, b1, b2, b3, r);
+      const cat = evaluateCategory(h0, h1, b0, b1, b2, b3, r);
       riverHitsArr[cat]++;
       if (riverOutsArr[cat].length <= 20) {
         riverOutsArr[cat].push(CARD_STR[r]);
@@ -369,15 +303,7 @@ function analyzeHandOdds(holes, board = []) {
   }
 
   // River
-  const currentCat = best7UsingHole(
-    h0,
-    h1,
-    boardIds[0],
-    boardIds[1],
-    boardIds[2],
-    boardIds[3],
-    boardIds[4]
-  );
+  const currentCat = evaluateCategory(h0, h1, ...boardIds);
   const matched = HAND_CATEGORIES.find((c) => c.rank === currentCat);
   if (!matched) return [];
 
@@ -544,6 +470,8 @@ function analyzeDraws(holes, board = []) {
 }
 
 module.exports = {
+  CAT,
+  evaluateCategory,
   HAND_CATEGORIES,
   canonicalHandKey,
   bestHandUsingHole,

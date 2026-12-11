@@ -4,6 +4,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { performance } = require('node:perf_hooks');
 const { analyzeSeatView } = require('../src/engine/coach');
+const { analyzeHandOdds } = require('../src/engine/handOdds');
+const preflopOddsTable = require('../src/engine/preflopOddsTable.json');
 const { PokerEngine } = require('../src/engine/game');
 const { stackedDeck } = require('../src/engine/deck');
 const { DEALER_AVATARS, computeQuickBetTargets } = require('../src/shared/protocol');
@@ -80,6 +82,52 @@ test('全牌型成牌概率按牌力降序，同花与非同花正确区分且 0
   assert.ok(!kqoLabels.includes('同花顺'));
   assert.ok(!kqoLabels.includes('同花'));
   assert.equal(kqoLabels[0], '四条');
+});
+
+test('made hands count only qualifying hole-card rank groups on every street', () => {
+  const cases = [
+    { holes: ['As', 'Kd'], board: ['7s', '7h', '4c', '4d', '2s'], expected: [null, null, null] },
+    { holes: ['Ks', 'Qd'], board: ['Kc', '7h', '7d', '4s', '2c'], expected: ['one_pair', 'one_pair', 'one_pair'] },
+    { holes: ['Ks', 'Qd'], board: ['Kc', 'Qc', '7d', '7h', '2c'], expected: ['two_pair', 'two_pair', 'two_pair'] },
+    { holes: ['Ks', 'Kh'], board: ['7h', '7d', '4c', '2s', '9d'], expected: ['one_pair', 'one_pair', 'one_pair'] },
+    { holes: ['As', 'Kd'], board: ['7s', '7h', '7d', '4c', '2s'], expected: [null, null, null] },
+    { holes: ['As', 'Kd'], board: ['7s', '7h', '7d', '7c', '2s'], expected: [null, null, null] },
+    { holes: ['Ks', 'Qd'], board: ['7s', '7h', '7d', 'Kc', '2s'], expected: [null, 'full_house', 'full_house'] },
+    { holes: ['Ks', 'Qd'], board: ['Kc', 'Kh', '4c', '2s', 'Kd'], expected: ['trips', 'trips', 'quads'] },
+    { holes: ['Ks', 'Kh'], board: ['Kc', 'Kd', '4c', '2s', '9d'], expected: ['quads', 'quads', 'quads'] }
+  ];
+  for (const { holes, board, expected } of cases) {
+    for (const [index, category] of expected.entries()) {
+      const cards = board.slice(0, index + 3);
+      const achieved = analyzeHandOdds(holes, cards).filter((entry) => entry.achieved);
+      assert.deepEqual(achieved.map((entry) => entry.id), category ? [category] : [], `${holes} / ${cards}`);
+    }
+  }
+});
+
+test('flop and turn projections count two pair only when both hole ranks pair', () => {
+  const holes = ['Ks', 'Qd'];
+  const flop = ['Kc', '7h', '7d'];
+  const flopOdds = analyzeHandOdds(holes, flop);
+  assert.equal(flopOdds.find((entry) => entry.id === 'one_pair').nextStreetHits, 40);
+  assert.equal(flopOdds.find((entry) => entry.id === 'two_pair').nextStreetHits, 3);
+
+  const turnOdds = analyzeHandOdds(holes, [...flop, '4s']);
+  assert.equal(turnOdds.find((entry) => entry.id === 'one_pair').riverHits, 39);
+  const twoPair = turnOdds.find((entry) => entry.id === 'two_pair');
+  assert.equal(twoPair.riverHits, 3);
+  assert.deepEqual(twoPair.outs, ['Qs', 'Qh', 'Qc']);
+});
+
+test('preflop table counts two pair only for distinct hole ranks that both pair', () => {
+  for (const [key, { flop, river }] of Object.entries(preflopOddsTable.hands)) {
+    if (key.length === 2) {
+      assert.equal(flop.two_pair, 0, key);
+      assert.equal(river.two_pair, 0, key);
+    }
+  }
+  assert.equal(analyzeHandOdds(['Ks', 'Kh']).some((entry) => entry.id === 'two_pair'), false);
+  assert.equal(preflopOddsTable.hands.KQo.flop.two_pair, 3 * 3 * 44);
 });
 
 test('翻牌和转牌实时计算听牌、去重补牌与全牌型成牌概率', () => {
