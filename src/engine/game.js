@@ -2,6 +2,7 @@
 
 const protocol = require('../shared/protocol');
 const { createShuffledDeck } = require('./deck');
+const { computeAllInEquities } = require('./equity');
 const { evaluateHand, compareScores } = require('./evaluator');
 const coach = require('./coach');
 
@@ -13,6 +14,25 @@ const VALID_DIFFICULTY_IDS = new Set(AI_DIFFICULTIES.map((d) => d.id));
 const MAX_LOG = 200;
 const VIEW_LOG = 60;
 const MAX_ACTION_IDS = 5000;
+const PLAYER_STATS = {
+  handsPlayed: 0,
+  vpipHands: 0,
+  pfrHands: 0,
+  facedBetCount: 0,
+  foldedToBetCount: 0,
+  faced3Bet: 0,
+  foldedTo3Bet: 0,
+  cbetOpps: 0,
+  cbetCount: 0,
+  facedCbet: 0,
+  foldedToCbet: 0,
+  turnBarrelOpps: 0,
+  turnBarrelCount: 0
+};
+
+function nonnegativeInteger(value, fallback) {
+  return Number.isSafeInteger(value) && value >= 0 ? value : fallback;
+}
 
 function normalizeMaxSeats(raw) {
   const n = Math.floor(Number(raw));
@@ -99,6 +119,10 @@ class PokerEngine {
       dealerAvatar: normalizeDealerAvatar(config.dealerAvatar ?? protocol.DEFAULT_CONFIG.dealerAvatar)
     };
     this.deckFactory = typeof options.deckFactory === 'function' ? options.deckFactory : null;
+    this.onPlayerRemoved = typeof options.onPlayerRemoved === 'function' ? options.onPlayerRemoved : null;
+    this.steppedAllInRunout = options.steppedAllInRunout === true;
+    this.allInRunout = false;
+    this.allInEquities = null;
 
     this.seats = new Array(this.config.maxSeats).fill(null);
     this.handId = 0;
@@ -128,7 +152,8 @@ class PokerEngine {
   // ---------------------------------------------------------------- seating
 
   addPlayer(seatIndex, {
-    nickname, clientUid, playerId, isHost = false, isAI = false, aiDifficulty = null, avatar = 'bear'
+    nickname, clientUid, playerId, isHost = false, isAI = false, aiDifficulty = null, avatar = 'bear',
+    stack, totalBuyIn, rebuyCount, stats
   } = {}) {
     if (!Number.isInteger(seatIndex) || seatIndex < 0 || seatIndex >= this.seats.length) {
       throw new Error(`无效座位: ${seatIndex}`);
@@ -145,9 +170,9 @@ class PokerEngine {
       avatar: normalizeAvatar(avatar, 'bear'),
       connected: true,
       leftTable: false,
-      stack: this.config.startingStack,
-      totalBuyIn: this.config.startingStack,
-      rebuyCount: 0,
+      stack: nonnegativeInteger(stack, this.config.startingStack),
+      totalBuyIn: nonnegativeInteger(totalBuyIn, this.config.startingStack),
+      rebuyCount: nonnegativeInteger(rebuyCount, 0),
       streetBet: 0,
       totalCommitted: 0,
       folded: false,
@@ -161,21 +186,9 @@ class PokerEngine {
       lastFullRaiseSeen: 0,
       _handVpip: false,
       _handPfr: false,
-      stats: {
-        handsPlayed: 0,
-        vpipHands: 0,
-        pfrHands: 0,
-        facedBetCount: 0,
-        foldedToBetCount: 0,
-        faced3Bet: 0,
-        foldedTo3Bet: 0,
-        cbetOpps: 0,
-        cbetCount: 0,
-        facedCbet: 0,
-        foldedToCbet: 0,
-        turnBarrelOpps: 0,
-        turnBarrelCount: 0
-      }
+      stats: Object.fromEntries(Object.entries(PLAYER_STATS).map(([key, fallback]) => [
+        key, nonnegativeInteger(stats?.[key], fallback)
+      ]))
     };
     return this.seats[seatIndex];
   }
@@ -207,6 +220,8 @@ class PokerEngine {
 
   removePlayer(seatIndex) {
     if (this.isHandInProgress()) throw new Error('手牌进行中，不能移除玩家');
+    const player = this.seats[seatIndex];
+    if (player && this.onPlayerRemoved) this.onPlayerRemoved(player);
     this.seats[seatIndex] = null;
   }
 
@@ -255,9 +270,9 @@ class PokerEngine {
     if (this.isHandInProgress() || !p || p.stack > 0) {
       return fail(ERROR_CODES.CANNOT_REBUY, '仅在筹码归零且本手结束后可重新买入');
     }
-    const maxAmount = this.config.startingStack * 10;
+    const maxAmount = this.config.startingStack;
     if (!Number.isInteger(amount) || amount < this.config.bigBlind || amount > maxAmount) {
-      return fail(ERROR_CODES.BAD_AMOUNT, `买入金额必须为 ${this.config.bigBlind} 到 ${maxAmount} 之间的整数`);
+      return fail(ERROR_CODES.BAD_AMOUNT, `单次重新买入金额必须为 ${this.config.bigBlind} 到 ${maxAmount} 之间的整数`);
     }
     p.stack += amount;
     p.totalBuyIn += amount;
@@ -306,6 +321,8 @@ class PokerEngine {
     this.handId += 1;
     this.board = [];
     this.settlement = null;
+    this.allInRunout = false;
+    this.allInEquities = null;
     this.handActions = [];
     this.preflopAggressorSeat = null;
     this.flopCbetSeat = null;
@@ -432,11 +449,22 @@ class PokerEngine {
         this.finishByFold(live[0]);
         return;
       }
+      if (this.allInRunout) {
+        this.updateAllInEquities(live);
+        return;
+      }
       const active = live.filter((p) => !p.allIn);
       const lone = active.length === 1 && active[0].streetBet >= this.currentBet;
       if (active.length === 0 || lone) {
         this.actingSeat = null;
-        this.runOutAndShowdown();
+        if (this.steppedAllInRunout && this.board.length < 5) {
+          this.refundUncalled();
+          this.currentBet = Math.max(...live.map((p) => p.streetBet));
+          this.allInRunout = true;
+          this.updateAllInEquities(live);
+        } else {
+          this.runOutAndShowdown();
+        }
         return;
       }
       if (this.actingSeat !== null && this.needsToAct(this.seats[this.actingSeat])) return;
@@ -507,6 +535,21 @@ class PokerEngine {
   runOutAndShowdown() {
     while (this.board.length < 5) this.dealNextStreet();
     this.showdown();
+  }
+
+  updateAllInEquities(live) {
+    this.allInEquities = computeAllInEquities(live, this.board);
+  }
+
+  advanceRunoutStep() {
+    if (!this.allInRunout) return { ok: false };
+    if (this.board.length >= 5) {
+      this.showdown();
+      return { ok: true, done: true, phase: this.phase };
+    }
+    this.dealNextStreet();
+    this.updateAllInEquities(this.livePlayers());
+    return { ok: true, done: false, phase: this.phase };
   }
 
   /** Returns uncalled excess to the top contributor. */
@@ -636,6 +679,8 @@ class PokerEngine {
       if (p.stack > 0) p.allIn = false;
     }
     this.settlement = { handId: this.handId, reason, pots, payouts, netChange, showdown };
+    this.allInRunout = false;
+    this.allInEquities = null;
     this.phase = PHASES.HAND_OVER;
     this.actingSeat = null;
     for (const p of this.seats) {
@@ -860,7 +905,7 @@ class PokerEngine {
       let holeCards = null;
       if (p.holeCards && p.inHand) {
         if (p.seatIndex === viewerSeat) holeCards = p.holeCards.slice();
-        else if (revealShowdown && !p.folded) holeCards = p.holeCards.slice();
+        else if ((revealShowdown || this.allInRunout) && !p.folded) holeCards = p.holeCards.slice();
       }
       return {
         seatIndex: p.seatIndex,
@@ -909,6 +954,8 @@ class PokerEngine {
       sbSeat: this.sbSeat,
       bbSeat: this.bbSeat,
       actingSeat: this.actingSeat,
+      allInRunout: this.allInRunout,
+      allInEquities: this.allInEquities ? clone(this.allInEquities) : null,
       pot: this.potTotal(),
       currentBet: this.currentBet,
       minRaiseIncrement: this.minRaiseIncrement,
@@ -937,6 +984,8 @@ class PokerEngine {
       sbSeat: this.sbSeat,
       bbSeat: this.bbSeat,
       actingSeat: this.actingSeat,
+      allInRunout: this.allInRunout,
+      allInEquities: this.allInEquities,
       board: this.board,
       deck: this.deck,
       currentBet: this.currentBet,
@@ -965,11 +1014,15 @@ class PokerEngine {
 
   importSnapshot(snapshot) {
     const state = clone(snapshot);
-    const { processedActionIds, ...fields } = state;
+    const fields = {
+      allInRunout: false,
+      allInEquities: null,
+      ...state
+    };
     for (const p of fields.seats) {
       if (p) p.connected = !!p.isAI;
     }
-    const actionIds = new Set(processedActionIds);
+    const actionIds = new Set(state.processedActionIds);
     for (const key of Object.keys(this.exportSnapshot())) {
       if (key !== 'processedActionIds') this[key] = fields[key];
     }

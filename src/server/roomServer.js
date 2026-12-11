@@ -57,6 +57,8 @@ class RoomServer {
     this.aiDifficulty = sanitizeDifficulty(opts.aiDifficulty, 'standard');
     const rawDelay = opts.aiDelayMs !== undefined && opts.aiDelayMs !== null ? Number(opts.aiDelayMs) : 650;
     this.aiDelayMs = Number.isFinite(rawDelay) ? Math.max(0, rawDelay) : 650;
+    this.allInRunoutDelayMs = opts.allInRunoutDelayMs !== undefined
+      ? Math.max(0, Number(opts.allInRunoutDelayMs)) : 1500;
     this.autoStart = Boolean(opts.autoStart);
     this.aiRng = typeof opts.aiRng === 'function' ? opts.aiRng : null;
 
@@ -84,7 +86,13 @@ class RoomServer {
     const { PokerEngine } = require('../engine/game');
     const { chooseAiAction } = require('../engine/ai');
     this.chooseAiAction = chooseAiAction;
-    const engineOpts = { snapshot: snapshot?.engine };
+    this.departedPlayers = new Map(structuredClone(snapshot?.departedPlayers ?? []));
+    const engineOpts = {
+      snapshot: snapshot?.engine,
+      steppedAllInRunout: opts.steppedAllInRunout !== undefined
+        ? Boolean(opts.steppedAllInRunout) : this.allInRunoutDelayMs > 0,
+      onPlayerRemoved: (seat) => this._saveDepartedPlayer(seat)
+    };
     if (typeof opts.deckFactory === 'function') engineOpts.deckFactory = opts.deckFactory;
     this.engine = new PokerEngine({ ...this.config }, engineOpts);
 
@@ -103,9 +111,13 @@ class RoomServer {
     this.port = null;
     this.info = null;
     this.aiTimer = null;
+    this.runoutTimer = null;
     this.turnTimer = null;
     this.turnDeadlineMs = null;
     this.timedTurn = null;
+    this.paused = Boolean(snapshot?.paused);
+    this.pausedRemainingMs = snapshot?.pausedRemainingMs ?? null;
+    this.pausedTurn = snapshot?.pausedTurn ?? null;
     this._stopped = false;
 
     if (!snapshot) this._seatAiPlayers();
@@ -218,6 +230,10 @@ class RoomServer {
       enableP2p: this.enableP2p,
       p2pPeers: Array.isArray(this.p2pPeers) ? [...this.p2pPeers] : this.p2pPeers,
       engine: this.engine.exportSnapshot(),
+      departedPlayers: structuredClone([...this.departedPlayers]),
+      paused: this.paused,
+      pausedRemainingMs: this.pausedRemainingMs,
+      pausedTurn: this.pausedTurn ? { ...this.pausedTurn } : null,
       players: Array.from(this.players.values(), ({ ws, ...player }) => player)
     };
   }
@@ -229,6 +245,7 @@ class RoomServer {
     this.roomShutdownTimer = null;
     this._clearAiTimer();
     this._clearTurnTimer();
+    this._clearRunoutTimer();
     for (const ws of this.sockets) {
       try { ws.terminate(); } catch (_) { /* ignore */ }
     }
@@ -258,6 +275,7 @@ class RoomServer {
       roomCode: this.roomCode,
       inviteAddress: info.inviteAddress || null,
       inviteText: info.inviteText || null,
+      paused: this.paused,
       turnDeadlineMs: this.turnDeadlineMs
     };
   }
@@ -287,6 +305,24 @@ class RoomServer {
       for (const ws of this.spectators.keys()) this._send(ws, { type: SERVER_MSG.STATE, view });
     }
     this._scheduleAiTurn();
+    this._scheduleRunoutStep();
+  }
+
+  _clearRunoutTimer() {
+    clearTimeout(this.runoutTimer);
+    this.runoutTimer = null;
+  }
+
+  _scheduleRunoutStep() {
+    if (this._stopped || this.pendingHandoff || this.roomClosing || this.paused || !this.engine.allInRunout) {
+      this._clearRunoutTimer();
+      return;
+    }
+    if (this.runoutTimer !== null) return;
+    this.runoutTimer = setTimeout(() => {
+      this.runoutTimer = null;
+      if (this.engine.advanceRunoutStep().ok) this._broadcast();
+    }, this.allInRunoutDelayMs);
   }
 
   _clearTurnTimer() {
@@ -299,7 +335,7 @@ class RoomServer {
   _scheduleHumanTurn() {
     const { actingSeat, handId, phase } = this.engine;
     const player = this.players.get(actingSeat);
-    if (this._stopped || this.pendingHandoff || this.roomClosing || !(this.turnTimeLimitMs > 0) || !player || player.isAI ||
+    if (this._stopped || this.pendingHandoff || this.roomClosing || this.paused || !(this.turnTimeLimitMs > 0) || !player || player.isAI ||
         !this.engine.computeLegalActions(actingSeat)) {
       this._clearTurnTimer();
       return;
@@ -310,16 +346,22 @@ class RoomServer {
 
     this._clearTurnTimer();
     const turn = { seatIndex: actingSeat, handId, phase };
+    const paused = this.pausedTurn;
+    const remainingMs = paused?.seatIndex === actingSeat && paused.handId === handId && paused.phase === phase
+      ? this.pausedRemainingMs : null;
+    const delay = remainingMs ?? this.turnTimeLimitMs;
+    this.pausedRemainingMs = null;
+    this.pausedTurn = null;
     this.timedTurn = turn;
-    this.turnDeadlineMs = Date.now() + this.turnTimeLimitMs;
-    this.turnTimer = setTimeout(() => this._runHumanTimeout(turn), this.turnTimeLimitMs);
+    this.turnDeadlineMs = Date.now() + delay;
+    this.turnTimer = setTimeout(() => this._runHumanTimeout(turn), delay);
   }
 
   _runHumanTimeout(turn) {
     if (this.timedTurn !== turn) return;
     this._clearTurnTimer();
     const { seatIndex, handId, phase } = turn;
-    if (this._stopped || this.pendingHandoff || this.roomClosing || this.engine.handId !== handId || this.engine.actingSeat !== seatIndex ||
+    if (this._stopped || this.pendingHandoff || this.roomClosing || this.paused || this.engine.handId !== handId || this.engine.actingSeat !== seatIndex ||
         this.engine.phase !== phase) return;
     const legal = this.engine.computeLegalActions(seatIndex);
     if (!legal) return;
@@ -344,7 +386,7 @@ class RoomServer {
 
   _scheduleAiTurn() {
     this._clearAiTimer();
-    if (this._stopped || this.pendingHandoff || this.roomClosing) return;
+    if (this._stopped || this.pendingHandoff || this.roomClosing || this.paused) return;
     const acting = this.engine.actingSeat;
     if (acting === null || acting === undefined) return;
     const seat = this.engine.seats[acting];
@@ -357,7 +399,7 @@ class RoomServer {
   }
 
   _runAiTurn(seatIndex, expectedHandId) {
-    if (this._stopped || this.pendingHandoff || this.roomClosing) return;
+    if (this._stopped || this.pendingHandoff || this.roomClosing || this.paused) return;
     if (this.engine.handId !== expectedHandId || this.engine.actingSeat !== seatIndex) return;
     const seat = this.engine.seats[seatIndex];
     if (!seat || !seat.isAI) return;
@@ -395,7 +437,7 @@ class RoomServer {
   }
 
   _maybeAutoStart() {
-    if (!this.autoStart || this._stopped || this.pendingHandoff || this.roomClosing) return;
+    if (!this.autoStart || this._stopped || this.pendingHandoff || this.roomClosing || this.paused) return;
     if (this.engine.handId !== 0) return;
     if (![...this.players.values()].some((player) => player.isHost)) return;
     if (!this.engine.canStartHand()) return;
@@ -448,6 +490,14 @@ class RoomServer {
     for (const [seatIndex, player] of this.players) {
       if (player.leftTable && !this.engine.seats[seatIndex]) this.players.delete(seatIndex);
     }
+  }
+
+  _saveDepartedPlayer(seat) {
+    const { clientUid, playerId, nickname, avatar, stack, totalBuyIn, rebuyCount, stats, seatIndex, isAI } = seat;
+    if (isAI || !clientUid) return;
+    this.departedPlayers.set(clientUid, {
+      clientUid, playerId, nickname, avatar, stack, totalBuyIn, rebuyCount, stats: { ...stats }, lastSeatIndex: seatIndex
+    });
   }
 
   _replaceOfflineHost() {
@@ -535,6 +585,8 @@ class RoomServer {
       this._sendError(ws, result.code || ERROR_CODES.BAD_MESSAGE, result.message || '无法离开房间');
       return;
     }
+    const retainedSeat = this.engine.seats[seatIndex];
+    if (retainedSeat) this._saveDepartedPlayer(retainedSeat);
     // A seated departure invalidates the transfer snapshot. Keep authority
     // here unless the selected host itself left and needs a replacement.
     this._clearHandoff();
@@ -563,6 +615,7 @@ class RoomServer {
     this._clearHandoff();
     this._clearAiTimer();
     this._clearTurnTimer();
+    this._clearRunoutTimer();
     if (reason !== 'migrated') {
       for (const spectator of this.spectators.keys()) this._send(spectator, { type: SERVER_MSG.ROOM_CLOSED, reason });
     }
@@ -613,6 +666,12 @@ class RoomServer {
         case CLIENT_MSG.SET_DEALER:
           this._handleSetDealer(ws, msg);
           break;
+        case CLIENT_MSG.SET_PAUSED:
+          this._handleSetPaused(ws, msg);
+          break;
+        case CLIENT_MSG.SET_TURN_TIME_LIMIT:
+          this._handleSetTurnTimeLimit(ws, msg);
+          break;
         case CLIENT_MSG.REBUY:
           this._handleRebuy(ws, msg);
           break;
@@ -633,7 +692,7 @@ class RoomServer {
 
   _bind(ws, player, reconnected, msg = {}) {
     if (this.pendingHandoff) msg = {};
-    if (msg.avatar && this.engine.setPlayerAvatar(player.seatIndex, msg.avatar)) player.avatar = msg.avatar;
+    if (!reconnected && msg.avatar && this.engine.setPlayerAvatar(player.seatIndex, msg.avatar)) player.avatar = msg.avatar;
     if (typeof msg.nickname === 'string') {
       const nickname = sanitizeNickname(msg.nickname, player.nickname);
       this.engine.setPlayerNickname(player.seatIndex, nickname);
@@ -719,8 +778,18 @@ class RoomServer {
       this._sendError(ws, ERROR_CODES.BAD_ROOM_CODE, '房间码不正确');
       return;
     }
-    const existing = clientUid && this._remainingHumans().find((p) => p.clientUid === clientUid || p.playerId === clientUid);
+    const existing = clientUid && [...this.players.values()].find((p) =>
+      !p.isAI && (p.clientUid === clientUid || p.playerId === clientUid));
     if (existing && !existing.ws) {
+      if (existing.leftTable) {
+        if (this.pendingHandoff) {
+          this._sendError(ws, ERROR_CODES.BAD_MESSAGE, '房主正在迁移，请稍后加入房间');
+          return;
+        }
+        existing.leftTable = false;
+        this.engine.seats[existing.seatIndex].leftTable = false;
+        this.departedPlayers.delete(existing.clientUid);
+      }
       this._bind(ws, existing, true, msg);
       return;
     }
@@ -734,7 +803,13 @@ class RoomServer {
     }
 
     // 4. New friend chooses a seat, requests one directly, or uses auto-assignment.
-    const identity = this._newIdentity(msg, clientUid, '好友');
+    const restoredProfile = this.departedPlayers.get(clientUid);
+    const identity = this._newIdentity(msg, clientUid, restoredProfile?.nickname || '好友');
+    if (restoredProfile) {
+      identity.playerId = restoredProfile.playerId ?? clientUid;
+      identity.avatar = restoredProfile.avatar;
+      identity.restoredProfile = restoredProfile;
+    }
     if (msg.seatIndex == null && msg.chooseSeat === true) {
       this.spectators.set(ws, identity);
       this._sendWelcome(ws, identity);
@@ -745,7 +820,14 @@ class RoomServer {
       if (this._validateSeat(ws, msg.seatIndex, { vacant: true })) this._seatHuman(ws, msg.seatIndex, identity);
       return;
     }
-    for (let i = this.hostSeatReserved ? 1 : 0; i < this.config.maxSeats; i += 1) {
+    const firstSeat = this.hostSeatReserved ? 1 : 0;
+    const previousSeat = restoredProfile?.lastSeatIndex;
+    if (Number.isInteger(previousSeat) && previousSeat >= firstSeat && previousSeat < this.config.maxSeats &&
+        !this.players.has(previousSeat)) {
+      this._seatHuman(ws, previousSeat, identity);
+      return;
+    }
+    for (let i = firstSeat; i < this.config.maxSeats; i += 1) {
       if (!this.players.has(i)) {
         this._seatHuman(ws, i, identity);
         return;
@@ -760,7 +842,10 @@ class RoomServer {
   }
 
   _newIdentity(msg, clientUid, fallbackNickname) {
-    while (!clientUid || this._uidInUse(clientUid)) clientUid = protocol.generateClientUid();
+    if (!clientUid || this._uidInUse(clientUid)) {
+      do { clientUid = protocol.generateClientUid(); }
+      while (this._uidInUse(clientUid) || this.departedPlayers.has(clientUid));
+    }
     return {
       clientUid,
       playerId: clientUid,
@@ -770,7 +855,7 @@ class RoomServer {
     };
   }
 
-  _seatHuman(ws, seatIndex, identity, isHost = false) {
+  _seatHuman(ws, seatIndex, { restoredProfile, ...identity }, isHost = false) {
     const player = {
       ...identity,
       seatIndex,
@@ -780,7 +865,8 @@ class RoomServer {
       avatar: sanitizeAvatar(identity.avatar, AVATARS[seatIndex % AVATARS.length].id),
       ws: null
     };
-    this.engine.addPlayer(seatIndex, player);
+    this.engine.addPlayer(seatIndex, { ...restoredProfile, ...player });
+    if (restoredProfile) this.departedPlayers.delete(player.clientUid);
     this.players.set(seatIndex, player);
     if (isHost) this.hostSeatReserved = false;
     this.spectators.delete(ws);
@@ -838,6 +924,10 @@ class RoomServer {
   }
 
   _handleStartHand(ws) {
+    if (this.paused) {
+      this._sendError(ws, ERROR_CODES.BAD_MESSAGE, '牌局已暂停，请等待房主恢复');
+      return;
+    }
     const p = this._playerOf(ws);
     if (!p) {
       this._sendError(ws, ERROR_CODES.NOT_JOINED, '请先加入房间');
@@ -860,6 +950,10 @@ class RoomServer {
   }
 
   _handleAction(ws, msg) {
+    if (this.paused) {
+      this._sendError(ws, ERROR_CODES.BAD_MESSAGE, '牌局已暂停，请等待房主恢复');
+      return;
+    }
     const p = this._playerOf(ws);
     if (!p) {
       this._sendError(ws, ERROR_CODES.NOT_JOINED, '请先加入房间');
@@ -882,6 +976,53 @@ class RoomServer {
       this._sendState(p.seatIndex);
       return;
     }
+    this._broadcast();
+  }
+
+  _handleSetPaused(ws, msg) {
+    const player = this._playerOf(ws);
+    if (!player?.isHost) {
+      this._sendError(ws, ERROR_CODES.NOT_HOST, '只有房主可以暂停或恢复牌局');
+      return;
+    }
+    if (typeof msg.paused !== 'boolean') {
+      this._sendError(ws, ERROR_CODES.BAD_MESSAGE, '暂停状态必须为布尔值');
+      return;
+    }
+    if (this.paused === msg.paused) return;
+    this.paused = msg.paused;
+    if (this.paused) {
+      this.pausedTurn = this.timedTurn;
+      this.pausedRemainingMs = this.turnDeadlineMs === null ? null : Math.max(1000, this.turnDeadlineMs - Date.now());
+      this._clearTurnTimer();
+      this._clearAiTimer();
+      this._clearRunoutTimer();
+    }
+    this.engine.log(player.seatIndex, this.paused ? '房主暂停了牌局' : '房主恢复了牌局');
+    this._broadcast();
+    if (!this.paused) {
+      this.pausedTurn = null;
+      this.pausedRemainingMs = null;
+      this._maybeAutoStart();
+    }
+  }
+
+  _handleSetTurnTimeLimit(ws, msg) {
+    const player = this._playerOf(ws);
+    if (!player?.isHost) {
+      this._sendError(ws, ERROR_CODES.NOT_HOST, '只有房主可以设置行动时限');
+      return;
+    }
+    const seconds = protocol.normalizeTurnTimeLimit(msg.turnTimeLimitSec);
+    this.config.turnTimeLimitSec = seconds;
+    this.engine.config.turnTimeLimitSec = seconds;
+    this.turnTimeLimitMs = seconds * 1000;
+    this._clearTurnTimer();
+    if (seconds === 0) {
+      this.pausedTurn = null;
+      this.pausedRemainingMs = null;
+    }
+    this.engine.log(player.seatIndex, seconds === 0 ? '房主取消了行动时限' : `房主将行动时限设为 ${seconds} 秒`);
     this._broadcast();
   }
 

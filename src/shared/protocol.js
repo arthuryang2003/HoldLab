@@ -40,6 +40,8 @@
     START_HAND: 'start_hand',
     ACTION: 'action',
     SET_DEALER: 'set_dealer',
+    SET_PAUSED: 'set_paused',
+    SET_TURN_TIME_LIMIT: 'set_turn_time_limit',
     REBUY: 'rebuy',
     ADD_AI: 'add_ai',
     REMOVE_AI: 'remove_ai',

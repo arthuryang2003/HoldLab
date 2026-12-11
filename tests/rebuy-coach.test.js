@@ -58,7 +58,7 @@ test('a busted human sits out until a valid rebuy between hands', () => {
   assert.equal(engine.rebuyPlayer(1, 60).code, 'CANNOT_REBUY');
   act(engine, view.actingSeat, 'fold');
 
-  for (const amount of [19, 60.5, '60', 1001]) {
+  for (const amount of [19, 60.5, '60', 101]) {
     assert.equal(engine.rebuyPlayer(1, amount).code, 'BAD_AMOUNT');
     assertBuyIn(engine.getSeatView(1).seats[1], busted);
   }
