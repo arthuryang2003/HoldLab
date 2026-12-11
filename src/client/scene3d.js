@@ -25,10 +25,10 @@ const DEALER_PALETTES = {
 };
 
 const SUIT_META = {
-  s: { symbol: '♠', color: '#0f172a' },
-  h: { symbol: '♥', color: '#d91b24' },
-  d: { symbol: '♦', color: '#d91b24' },
-  c: { symbol: '♣', color: '#0f172a' }
+  s: { symbol: '♠', color: '#1e2433' },
+  h: { symbol: '♥', color: '#d63638' },
+  d: { symbol: '♦', color: '#d63638' },
+  c: { symbol: '♣', color: '#1e2433' }
 };
 
 // Balanced clockwise seat angles (in radians on XZ plane, +Z = bottom/camera, -Z = top/dealer).
@@ -70,7 +70,8 @@ const DEAL_WINDUP = 0.12;
 const TAU = Math.PI * 2;
 const BET_CHIP_SCALE = 0.69;
 const STACK_CHIP_SCALE = 0.68;
-const POT_PAYOUT_STAGGER = 0.22;
+const POT_PAYOUT_DURATION = 1.65;
+const POT_PAYOUT_STAGGER = 0.55;
 const DEALER_CHEER_DURATION = 3.4;
 
 // ------------------------------------------------------------------ easing helpers
@@ -224,36 +225,36 @@ function createCardFaceTexture(cardCode, maxAnisotropy) {
     const width = 512;
     const height = 720;
     ctx.scale(1.5, 1.5);
-    ctx.fillStyle = '#fffdf8';
+    const paper = ctx.createLinearGradient(0, 0, width, height);
+    paper.addColorStop(0, '#ffffff');
+    paper.addColorStop(1, '#f6f2e8');
+    ctx.fillStyle = paper;
     ctx.fillRect(0, 0, width, height);
 
-    ctx.strokeStyle = '#967748';
-    ctx.lineWidth = 6;
+    const frame = ctx.createLinearGradient(0, 0, width, height);
+    frame.addColorStop(0, '#e2d8c6');
+    frame.addColorStop(1, '#d5cabb');
+    ctx.strokeStyle = frame;
+    ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.roundRect(9, 9, width - 18, height - 18, 27);
-    ctx.stroke();
-    ctx.strokeStyle = '#d3c5ad';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.roundRect(19, 19, width - 38, height - 38, 20);
+    ctx.roundRect(20, 20, width - 40, height - 40, 29);
     ctx.stroke();
 
+    const suitFont = '"Segoe UI Symbol", Arial, sans-serif';
     ctx.fillStyle = meta.color;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.font = '900 325px "Segoe UI Symbol", Arial, sans-serif';
-    ctx.fillText(meta.symbol, width / 2, height / 2);
-
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
-    for (let corner = 0; corner < 2; corner++) {
-      ctx.font = '900 156px "Segoe UI", Arial, sans-serif';
-      ctx.fillText(rank, 34, 150);
-      ctx.font = '900 112px "Segoe UI Symbol", Arial, sans-serif';
-      ctx.fillText(meta.symbol, 36, 250);
-      ctx.translate(width, height);
-      ctx.rotate(Math.PI);
-    }
+    ctx.font = '700 146px "Segoe UI", Arial, sans-serif';
+    ctx.fillText(rank, 49, 167);
+    ctx.font = `700 79px ${suitFont}`;
+    ctx.fillText(meta.symbol, 52, 245);
+
+    ctx.textAlign = 'center';
+    ctx.font = `700 332px ${suitFont}`;
+    const suit = ctx.measureText(meta.symbol);
+    const centerX = (suit.actualBoundingBoxLeft - suit.actualBoundingBoxRight) / 2;
+    const centerY = (suit.actualBoundingBoxAscent - suit.actualBoundingBoxDescent) / 2;
+    ctx.fillText(meta.symbol, width / 2 + centerX, height * 0.61 + centerY);
   });
   tex.anisotropy = Math.max(1, Math.min(16, maxAnisotropy));
   tex.generateMipmaps = true;
@@ -262,11 +263,43 @@ function createCardFaceTexture(cardCode, maxAnisotropy) {
   return tex;
 }
 
+function createCardGeometry(width, thickness, depth) {
+  const x = width / 2;
+  const y = depth / 2;
+  const r = width * 0.09;
+  const shape = new THREE.Shape();
+  shape.moveTo(-x + r, -y);
+  shape.lineTo(x - r, -y).quadraticCurveTo(x, -y, x, -y + r);
+  shape.lineTo(x, y - r).quadraticCurveTo(x, y, x - r, y);
+  shape.lineTo(-x + r, y).quadraticCurveTo(-x, y, -x, y - r);
+  shape.lineTo(-x, -y + r).quadraticCurveTo(-x, -y, -x + r, -y);
+
+  const geometry = new THREE.ExtrudeGeometry(shape, {
+    depth: thickness, bevelEnabled: false, curveSegments: 8
+  });
+  // ExtrudeGeometry emits the back cap, face cap, and side walls in that order.
+  const [caps, walls] = geometry.groups;
+  const capSize = caps.count / 2;
+  geometry.clearGroups();
+  geometry.addGroup(caps.start, capSize, 0);
+  geometry.addGroup(caps.start + capSize, capSize, 1);
+  geometry.addGroup(walls.start, walls.count, 2);
+
+  const { position, uv } = geometry.attributes;
+  for (let i = 0; i < caps.count; i++) {
+    const v = position.getY(i) / depth;
+    uv.setXY(i, position.getX(i) / width + 0.5, 0.5 + (i < capSize ? -v : v));
+  }
+  geometry.translate(0, 0, -thickness / 2);
+  return geometry.rotateX(-Math.PI / 2);
+}
+
 function createBoardShadowTexture() {
   return paintedTexture(128, 176, (ctx, width, height) => {
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.7)';
-    ctx.shadowBlur = 12;
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+    ctx.shadowColor = 'rgba(14, 13, 16, 0.65)';
+    ctx.shadowBlur = 10;
+    ctx.shadowOffsetY = 3;
+    ctx.fillStyle = 'rgba(14, 13, 16, 0.35)';
     ctx.beginPath();
     ctx.roundRect(14, 15, width - 28, height - 30, 16);
     ctx.fill();
@@ -2436,8 +2469,7 @@ function createSceneController() {
 
   function createCardMesh(code, faceUp, geometry = cardGeo) {
     const faceMat = code ? getCardFaceMat(code) : cardBackMat;
-    // BoxGeometry material order: +x, -x, +y (top), -y (bottom), +z, -z
-    const mats = [cardEdgeMat, cardEdgeMat, faceMat, cardBackMat, cardEdgeMat, cardEdgeMat];
+    const mats = [cardBackMat, faceMat, cardEdgeMat];
     const mesh = new THREE.Mesh(geometry, mats);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
@@ -2709,7 +2741,7 @@ function createSceneController() {
     const seatPos = kind === 'payout' ? endPos : startPos;
     const boardHalfDepth = BOARD_CARD_DEPTH / 2;
     const aroundBoard = sliding && seatPos.z > BOARD_Z - boardHalfDepth - 0.33;
-    const duration = aroundBoard ? 0.82 : sliding ? 0.58 : 0.44;
+    const duration = kind === 'payout' ? POT_PAYOUT_DURATION : (aroundBoard ? 0.82 : sliding ? 0.58 : 0.44);
     const stagger = sliding ? 0.037 : 0.043;
     denominations.forEach((denomIndex, i) => {
       const mesh = createChipMesh(denomIndex);
@@ -2818,6 +2850,7 @@ function createSceneController() {
   }
 
   function animatePotToWinners(winners, pot = potTarget) {
+    const handId = prevSnapshot?.handId;
     const payouts = winners instanceof Map
       ? Array.from(winners, ([seatIndex, amount]) => ({ seatIndex, amount }))
       : (winners ?? []).map((winner, index, list) => typeof winner === 'object' && winner
@@ -2854,12 +2887,14 @@ function createSceneController() {
           scale: STACK_CHIP_SCALE,
           delay: batchIndex * POT_PAYOUT_STAGGER,
           onLaunch: index === 0 ? () => {
-            potTarget = batchIndex === ordered.length - 1 ? 0 : Math.max(0, potTarget - paid);
-            refreshPotChips();
+            if (prevSnapshot?.handId === handId) {
+              potTarget = batchIndex === ordered.length - 1 ? 0 : Math.max(0, potTarget - paid);
+              refreshPotChips();
+            }
             window.HoldLabAudio?.playChipCollect?.();
           } : null,
           onLand: () => {
-            if (seatRecords.get(rec.latestSeat.seatIndex) !== rec) return;
+            if (prevSnapshot?.handId !== handId || seatRecords.get(rec.latestSeat.seatIndex) !== rec) return;
             rec.payoutPending = Math.max(0, rec.payoutPending - amount);
             rec.celebrateTimer = 3;
             refreshPersonalStack(rec);
@@ -2874,9 +2909,13 @@ function createSceneController() {
     });
   }
 
-  function resetChipAnimations() {
-    for (const chip of flyingChips) fxGroup.remove(chip.mesh);
-    flyingChips.length = 0;
+  function resetChipAnimations(keepPayouts) {
+    for (let i = flyingChips.length - 1; i >= 0; i--) {
+      const chip = flyingChips[i];
+      if (keepPayouts && chip.kind === 'payout') continue;
+      fxGroup.remove(chip.mesh);
+      flyingChips.splice(i, 1);
+    }
     for (const pile of retiringBets) betsGroup.remove(pile.betChipsGroup);
     retiringBets.clear();
     potGroup.clear();
@@ -2943,29 +2982,16 @@ function createSceneController() {
   }
 
   function seatAngleToCardPos(angle) {
-    return new THREE.Vector3(
-      Math.cos(angle) * (TABLE_RX * 0.76),
-      TABLE_TOP_Y + 0.021,
-      Math.sin(angle) * (TABLE_RZ * 0.76)
-    );
+    const pos = seatAngleToPos(angle);
+    pos.multiplyScalar(0.76 / Math.hypot(pos.x / TABLE_RX, pos.z / TABLE_RZ));
+    pos.y = TABLE_TOP_Y + 0.021;
+    return pos;
   }
 
   function seatAngleToBetPos(angle) {
-    const x = Math.cos(angle);
-    const z = Math.sin(angle);
-    const pos = new THREE.Vector3(x * TABLE_RX * 0.57, TABLE_TOP_Y, z * TABLE_RZ * 0.57);
-    if (z < -0.60) {
-      // Upper seats sit behind the board, with wagers moved toward the side rails.
-      pos.x = Math.sign(x) * Math.min(4.15, 3.2 + (0.88 + z) * 4.3);
-      pos.z -= 0.53;
-    } else if (Math.abs(z) <= 0.59) {
-      // Side-seat badges use the same lane as their chips, above the hole cards.
-      pos.x = Math.sign(x) * (BOARD_HALF_WIDTH + 1.01 + Math.min(0, z) * 0.48);
-      pos.z = -1.25 + Math.min(0, z) * 2.65;
-    } else if (Math.abs(x) > 0.25) {
-      pos.x *= 0.64;
-      pos.z = Math.max(BOARD_Z + BOARD_CARD_DEPTH / 2 + 0.59, pos.z - 0.10);
-    }
+    const pos = seatAngleToCardPos(angle);
+    pos.multiplyScalar(1 - 0.65 / Math.hypot(pos.x, pos.z));
+    pos.y = TABLE_TOP_Y;
     return pos;
   }
 
@@ -3518,8 +3544,8 @@ function createSceneController() {
       type, [1, 0.65, 0.30, 0.035].map(openness => createDealerFaceTexture(palette, openness))
     ]));
 
-    cardGeo = new THREE.BoxGeometry(0.68, 0.018, 0.96);
-    boardCardGeo = new THREE.BoxGeometry(BOARD_CARD_WIDTH, 0.022, BOARD_CARD_DEPTH);
+    cardGeo = createCardGeometry(0.68, 0.018, 0.96);
+    boardCardGeo = createCardGeometry(BOARD_CARD_WIDTH, 0.022, BOARD_CARD_DEPTH);
     const frame = new THREE.Shape();
     frame.moveTo(-0.52, -0.515).lineTo(0.52, -0.515).lineTo(0.52, 0.515).lineTo(-0.52, 0.515).closePath();
     const cutout = new THREE.Path();
@@ -3665,7 +3691,8 @@ function createSceneController() {
     if (resetHand) {
       showdownRevealDelay = 0;
       deferredShowdown = null;
-      resetChipAnimations();
+      // A new hand can arrive while the previous side pots are still in flight.
+      resetChipAnimations(!waiting);
       clearActionRipples();
       clearFoldEffects();
       for (const particle of particles) {
