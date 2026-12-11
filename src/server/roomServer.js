@@ -59,6 +59,8 @@ class RoomServer {
     this.aiDelayMs = Number.isFinite(rawDelay) ? Math.max(0, rawDelay) : 650;
     this.allInRunoutDelayMs = opts.allInRunoutDelayMs !== undefined
       ? Math.max(0, Number(opts.allInRunoutDelayMs)) : 1500;
+    this.offlineLeaveMs = opts.offlineLeaveMs !== undefined ? Math.max(0, Number(opts.offlineLeaveMs)) : 15_000;
+    this.offlineTimers = new Map();
     this.autoStart = Boolean(opts.autoStart);
     this.aiRng = typeof opts.aiRng === 'function' ? opts.aiRng : null;
 
@@ -103,6 +105,7 @@ class RoomServer {
       this.players.set(seatIndex, { ...player, playerId: player.playerId ?? player.clientUid, ws: null });
       if (!player.isAI) this.engine.setPlayerConnected(seatIndex, false);
     }
+    this.localHost = this._remainingHumans().find((player) => player.isHost);
     this.spectators = new Map();
     this.sockets = new Set();
     this.httpServer = null;
@@ -176,6 +179,9 @@ class RoomServer {
     this.wss = new WebSocketServer({ server: this.httpServer });
     this.wss.on('connection', (ws) => this._onConnection(ws));
     this.wss.on('error', () => {});
+    for (const player of this._remainingHumans()) {
+      if (!player.ws) this._scheduleOfflineLeave(player);
+    }
 
     const lanAddresses = network.getLanAddresses();
     const ip = lanAddresses.length ? lanAddresses[0] : '127.0.0.1';
@@ -222,6 +228,31 @@ class RoomServer {
     return this.info ? { ...this.info, lanAddresses: [...this.info.lanAddresses] } : null;
   }
 
+  hasOtherOnlineHumans() {
+    return !this._stopped && !this.roomClosing && this._onlineHumans().some((player) => player !== this.localHost);
+  }
+
+  async prepareHostQuit(timeoutMs = 2500) {
+    if (!this.hasOtherOnlineHumans()) return;
+    if (!this.pendingHandoff) {
+      const host = this.localHost;
+      if (host && this.players.get(host.seatIndex) === host && !host.leftTable) {
+        this._leavePlayer(host, true);
+      } else {
+        this._beginHandoff(this._promoteHost(this._onlineHumans()));
+        this._broadcast();
+      }
+    }
+    const handoff = this.pendingHandoff;
+    if (!handoff) return;
+    let timer;
+    try {
+      await Promise.race([handoff.completed, new Promise((resolve) => { timer = setTimeout(resolve, timeoutMs); })]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   exportSnapshot() {
     return {
       roomId: this.roomId,
@@ -241,6 +272,7 @@ class RoomServer {
   async stop() {
     this._stopped = true;
     this._clearHandoff();
+    this._clearOfflineTimers();
     clearTimeout(this.roomShutdownTimer);
     this.roomShutdownTimer = null;
     this._clearAiTimer();
@@ -469,6 +501,7 @@ class RoomServer {
     p.ws = null;
     if (this._stopped || this.roomClosing) return;
     try { this.engine.setPlayerConnected(seat, false); } catch (_) { /* ignore */ }
+    if (!p.leftTable) this._scheduleOfflineLeave(p);
     if (this._remainingHumans().length === 0) {
       this._triggerRoomEmpty();
       return;
@@ -484,6 +517,30 @@ class RoomServer {
   _onlineHumans(excludeSeat = null) {
     return this._remainingHumans().filter((player) =>
       player.seatIndex !== excludeSeat && player.ws?.readyState === WebSocket.OPEN);
+  }
+
+  _clearOfflineTimer(seatIndex) {
+    clearTimeout(this.offlineTimers.get(seatIndex));
+    this.offlineTimers.delete(seatIndex);
+  }
+
+  _clearOfflineTimers() {
+    for (const timer of this.offlineTimers.values()) clearTimeout(timer);
+    this.offlineTimers.clear();
+  }
+
+  _scheduleOfflineLeave(player) {
+    if (!(this.offlineLeaveMs > 0)) return;
+    const { seatIndex } = player;
+    this._clearOfflineTimer(seatIndex);
+    const timer = setTimeout(() => {
+      this.offlineTimers.delete(seatIndex);
+      if (this._stopped || this.roomClosing || this.players.get(seatIndex) !== player || player.ws || player.leftTable) return;
+      // Keep the offered snapshot stable while a new host is taking over.
+      if (this.pendingHandoff) this._scheduleOfflineLeave(player);
+      else this._leavePlayer(player);
+    }, this.offlineLeaveMs);
+    this.offlineTimers.set(seatIndex, timer);
   }
 
   _pruneDepartedSeats() {
@@ -526,9 +583,12 @@ class RoomServer {
   }
 
   _beginHandoff(nextHost) {
+    const { promise: completed, resolve: complete } = Promise.withResolvers();
     const handoff = {
       targetSeat: nextHost.seatIndex,
       targetNickname: nextHost.nickname,
+      completed,
+      complete,
       timer: setTimeout(() => {
         if (this.pendingHandoff !== handoff) return;
         this._clearHandoff();
@@ -554,7 +614,6 @@ class RoomServer {
     const handoff = this.pendingHandoff;
     const player = this._playerOf(ws);
     if (!handoff || !player || player.seatIndex !== handoff.targetSeat) return;
-    this._clearHandoff();
     const migrated = {
       type: SERVER_MSG.HOST_MIGRATED,
       roomCode: this.roomCode,
@@ -579,7 +638,12 @@ class RoomServer {
       this._sendError(ws, ERROR_CODES.NOT_JOINED, '请先加入房间');
       return;
     }
-    const { seatIndex, isHost: wasHost } = player;
+    this._leavePlayer(player);
+  }
+
+  _leavePlayer(player, handoffHost = player.isHost) {
+    const { seatIndex, ws } = player;
+    this._clearOfflineTimer(seatIndex);
     const result = this.engine.leavePlayer(seatIndex);
     if (!result.ok) {
       this._sendError(ws, result.code || ERROR_CODES.BAD_MESSAGE, result.message || '无法离开房间');
@@ -593,18 +657,19 @@ class RoomServer {
     player.ws = null;
     player.leftTable = true;
     player.isHost = false;
-    ws.seatIndex = null;
-    ws.close(1000, 'left room');
+    if (ws) {
+      ws.seatIndex = null;
+      ws.close(1000, 'left room');
+    }
     if (result.removed) this.players.delete(seatIndex);
-    else if (wasHost) this.engine.setPlayerHost(seatIndex, false);
     this._pruneDepartedSeats();
 
-    const humans = this._onlineHumans();
-    if (humans.length === 0) {
+    if (this._remainingHumans().length === 0) {
       this._triggerRoomEmpty();
       return;
     }
-    if (wasHost) this._beginHandoff(this._promoteHost(humans));
+    const nextHost = handoffHost ? this._promoteHost(this._onlineHumans()) : null;
+    if (nextHost) this._beginHandoff(nextHost);
     else this._replaceOfflineHost();
     this._broadcast();
   }
@@ -612,7 +677,9 @@ class RoomServer {
   _triggerRoomEmpty(reason = '所有真人玩家已离开房间') {
     if (this._stopped || this.roomClosing) return;
     this.roomClosing = true;
+    const handoff = this.pendingHandoff;
     this._clearHandoff();
+    this._clearOfflineTimers();
     this._clearAiTimer();
     this._clearTurnTimer();
     this._clearRunoutTimer();
@@ -621,6 +688,7 @@ class RoomServer {
     }
     this.roomShutdownTimer = setTimeout(async () => {
       try { await this.stop(); } catch (_) { /* continue with owner cleanup */ }
+      if (reason === 'migrated') handoff?.complete();
       try { await this.onRoomEmpty?.(this, reason); } catch (_) { /* owner cleanup is isolated */ }
     }, MIGRATION_SHUTDOWN_MS);
   }
@@ -697,6 +765,7 @@ class RoomServer {
   }
 
   _bind(ws, player, reconnected, msg = {}) {
+    this._clearOfflineTimer(player.seatIndex);
     if (this.pendingHandoff) msg = {};
     if (VALID_AVATAR_IDS.has(msg.avatar)) {
       player.avatar = msg.avatar;
@@ -877,7 +946,10 @@ class RoomServer {
     this.engine.addPlayer(seatIndex, { ...restoredProfile, ...player });
     if (restoredProfile) this.departedPlayers.delete(player.clientUid);
     this.players.set(seatIndex, player);
-    if (isHost) this.hostSeatReserved = false;
+    if (isHost) {
+      this.hostSeatReserved = false;
+      this.localHost = player;
+    }
     this.spectators.delete(ws);
     this._bind(ws, player, false);
     this._maybeAutoStart();

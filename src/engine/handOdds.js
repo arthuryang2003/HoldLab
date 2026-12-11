@@ -193,6 +193,7 @@ function analyzeHandOdds(holes, board = []) {
 
   // Preflop
   if (boardIds.length === 0) {
+    const isPocketPair = CARD_RANK[h0] === CARD_RANK[h1];
     const preflopTable = require('./preflopOddsTable.json');
     const key = canonicalHandKey(holes);
     const data = preflopTable.hands[key];
@@ -200,13 +201,14 @@ function analyzeHandOdds(holes, board = []) {
     const riverTotal = preflopTable.meta.riverTotal;
 
     const entries = HAND_CATEGORIES.map((cat) => {
+      const achieved = isPocketPair && cat.id === 'one_pair';
       const nextStreetHits = data.flop[cat.id] || 0;
       const riverHits = data.river[cat.id] || 0;
       return {
         id: cat.id,
         label: cat.label,
-        achieved: false,
-        statusText: '',
+        achieved,
+        statusText: achieved ? '已成' : '',
         nextStreetPct: roundPct(nextStreetHits, flopTotal),
         nextStreetHits,
         nextStreetTotal: flopTotal,

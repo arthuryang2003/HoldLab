@@ -3371,6 +3371,9 @@
     if (state.mode === 'online') renderNetworkMode();
   });
   if (unsubscribeP2pStatus) window.addEventListener('unload', unsubscribeP2pStatus, { once: true });
+  window.addEventListener('beforeunload', () => {
+    if (state.mode === 'online') sendWs({ type: protocol.CLIENT_MSG.LEAVE_ROOM });
+  });
   bindRaiseControls();
   bindAiSettings();
   el.btnCoachToggle.addEventListener('click', () => setCoachOpen(!state.coachOpen));

@@ -412,6 +412,23 @@ function createWindow() {
       sandbox: true
     }
   });
+  let closingForHandoff = false;
+  mainWindow.on('close', async (event) => {
+    if (quitting) return;
+    const activeRoom = room;
+    if (!closingForHandoff && !activeRoom?.hasOtherOnlineHumans()) return;
+    event.preventDefault();
+    if (closingForHandoff) return;
+    closingForHandoff = true;
+    try {
+      await activeRoom.prepareHostQuit();
+    } catch (err) {
+      console.error('[holdlab] host handoff failed:', err);
+    } finally {
+      quitting = true;
+      mainWindow?.destroy();
+    }
+  });
   mainWindow.setMenuBarVisibility(false);
   mainWindow.on('page-title-updated', (e) => e.preventDefault());
   if (SMOKE) runSmoke(mainWindow);

@@ -2,10 +2,13 @@
 
 更新于 2026-12-11。项目启动说明见 [README.md](README.md)，产品需求见 [PROJECT.md](PROJECT.md)，技术架构见 [ARCHITECTURE.md](ARCHITECTURE.md)。
 
-## 当前进度（v0.27.0）
+## 当前进度（v0.27.1）
 
-已完成 **v0.27.0** 全部开发、自动化测试、Electron 冒烟测试、带「一对 A」图标的 Windows 安装包与便携版构建，并同步推送至 GitHub（`arthuryang2003/HoldLab`）：
+已完成 **v0.27.1** 修复、133 项自动化测试、Electron 冒烟测试、带「一对 A」图标的 Windows 安装包与便携版构建，并同步推送至 GitHub（`arthuryang2003/HoldLab`）：
 
+- **v0.27.1（直接关闭软件自动离桌防卡局、口袋对翻前标记「已成」）**：
+  - **直接关闭软件自动离桌与断线兜底**（`src/client/app.js`, `src/main/main.js`, `src/server/roomServer.js`）：非房主玩家直接点右上角关闭窗口时在 `beforeunload`/`pagehide` 立即发送 `LEAVE_ROOM` 离桌（自动弃牌并归档筹码/形象）；房主直接关闭窗口且桌上仍有其他在线真人时，主进程短暂拦截关闭（最多 2.5 秒）自动完成房主无缝迁移后再退出；遇到进程崩溃/断网等异常掉线时，服务端 15 秒宽限期后自动离桌弃牌并保留玩家档案以便后续重进，彻底消除「不限时房间掉线卡死」。
+  - **口袋对翻前一对标记「已成」**（`src/engine/handOdds.js`, `tests/coach.test.js`）：口袋对子在翻前直接将「一对」标为 `已成`，成牌概率标题栏自动汇总展示「到河牌变大：XX.X%」，消除翻牌一对高于到河牌一对的显示困惑。
 - **v0.27.0（弃牌保留灰化手牌、亮牌 Show 功能、成牌概率排除公两对/明三条/明四条）**：
   - **弃牌保留自己的底牌（灰化显示）**（`src/client/app.js`, `src/client/styles.css`）：玩家弃牌后，自己的两张底牌在本手剩余阶段与结算阶段仍保持正面可见并呈现灰化效果与「已弃牌」标签，同时名牌和筹码保持清晰可读。
   - **亮牌（Show Cards）功能**（`src/shared/protocol.js`, `src/engine/game.js`, `src/server/roomServer.js`, `src/client/app.js`, `src/client/styles.css`）：新增 `SHOW_CARDS` 协议；本手结束（`HAND_OVER`）时，底牌尚未自动公开的玩家（如弃牌获胜的赢家或提前弃牌的玩家）可点击「亮牌」按钮主动向全桌公开底牌，对手和旁观者看到正面底牌与金色「亮牌」标签；手牌进行中禁止亮牌。

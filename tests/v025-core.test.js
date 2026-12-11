@@ -73,6 +73,106 @@ function sendAction(client, handId, actionId, actionType, targetStreetBet) {
   client.send(CLIENT_MSG.ACTION, { handId, actionId, actionType, targetStreetBet });
 }
 
+test('an abrupt disconnect auto-folds the acting player and preserves their ledger for rejoin', async (t) => {
+  const server = await startRoom(t, { maxSeats: 2, offlineLeaveMs: 120 });
+  const host = await connectHost(server);
+  const clientUid = 'HL-OFFLINE';
+  const friend = await server.connect({ clientUid, nickname: 'Friend', avatar: 'fox', seatIndex: 1 });
+  host.send(CLIENT_MSG.START_HAND);
+  const { handId } = await host.state((view) => view.phase === PHASES.PREFLOP);
+  sendAction(host, handId, 'raise-before-disconnect', ACTION_TYPES.RAISE, 40);
+  const before = await host.state((view) => view.actingSeat === 1);
+
+  friend.ws.terminate();
+  await host.state((view) => view.phase === PHASES.PREFLOP && view.seats[1]?.connected === false);
+  const settled = await host.state((view) => view.phase === PHASES.HAND_OVER);
+  assert.equal(settled.settlement.reason, 'fold');
+  assert.ok(settled.settlement.payouts[0] > 0);
+  assert.equal(settled.seats[1], null);
+  assert.equal(server.room.players.has(1), false);
+
+  const saved = server.room.departedPlayers.get(clientUid);
+  assert.equal(saved.nickname, 'Friend');
+  assert.equal(saved.avatar, 'fox');
+  assert.equal(saved.stack, before.seats[1].stack);
+  assert.equal(saved.totalBuyIn, 200);
+  assert.equal(saved.rebuyCount, 0);
+  const returned = await server.connect({ clientUid });
+  assert.equal(returned.welcome.seatIndex, 1);
+  for (const field of ['avatar', 'stack', 'totalBuyIn', 'rebuyCount', 'stats', 'nickname']) {
+    assert.deepEqual(returned.initial.seats[1][field], saved[field], field);
+  }
+});
+
+test('reconnecting within the offline grace period cancels the departure and preserves the hand', async (t) => {
+  const offlineLeaveMs = 300;
+  const server = await startRoom(t, { maxSeats: 2, offlineLeaveMs });
+  const host = await connectHost(server);
+  const friend = await connectFriend(server, 'A', 1);
+  host.send(CLIENT_MSG.START_HAND);
+  const { handId } = await host.state((view) => view.phase === PHASES.PREFLOP);
+  sendAction(host, handId, 'raise-before-reconnect', ACTION_TYPES.RAISE, 40);
+  const before = await friend.state((view) => view.actingSeat === 1);
+
+  friend.ws.terminate();
+  await host.state((view) => view.seats[1]?.connected === false);
+  assert.equal(server.room.offlineTimers.has(1), true);
+  const returned = await server.connect({ playerToken: friend.welcome.playerToken });
+  assert.equal(returned.welcome.reconnected, true);
+  assert.equal(server.room.offlineTimers.has(1), false);
+  await delay(offlineLeaveMs + 30);
+
+  assert.equal(server.room.departedPlayers.has(friend.welcome.clientUid), false);
+  assert.equal(server.room.engine.actingSeat, 1);
+  assert.equal(server.room.engine.seats[1].folded, false);
+  assert.deepEqual(returned.initial.seats[1].holeCards, before.seats[1].holeCards);
+  sendAction(returned, handId, 'fold-after-reconnect', ACTION_TYPES.FOLD);
+  assert.equal((await host.state((view) => view.phase === PHASES.HAND_OVER)).handId, handId);
+});
+
+test('prepareHostQuit folds the local host and waits for migration to an online human', async (t) => {
+  const old = await startRoom(t, { maxSeats: 3, hostRng: () => 0.99 });
+  const host = await connectHost(old);
+  const friend = await connectFriend(old, 'A', 1);
+  const successor = await connectFriend(old, 'B', 2);
+  host.send(CLIENT_MSG.START_HAND);
+  const { handId } = await host.state((view) => view.actingSeat === 0);
+  assert.equal(old.room.hasOtherOnlineHumans(), true);
+
+  let finished = false;
+  const quit = old.room.prepareHostQuit().then(() => { finished = true; });
+  const { snapshot, newHostSeat } = await successor.receive(SERVER_MSG.HOST_HANDOFF);
+  assert.equal(newHostSeat, 2);
+  assert.equal(snapshot.engine.seats[0].folded, true);
+  assert.equal(snapshot.engine.actingSeat, 1);
+  assert.equal(finished, false);
+  const restored = await startRoom(t, { snapshot });
+  successor.send(CLIENT_MSG.HOST_HANDOFF_ACK, { lanUrl: restored.info.localUrl });
+  const migrated = await friend.receive(SERVER_MSG.HOST_MIGRATED);
+  assert.equal(migrated.newHostSeat, newHostSeat);
+  assert.equal(migrated.lanUrl, restored.info.localUrl);
+  await quit;
+  assert.equal(old.room.httpServer, null);
+
+  const newHost = await restored.connect({ playerToken: successor.welcome.playerToken });
+  const rejoined = await restored.connect({ playerToken: friend.welcome.playerToken });
+  assert.equal(newHost.welcome.isHost, true);
+  assert.equal(rejoined.initial.handId, handId);
+  assert.equal(rejoined.initial.actingSeat, 1);
+});
+
+test('prepareHostQuit stops waiting when a successor does not acknowledge', { timeout: 3000 }, async (t) => {
+  const server = await startRoom(t);
+  await connectHost(server);
+  assert.equal(server.room.hasOtherOnlineHumans(), false);
+  const successor = await connectFriend(server, 'A', 1);
+
+  const quit = server.room.prepareHostQuit(120);
+  await successor.receive(SERVER_MSG.HOST_HANDOFF);
+  await quit;
+  assert.equal(server.room.pendingHandoff?.targetSeat, 1);
+});
+
 test('a folded player keeps seeing their hole cards while the hand continues', async (t) => {
   const server = await startRoom(t, { maxSeats: 3 });
   const host = await connectHost(server);

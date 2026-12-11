@@ -84,6 +84,19 @@ test('全牌型成牌概率按牌力降序，同花与非同花正确区分且 0
   assert.equal(kqoLabels[0], '四条');
 });
 
+test('preflop coach marks a pocket pair as made and preserves its projections', () => {
+  const holes = ['8s', '8h'];
+  const { handOdds } = analyzeSeatView(seatView(holes));
+  const madeHands = handOdds.filter((entry) => entry.achieved);
+  assert.deepEqual(madeHands.map((entry) => entry.id), ['one_pair']);
+  const [pair] = madeHands;
+  assert.equal(pair.statusText, '已成');
+  assert.equal(pair.nextStreetHits, preflopOddsTable.hands['88'].flop.one_pair);
+  assert.equal(pair.riverHits, preflopOddsTable.hands['88'].river.one_pair);
+  const unpaired = analyzeSeatView(seatView(['As', 'Kd'])).handOdds.find((entry) => entry.id === 'one_pair');
+  assert.equal(unpaired.achieved, false);
+});
+
 test('made hands count only qualifying hole-card rank groups on every street', () => {
   const cases = [
     { holes: ['As', 'Kd'], board: ['7s', '7h', '4c', '4d', '2s'], expected: [null, null, null] },
