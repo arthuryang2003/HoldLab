@@ -100,6 +100,8 @@ function parseCards(holes, board = []) {
 
 // Cards use the 0..51 encoding above. Shared by live odds and the preflop generator.
 function evaluateCategory(h0, h1, ...board) {
+  const lastArgument = board[board.length - 1];
+  const allowFlush = typeof lastArgument === 'boolean' ? board.pop() : true;
   const h0Rank = 1 << CARD_RANK[h0];
   const h1Rank = 1 << CARD_RANK[h1];
   const holeRankMask = h0Rank | h1Rank;
@@ -115,7 +117,7 @@ function evaluateCategory(h0, h1, ...board) {
   // At most one suit can have five cards. A straight flush must use a hole rank in that suit.
   const flushSuit = POPCOUNT_TABLE[suitRanks[h0Suit]] >= 5 ? h0Suit : h1Suit;
   const flushRanks = suitRanks[flushSuit];
-  const hasFlush = POPCOUNT_TABLE[flushRanks] >= 5;
+  const hasFlush = allowFlush && POPCOUNT_TABLE[flushRanks] >= 5;
   if (hasFlush) {
     const suitedHoleRanks = (flushSuit === h0Suit ? h0Rank : 0)
       | (flushSuit === h1Suit ? h1Rank : 0);

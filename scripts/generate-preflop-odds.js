@@ -86,7 +86,7 @@ function main() {
         const b1 = rem[j];
         for (let k = j + 1; k < 50; k++) {
           const b2 = rem[k];
-          flopCounts[evaluateCategory(h0, h1, b0, b1, b2)]++;
+          flopCounts[evaluateCategory(h0, h1, b0, b1, b2, suited)]++;
         }
       }
     }
@@ -101,20 +101,11 @@ function main() {
         rem[p] = rem[pick];
         rem[pick] = tmp;
       }
-      const cat = evaluateCategory(h0, h1, rem[0], rem[1], rem[2], rem[3], rem[4]);
+      const cat = evaluateCategory(h0, h1, rem[0], rem[1], rem[2], rem[3], rem[4], suited);
       riverCounts[cat]++;
     }
 
-    // Offsuit / pocket-pair hands cannot make a flush using both hole cards,
-    // and per HoldLab spec, preflop flush / SF / RF are strictly 0 for non-suited hands.
-    if (!suited) {
-      flopCounts[CAT.FLUSH] = 0;
-      flopCounts[CAT.STRAIGHT_FLUSH] = 0;
-      flopCounts[CAT.ROYAL_FLUSH] = 0;
-      riverCounts[CAT.FLUSH] = 0;
-      riverCounts[CAT.STRAIGHT_FLUSH] = 0;
-      riverCounts[CAT.ROYAL_FLUSH] = 0;
-    } else {
+    if (suited) {
       // Exact boundary guard for royal_flush on suited hands:
       // Royal flush is possible using >= 1 hole card iff at least one hole card is T..A (rank >= 8).
       const r0 = h0 >> 2;

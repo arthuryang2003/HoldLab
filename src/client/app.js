@@ -243,6 +243,7 @@
     myAvatarSelect: $('my-avatar-select'),
     btnAudioToggle: $('btn-audio-toggle'),
     btnCoachToggle: $('btn-coach-toggle'),
+    btnCoachClose: $('btn-coach-close'),
     coachPanel: $('coach-panel'),
     coachContent: $('coach-content'),
     btnAiSettings: $('btn-ai-settings'),
@@ -407,6 +408,7 @@
     payoutTimer: null,
     payoutHandKey: null,
     payoutPot: null,
+    payoutEndsAt: 0,
     nextHandTimer: null,
     playerTags: loadPlayerTags(),
     tagModalSeatIndex: null,
@@ -795,15 +797,26 @@
       if (shownCards) obstacles.push(shownCards);
       seatAnchors.set(slot.dataset.seatIndex, { seatBox, shownCards });
     }
+    const unanchored = [];
     for (const badge of el.tableBadges.children) {
+      const anchor = anchors?.seats?.[badge.dataset.seatIndex];
+      if (!badge.classList.contains('seat-bet-pill') || !anchor || anchor.betVisible === false ||
+          !Number.isFinite(anchor.betX) || !Number.isFinite(anchor.betY)) {
+        unanchored.push(badge);
+        continue;
+      }
+      const { width, height } = badge.getBoundingClientRect();
+      const y = anchor.betY - height / 2 - 3;
+      badge.style.visibility = '';
+      badge.style.setProperty('--badge-x', `${anchor.betX}px`);
+      badge.style.setProperty('--badge-y', `${y}px`);
+      obstacles.push({ left: anchor.betX - width / 2, right: anchor.betX + width / 2,
+        top: y - height / 2, bottom: y + height / 2 });
+    }
+    for (const badge of unanchored) {
       const seatIndex = badge.dataset.seatIndex;
-      const anchor = anchors?.seats?.[seatIndex];
-      const projected = badge.classList.contains('kind-chip') && anchor && anchor.betVisible !== false &&
-        Number.isFinite(anchor.betX) && Number.isFinite(anchor.betY);
       const seat = seatAnchors.get(seatIndex);
-      if (projected) {
-        placeTableBadge(badge, anchor.betX, anchor.betY, area, obstacles);
-      } else if (seat) {
+      if (seat) {
         const { seatBox, shownCards } = seat;
         const center = (seatBox.left + seatBox.right) / 2;
         const x = shownCards ? (center >= area.width / 2 ? shownCards.right : shownCards.left) : center;
@@ -1567,11 +1580,8 @@
       .map((entry) => entry?.equityPct).filter(Number.isFinite));
     for (const seat of view.seats) {
       if (!seat) continue;
-      const action = logic.describeSeatAction(seat);
       if (seat.streetBet > 0) {
-        const kind = action.isAllIn ? 'allin' : action.type;
-        const badge = createEl('span', 'table-action-badge seat-bet-pill kind-chip', String(seat.streetBet));
-        if (kind) badge.classList.add(`is-${kind}`);
+        const badge = createEl('span', 'table-action-badge seat-bet-pill', String(seat.streetBet));
         badge.dataset.seatIndex = seat.seatIndex;
         el.tableBadges.appendChild(badge);
       }
@@ -2496,6 +2506,7 @@
       return seats.map((seatIndex, place) => ({
         ...winnerBySeat.get(seatIndex),
         seatIndex,
+        potOrder: index,
         label,
         handName: pot.winningHandName || winnerBySeat.get(seatIndex)?.handName,
         payout: pot.payouts?.[seatIndex] ??
@@ -2503,7 +2514,7 @@
       }));
     }).filter((award) => award.payout > 0);
     return awards.length ? awards : winners.filter((winner) => winner.payout > 0)
-      .map((winner) => ({ ...winner, label: '底池' }));
+      .map((winner) => ({ ...winner, potOrder: 0, label: '底池' }));
   }
 
   function awardMessage(award, view) {
@@ -2579,6 +2590,7 @@
     state.payoutHandKey = key;
     clearTimeout(state.payoutTimer);
     clearChildren(el.payoutEffects);
+    state.payoutEndsAt = 0;
     state.payoutPot = key === null ? null : awards.reduce((sum, award) => sum + award.payout, 0);
     return key !== null;
   }
@@ -2589,45 +2601,56 @@
   }
 
   function playPayoutEffects(view, awards) {
+    const flightDuration = 1650;
+    const potStagger = 550;
+    const arrivalHold = 2200;
+    const fadeDuration = 300;
     const stage = el.stageWrap.getBoundingClientRect();
     const source = stageBounds(el.pot, stage);
-    const arrivals = new Map();
+    const arrivalOffsets = new Map();
+    let lastDelay = 0;
     for (const award of awards) {
       if (!source) break;
       const slot = award.seatIndex === view.viewerSeat ? el.mySeat
         : el.opponents.querySelector(`[data-seat-index="${award.seatIndex}"]`);
       const plaque = stageBounds(slot?.querySelector(award.seatIndex === view.viewerSeat ? '.my-plaque' : '.seat-card'), stage);
       if (!plaque) continue;
-      const label = `${award.label} ${signedAmount(award.payout)}`;
-      const fly = createEl('span', 'payout-chip is-flying', label);
-      let pop = arrivals.get(award.seatIndex);
-      if (!pop) {
-        pop = createEl('div', 'payout-arrival');
-        arrivals.set(award.seatIndex, pop);
-        el.payoutEffects.appendChild(pop);
-      }
-      const delay = pop.childElementCount * 110;
-      pop.appendChild(createEl('span', 'payout-chip', label));
+      const amount = signedAmount(award.payout);
+      const label = view.settlement.pots?.length > 1 ? `${award.label} ${amount}` : amount;
+      const fly = createEl('span', 'payout-chip', label);
+      const delay = award.potOrder * potStagger;
+      lastDelay = Math.max(lastDelay, delay);
+      fly.style.setProperty('--flight-duration', `${flightDuration}ms`);
+      fly.style.setProperty('--flight-delay', `${delay}ms`);
+      fly.style.setProperty('--arrival-hold', `${arrivalHold}ms`);
+      fly.style.setProperty('--fade-duration', `${fadeDuration}ms`);
       el.payoutEffects.appendChild(fly);
       const x = (source.left + source.right) / 2;
       const y = (source.top + source.bottom) / 2;
       const plaqueX = (plaque.left + plaque.right) / 2;
       const cards = stageBounds(slot.querySelector('.showdown-head-cards'), stage);
-      const popY = Math.min(plaque.top, cards?.top ?? plaque.top) - 6;
+      const offset = arrivalOffsets.get(award.seatIndex) ?? 0;
+      const { offsetWidth, offsetHeight } = fly;
+      const targetX = clampCenter(plaqueX, offsetWidth, 8, stage.width - 8);
+      const targetY = Math.max(8 + offsetHeight / 2,
+        Math.min(plaque.top, cards?.top ?? plaque.top) - 6 - offset - offsetHeight / 2);
+      arrivalOffsets.set(award.seatIndex, offset + offsetHeight + 4);
       fly.style.left = `${x}px`;
       fly.style.top = `${y}px`;
-      fly.style.setProperty('--flight-x', `${plaqueX - x}px`);
-      fly.style.setProperty('--flight-y', `${plaque.top - y}px`);
-      fly.style.animationDelay = `${delay}ms`;
-      pop.style.left = `${clampCenter(plaqueX, pop.offsetWidth, 8, stage.width - 8)}px`;
-      pop.style.top = `${Math.max(pop.offsetHeight + 8, popY)}px`;
-      pop.style.animationDelay = `${delay + 580}ms`;
+      fly.style.setProperty('--flight-x', `${targetX - x}px`);
+      fly.style.setProperty('--flight-y', `${targetY - y}px`);
     }
+    const duration = el.payoutEffects.childElementCount
+      ? lastDelay + flightDuration + arrivalHold + fadeDuration : 0;
+    state.payoutEndsAt = Date.now() + duration;
+    updateStartButtons();
     state.payoutTimer = setTimeout(() => {
       clearChildren(el.payoutEffects);
       state.payoutPot = null;
+      state.payoutEndsAt = 0;
       renderPot(state.view);
-    }, 3400);
+      updateStartButtons();
+    }, duration);
   }
 
   function renderRebuy(view, seat, betweenHands) {
@@ -2664,7 +2687,7 @@
 
   function nextHandWaitMs(view) {
     return view?.phase === protocol.PHASES.HAND_OVER
-      ? Math.max(0, (view.nextHandAllowedAt || 0) - Date.now()) : 0;
+      ? Math.max(0, Math.max(view.nextHandAllowedAt || 0, state.payoutEndsAt) - Date.now()) : 0;
   }
 
   function updateStartButtons() {
@@ -2676,7 +2699,7 @@
       (view?.seats || []).filter((seat) => seat && (seat.stack > 0 || seat.isAI)).length >= 2;
     for (const button of [el.btnStart, el.btnStartSidebar]) {
       if (!button) continue;
-      button.textContent = wait > 0 ? `看牌中 (${Math.ceil(wait / 1000)}s)` : view?.handId ? '下一局' : '开始一手';
+      button.textContent = wait > 0 ? `结算中 (${Math.ceil(wait / 1000)}s)` : view?.handId ? '下一局' : '开始一手';
       button.disabled = !canStart || wait > 0;
     }
     if (wait > 0 && state.mode === 'online' && amRoomHost(view)) {
@@ -3626,6 +3649,10 @@
   bindRaiseControls();
   bindAiSettings();
   el.btnCoachToggle.addEventListener('click', () => setCoachOpen(!state.coachOpen));
+  el.btnCoachClose.addEventListener('click', () => {
+    setCoachOpen(false);
+    el.btnCoachToggle.focus();
+  });
   el.btnAudioToggle.addEventListener('click', () => {
     window.HoldLabAudio?.toggleMute?.();
     updateAudioToggle();
