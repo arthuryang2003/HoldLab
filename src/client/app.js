@@ -245,6 +245,10 @@
     avatarPickerWrap: $('avatar-picker-wrap'),
     myAvatarSelect: $('my-avatar-select'),
     btnAudioToggle: $('btn-audio-toggle'),
+    btnHandRanks: $('btn-hand-ranks'),
+    btnHandRanksClose: $('btn-hand-ranks-close'),
+    handRanksModal: $('hand-ranks-modal'),
+    handRanksList: $('hand-ranks-list'),
     btnCoachToggle: $('btn-coach-toggle'),
     btnCoachClose: $('btn-coach-close'),
     coachPanel: $('coach-panel'),
@@ -597,6 +601,7 @@
   function showScreen(screen) {
     const isTable = screen === 'table';
     if (!isTable) {
+      if (el.handRanksModal.open) el.handRanksModal.close();
       closeGiftPicker();
       document.querySelectorAll('.gift-flight, .gift-impact').forEach((effect) => effect.remove());
     }
@@ -752,7 +757,7 @@
   }
 
   function stageBounds(element, stage) {
-    if (!element) return null;
+    if (!element || element.hidden) return null;
     const rect = element.getBoundingClientRect();
     if (!rect.width || !rect.height) return null;
     return {
@@ -1033,21 +1038,16 @@
     layoutTableBadges(slots, anchors, stage, area);
     if (!el.coachPanel.hidden) {
       const coachWidth = rightSeatBounds ? rightSeatBounds.left - actionEdge - edge : Infinity;
-      const liftCoach = coachWidth < 120 * stageScale;
-      const toggle = stageBounds(el.btnCoachToggle, stage);
-      const toggleClearance = toggle ? height - toggle.top + edge : actionEdge;
-      const coachBottom = liftCoach ? Math.max(toggleClearance, height - rightSeatBounds.top + edge) : toggleClearance;
-      if (rightSeatBounds && !liftCoach) {
+      if (rightSeatBounds) {
         el.coachPanel.style.setProperty('--coach-max-width', `${coachWidth}px`);
       } else {
         el.coachPanel.style.removeProperty('--coach-max-width');
       }
-      el.coachPanel.style.setProperty('--coach-bottom', `${coachBottom}px`);
       const coachRight = actionEdge + el.coachPanel.getBoundingClientRect().width;
-      const stageClearance = Math.max(0, height - coachBottom - edge);
+      const stageClearance = Math.max(0, height - actionEdge - edge);
       const available = seatBoxes.reduce((limit, box) => {
         if (!box || box.left >= coachRight + edge || box.right <= actionEdge) return limit;
-        return Math.min(limit, height - coachBottom - box.bottom - edge);
+        return Math.min(limit, height - actionEdge - box.bottom - edge);
       }, stageClearance);
       el.coachPanel.style.setProperty('--coach-clearance', `${Math.min(stageClearance, Math.max(48, available))}px`);
     }
@@ -2083,6 +2083,48 @@
     return list;
   }
 
+  function bindHandRanks() {
+    const examples = [
+      ['皇家同花顺', 'As Ks Qs Js Ts', '同花色的 A-K-Q-J-10，最大牌型'],
+      ['同花顺', '9h 8h 7h 6h 5h', '五张同花色且点数相连'],
+      ['四条', 'As Ah Ad Ac Ks', '四张相同点数加一张单牌'],
+      ['葫芦', 'Qs Qh Qd 9c 9s', '三条加一对'],
+      ['同花', 'Ad Jd 8d 5d 2d', '五张同一花色，点数不相连'],
+      ['顺子', 'Ts 9d 8c 7h 6s', '五张点数相连，花色不全相同'],
+      ['三条', 'Ks Kh Kd 8c 4s', '三张相同点数加两张单牌'],
+      ['两对', 'Js Jd 7h 7c As', '两组不同对子加一张单牌'],
+      ['一对', 'Th Tc As Kd 5s', '两张相同点数加三张单牌'],
+      ['高牌', 'As Qd 9c 6h 3s', '无以上组合，按最大单牌依次比大小']
+    ];
+    examples.forEach(([name, cards, description], index) => {
+      const row = createEl('li', 'hand-ranks-row');
+      const number = createEl('span', 'hand-ranks-number', index + 1);
+      const hand = createEl('div', 'hand-ranks-example');
+      for (const card of cards.split(' ')) {
+        const { rank, suitSymbol, color } = protocol.formatCard(card);
+        const mini = createEl('span', `hand-ranks-card ${color}`);
+        mini.append(createEl('span', '', rank), createEl('span', 'hand-ranks-suit', suitSymbol));
+        hand.appendChild(mini);
+      }
+      row.append(number, createEl('strong', 'hand-ranks-name', name), hand,
+        createEl('p', 'hand-ranks-description', description));
+      el.handRanksList.appendChild(row);
+    });
+
+    const modal = el.handRanksModal;
+    el.btnHandRanks.addEventListener('click', () => {
+      modal.showModal();
+      el.handRanksList.scrollTop = 0;
+    });
+    el.btnHandRanksClose.addEventListener('click', () => modal.close());
+    modal.addEventListener('click', (event) => {
+      if (event.target !== modal) return;
+      const { left, right, top, bottom } = modal.getBoundingClientRect();
+      if (event.clientX < left || event.clientX > right ||
+          event.clientY < top || event.clientY > bottom) modal.close();
+    });
+  }
+
   function coachActionFrequency(action) {
     const value = Number.parseFloat(action.freqPct ?? action.frequencyPct ?? action.pct);
     return Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : null;
@@ -2433,7 +2475,7 @@
   function renderCoachPanel(view) {
     const spotChanged = syncCoachSpot(view);
     const disabled = coachDisabled(view);
-    el.btnCoachToggle.hidden = disabled;
+    el.btnCoachToggle.hidden = disabled || state.coachOpen;
     if (disabled) {
       if (state.coachOpen) setCoachOpen(false);
       return;
@@ -2472,7 +2514,8 @@
   }
 
   function setCoachOpen(open) {
-    open = open && !coachDisabled(state.view);
+    const disabled = coachDisabled(state.view);
+    open = open && !disabled;
     state.coachOpen = open;
     if (open) {
       state.coachCardOpen = { ...DEFAULT_COACH_CARD_OPEN };
@@ -2482,9 +2525,7 @@
       state.postflopGtoPending = false;
       state.coachView = undefined;
     }
-    el.btnCoachToggle.textContent = open ? '策略推荐：开' : '策略推荐：关';
-    el.btnCoachToggle.classList.toggle('is-active', open);
-    el.btnCoachToggle.setAttribute('aria-pressed', String(open));
+    el.btnCoachToggle.hidden = disabled || open;
     setOverlayOpen(el.coachPanel, open);
     if (open) {
       renderCoachPanel(state.view);
@@ -3907,7 +3948,11 @@
   });
   bindRaiseControls();
   bindAiSettings();
-  el.btnCoachToggle.addEventListener('click', () => setCoachOpen(!state.coachOpen));
+  bindHandRanks();
+  el.btnCoachToggle.addEventListener('click', () => {
+    setCoachOpen(true);
+    if (state.coachOpen) el.btnCoachClose.focus();
+  });
   el.btnCoachClose.addEventListener('click', () => {
     setCoachOpen(false);
     el.btnCoachToggle.focus();
@@ -4051,7 +4096,7 @@
 
   window.addEventListener('keydown', (ev) => {
     if (ev.key !== 'Escape') return;
-    if (el.aiSettingsModal.open) return;
+    if (el.aiSettingsModal.open || el.handRanksModal.open) return;
     if (state.giftPicker) {
       closeGiftPicker(true);
     } else if (!el.leaveConfirmModal.hidden) {
