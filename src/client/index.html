@@ -225,6 +225,7 @@
         <button type="button" class="btn small ghost" id="btn-audio-toggle" aria-label="静音" aria-pressed="false">
           <span aria-hidden="true">🔊</span><span>音效</span>
         </button>
+        <button type="button" class="btn small ghost" id="btn-hand-ranks" aria-haspopup="dialog" aria-controls="hand-ranks-modal">牌力说明</button>
         <button type="button" class="btn small ghost" id="btn-toggle-sidebar" title="展开/收起房间信息与行动记录">牌局面板</button>
         <button type="button" class="btn small ghost" id="btn-leave">返回大厅</button>
       </header>
@@ -266,7 +267,7 @@
         <!-- 底部自己的座位 HUD -->
         <div id="my-seat" class="my-seat-layer"></div>
 
-        <button type="button" class="btn small ghost" id="btn-coach-toggle" aria-controls="coach-panel" aria-pressed="false">策略推荐：关</button>
+        <button type="button" class="btn small ghost" id="btn-coach-toggle" aria-controls="coach-panel">策略推荐</button>
         <aside id="coach-panel" class="coach-panel" aria-labelledby="coach-title" hidden>
           <div class="coach-header">
             <h2 id="coach-title">策略推荐</h2>
@@ -451,6 +452,16 @@
         <button type="submit" class="btn gold-btn" id="btn-ai-settings-save">保存</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="hand-ranks-modal" aria-labelledby="hand-ranks-title">
+    <div class="hand-ranks-content">
+      <header class="hand-ranks-head">
+        <h2 id="hand-ranks-title">德州扑克牌力说明</h2>
+        <button type="button" class="icon-close" id="btn-hand-ranks-close" aria-label="关闭牌力说明" autofocus>×</button>
+      </header>
+      <ol id="hand-ranks-list" class="hand-ranks-list" role="list" tabindex="0" aria-label="牌型从强到弱"></ol>
+    </div>
   </dialog>
 
   <div id="toast" class="toast" hidden></div>
