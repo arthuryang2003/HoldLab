@@ -41,7 +41,7 @@ const SEAT_ANGLE_TEMPLATES = {
   5: [Math.PI * 0.5, Math.PI * 0.88, -Math.PI * 0.78, -Math.PI * 0.22, Math.PI * 0.12],
   6: [Math.PI * 0.5, Math.PI * 0.82, Math.PI * 1.08, -Math.PI * 0.72, -Math.PI * 0.28, Math.PI * 0.18],
   7: [Math.PI * 0.5, Math.PI * 0.78, Math.PI * 1.0, -Math.PI * 0.76, -Math.PI * 0.24, 0.0, Math.PI * 0.22],
-  8: [Math.PI * 0.5, Math.PI * 0.74, Math.PI * 0.94, -Math.PI * 0.83, -Math.PI * 0.66, -Math.PI * 0.34, -Math.PI * 0.17, Math.PI * 0.26]
+  8: [Math.PI * 0.5, Math.PI * 0.74, Math.PI * 0.94, -Math.PI * 0.86, -Math.PI * 0.66, -Math.PI * 0.34, -Math.PI * 0.14, Math.PI * 0.26]
 };
 
 const TABLE_RX = 5.2;
@@ -686,12 +686,21 @@ function createPenthouseGlow() {
   };
 }
 
-// The source photo's shoreline varies across the frame. Join the meshes just
-// below the quay so the real embankment and the first few metres of water stay in the photo.
+// Join the meshes just below the photographed quay. The photo spans a shorter
+// arc than the window to keep the towers close to their source proportions.
 const BUND_VIEW = {
-  radius: 35, centerZ: 8, angleLimit: 1.20, photoAngle: 0.54,
-  waterY: -5.25, photoHeight: 9.65, shoreV: 1 - 609 / 756
+  radius: 35, centerZ: 8, angleLimit: 1.20, photoAngle: 0.47,
+  waterY: -8.25, photoHeight: 8.65, shoreV: 1 - 609 / 756
 };
+
+const WINDOW_WALL = { arcLimit: 1.02, span: 24, centerZ: -1.30, depth: 5.55, sill: 0.12, ceiling: 6.25 };
+
+function windowPoint(angle, y, inset = 0) {
+  return new THREE.Vector3(
+    (WINDOW_WALL.span - inset) * Math.sin(angle), y,
+    WINDOW_WALL.centerZ - (WINDOW_WALL.depth - inset) * Math.cos(angle)
+  );
+}
 
 const EXTERIOR_VERTEX = `
   varying vec2 surface;
@@ -716,7 +725,11 @@ const BUND_PHOTO_GLSL = `
   }
 
   vec3 bundPhoto(vec2 uv) {
-    float edge = smoothstep(0.0, 0.10, min(uv.x, 1.0 - uv.x));
+    // Ease the river banks into the side panes without duplicating the skyline.
+    float side = uv.x - 0.5;
+    float margin = max(abs(side) - 0.34, 0.0);
+    float edge = 1.0 - smoothstep(0.08, 0.34, margin);
+    uv.x = 0.5 + sign(side) * (min(abs(side), 0.34) + 0.16 * (1.0 - exp(-margin / 0.16)));
     vec3 photoColor = texture2D(photo, clamp(uv, vec2(0.0), vec2(1.0))).rgb;
     return mix(nightColor(uv.y), photoColor, edge * photoReady);
   }`;
@@ -797,7 +810,7 @@ function createHuangpuWater(city, uniforms) {
         vec3 photographedWater = bundPhoto(waterUV);
         vec3 reflection = bundPhoto(reflectedUV);
         vec3 water = vec3(0.003, 0.008, 0.018) + photographedWater * (0.42 + 0.42 * streak);
-        water += reflection * streak * (0.075 + 0.60 * fresnel);
+        water += reflection * streak * (0.13 + 0.60 * fresnel);
         vec3 quay = bundPhoto(vec2(waterUV.x, shoreV + 0.04));
         float warmth = max(0.0, quay.r - quay.b * 0.52);
         water += vec3(0.16, 0.073, 0.025) * warmth * pow(streak, 3.0) * exp(-9.0 * depth);
@@ -916,17 +929,16 @@ function createBundMist(city, time) {
 }
 
 function createBundGlass(room, time) {
-  // Follow the outside of the existing curtain wall, leaving its framing and tint intact.
+  const { arcLimit, span, depth, sill, ceiling } = WINDOW_WALL;
   const positions = [];
   const uvs = [];
   const indices = [];
   const segments = 96;
   for (let i = 0; i <= segments; i++) {
     const u = i / segments;
-    const angle = 1.02 * (2 * u - 1);
-    const x = 24.01 * Math.sin(angle);
-    const z = -1.30 - 7.47 * Math.cos(angle);
-    positions.push(x, 0.28, z, x, 6.25, z);
+    const angle = arcLimit * (2 * u - 1);
+    const { x, z } = windowPoint(angle, sill, -0.015);
+    positions.push(x, sill, z, x, ceiling, z);
     uvs.push(u, 0, u, 1);
     if (i === segments) continue;
     const j = 2 * i;
@@ -948,8 +960,8 @@ function createBundGlass(room, time) {
       varying vec2 surface;
       varying vec3 viewRay;
       void main() {
-        float angle = (surface.x * 2.0 - 1.0) * 1.02;
-        vec3 normal = normalize(vec3(sin(angle) / 24.01, 0.0, -cos(angle) / 7.47));
+        float angle = (surface.x * 2.0 - 1.0) * ${arcLimit.toFixed(2)};
+        vec3 normal = normalize(vec3(sin(angle) / ${span.toFixed(2)}, 0.0, -cos(angle) / ${depth.toFixed(2)}));
         vec3 reflected = reflect(normalize(viewRay), normal);
         float edge = pow(1.0 - abs(dot(normalize(viewRay), normal)), 3.0);
         float drift = sin(time * 0.15) * 0.018;
@@ -1140,14 +1152,10 @@ function createPenthouse(anisotropy) {
     map: glassSheen, transparent: true, opacity: 0.28, depthWrite: false, side: THREE.DoubleSide
   });
 
-  const arcLimit = 1.02;
+  const { arcLimit, span, depth, sill, ceiling: CEILING_Y } = WINDOW_WALL;
   const arcSamples = 96;
-  const CEILING_Y = 6.25;
   const SOFFIT_TOP_Y = 6.62;
-  const arcPoint = (angle, y, inset = 0) => new THREE.Vector3(
-    (24 - inset) * Math.sin(angle), y, -1.30 - (7.45 - inset) * Math.cos(angle)
-  );
-  const edge = (i, y, inset = 0) => arcPoint(arcLimit * (2 * i / arcSamples - 1), y, inset);
+  const edge = (i, y, inset = 0) => windowPoint(arcLimit * (2 * i / arcSamples - 1), y, inset);
   const buildArcRibbon = (y0, inset0, y1, inset1, material, renderOrder = 0) => {
     const vertices = [];
     const indices = [];
@@ -1192,16 +1200,15 @@ function createPenthouse(anisotropy) {
   carpet.receiveShadow = true;
 
   // Indoor low walnut baseboard / window sill & concealed floor-wash LED strip
-  buildArcRibbon(0.0, 0.035, 0.28, 0.035, walnutWall);
-  buildArcRibbon(0.28, 0.035, 0.28, 0.34, stone);
-  buildArcRibbon(0.0, 0.34, 0.28, 0.34, walnutWall);
+  buildArcRibbon(0.0, 0.035, sill, 0.035, walnutWall);
+  buildArcRibbon(sill, 0.035, sill, 0.34, stone);
+  buildArcRibbon(0.0, 0.34, sill, 0.34, walnutWall);
   for (const [y, inset, radius, material] of [
     [0.035, 0.345, 0.024, gold],
-    [0.285, 0.335, 0.028, gold],
-    [0.285, 0.04, 0.022, gold],
+    [sill + 0.005, 0.335, 0.028, gold],
+    [sill + 0.005, 0.04, 0.022, gold],
     [0.012, 0.44, 0.018, warm],
-    // Upper window frame transom & ceiling cornice rails
-    [5.20, 0.045, 0.024, gold],
+    // Ceiling cornice rails
     [CEILING_Y, 0.045, 0.045, gold],
     [CEILING_Y + 0.06, 0.28, 0.022, goldEdge],
     // Recessed warm-gold ceiling cove LED strip (safely above camera sightlines)
@@ -1214,7 +1221,7 @@ function createPenthouse(anisotropy) {
   }
 
   // Full-height enclosed curved panoramic glass curtain wall (floor sill to ceiling)
-  buildArcRibbon(0.28, 0.035, CEILING_Y, 0.035, glass, 2);
+  buildArcRibbon(sill, 0.035, CEILING_Y, 0.035, glass, 2);
 
   // Curved indoor dark-walnut ceiling bulkhead & recessed cove soffit
   buildArcRibbon(CEILING_Y, 0.02, CEILING_Y + 0.85, 0.02, ceilingWalnut);
@@ -1227,18 +1234,18 @@ function createPenthouse(anisotropy) {
 
   // Enclosed side wing walls at both ends of the curved glass curtain wall
   for (const side of [-1, 1]) {
-    const endPt = arcPoint(side * arcLimit, 0, 0.035);
+    const endPt = windowPoint(side * arcLimit, 0, 0.035);
     box(room, walnutWall, endPt.x + side * 0.45, CEILING_Y / 2, endPt.z + 7.5, 0.9, CEILING_Y + 0.9, 15.2);
     box(room, gold, endPt.x + side * 0.01, 0.14, endPt.z + 7.5, 0.06, 0.28, 15.0);
     box(room, coveWarm, endPt.x + side * 0.02, CEILING_Y - 0.06, endPt.z + 7.5, 0.05, 0.06, 14.8);
   }
 
   // Sleek champagne-gold vertical curtain-wall mullions (symmetric, wide center bay clear of dealer)
-  const mullionAngles = [-1.02, -0.88, -0.73, -0.58, -0.43, -0.29, -0.15, 0.15, 0.29, 0.43, 0.58, 0.73, 0.88, 1.02];
+  const mullionAngles = [-arcLimit, -0.84, -0.66, -0.47, -0.23, 0.23, 0.47, 0.66, 0.84, arcLimit];
   for (const angle of mullionAngles) {
-    const post = arcPoint(angle, (0.28 + CEILING_Y) / 2, 0.045);
-    const upright = box(room, gold, post.x, post.y, post.z, 0.062, CEILING_Y - 0.28, 0.11);
-    upright.rotation.y = -Math.atan2(7.45 * Math.sin(angle), 24 * Math.cos(angle));
+    const post = windowPoint(angle, (sill + CEILING_Y) / 2, 0.045);
+    const upright = box(room, gold, post.x, post.y, post.z, 0.047, CEILING_Y - sill, 0.087);
+    upright.rotation.y = -Math.atan2(depth * Math.sin(angle), span * Math.cos(angle));
   }
 
   // Subtle recessed floor uplights & upper cove glow sprites along the curved window perimeter
@@ -1246,12 +1253,12 @@ function createPenthouse(anisotropy) {
   const lampLens = new THREE.CylinderGeometry(0.075, 0.075, 0.014, 16);
   for (let i = 0; i <= 18; i++) {
     const angle = arcLimit * (2 * i / 18 - 1);
-    const lamp = arcPoint(angle, 0.014, 0.68);
+    const lamp = windowPoint(angle, 0.014, 0.68);
     placeMesh(room, lampBezel, gold, lamp.x, 0.001, lamp.z);
     placeMesh(room, lampLens, warm, lamp.x, lamp.y, lamp.z);
     addGlow(room, lamp.x, 0.04, lamp.z, 0.34, 0xffb970, 0.22);
     if (i % 2 === 0) {
-      const covePt = arcPoint(angle, SOFFIT_TOP_Y - 0.08, 1.92);
+      const covePt = windowPoint(angle, SOFFIT_TOP_Y - 0.08, 1.92);
       addGlow(room, covePt.x, covePt.y, covePt.z, 1.85, 0xffcc88, 0.24);
     }
   }
@@ -1271,7 +1278,7 @@ function createPenthouse(anisotropy) {
   shaftVertices.needsUpdate = true;
   shaft.computeVertexNormals();
   for (const side of [-1, 1]) {
-    const { x, z } = arcPoint(side * 0.48, 0, 0.90);
+    const { x, z } = windowPoint(side * 0.58, 0, 0.90);
     box(room, trim, x, 0.12, z, 1.13, 0.24, 1.13);
     box(room, stone, x, 0.29, z, 0.94, 0.17, 0.94);
     placeMesh(room, shaft, stone, x, 3.14, z);
@@ -1294,7 +1301,7 @@ function createPenthouse(anisotropy) {
     addGlow(room, x, 2.66, lampZ + 0.18, 1.38, 0xffba70, 0.44);
 
     // Far left/right side-wall luxury decorative sconces
-    const farPt = arcPoint(side * 0.86, 0, 0.82);
+    const farPt = windowPoint(side * 0.86, 0, 0.82);
     box(room, walnutWall, farPt.x, 3.12, farPt.z, 0.42, CEILING_Y, 0.42);
     const farLampZ = farPt.z + 0.46;
     beam(room, gold, new THREE.Vector3(farPt.x, 2.48, farPt.z + 0.20), new THREE.Vector3(farPt.x, 2.60, farLampZ), 0.036);
@@ -1326,11 +1333,11 @@ function createPenthouse(anisotropy) {
   }
 
   // Concealed warm indoor fill lighting (zero hanging meshes in the camera-to-dealer sightline)
-  const overheadWarm = new THREE.PointLight(0xffcb8c, 68, 24, 1.7);
+  const overheadWarm = new THREE.PointLight(0xffdbad, 54, 24, 1.7);
   overheadWarm.position.set(0, 7.6, -1.2);
   room.add(overheadWarm);
   for (const side of [-1, 1]) {
-    const wingLight = new THREE.PointLight(0xffbe78, 38, 18, 1.8);
+    const wingLight = new THREE.PointLight(0xffd2a1, 29, 18, 1.8);
     wingLight.position.set(side * 8.2, 5.1, -3.2);
     room.add(wingLight);
   }
@@ -1555,8 +1562,8 @@ function characterMat(color, roughness, options = {}) {
     shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', [
       'float portraitKey = smoothstep(-0.28, 0.84, dot(normal, vec3(-0.42, 0.56, 0.71)));',
       'float portraitRim = pow(1.0 - saturate(dot(normal, normalize(vViewPosition))), 2.8);',
-      'outgoingLight += diffuseColor.rgb * (vec3(0.16, 0.10, 0.065) * portraitKey',
-      '  + vec3(0.13, 0.21, 0.32) * portraitRim);',
+      'outgoingLight += diffuseColor.rgb * (vec3(0.10, 0.075, 0.055) * portraitKey',
+      '  + vec3(0.08, 0.12, 0.18) * portraitRim);',
       '#include <opaque_fragment>'
     ].join('\n'));
   };
@@ -1893,6 +1900,10 @@ function createAnimalAvatar(type, assets) {
   const bodyPivot = model.body.clone();
   reactionPivot.add(bodyPivot);
   const headGroup = bodyPivot.getObjectByName('head');
+  const headMeshes = [];
+  headGroup.traverse(node => {
+    if (node.isMesh) headMeshes.push(node);
+  });
   const ears = headGroup.children.filter(node => node.name === 'ear');
   const arms = bodyPivot.children.filter(node => node.name === 'arm');
   const haloMat = unlit(0xffd479, { transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
@@ -1901,7 +1912,7 @@ function createAnimalAvatar(type, assets) {
   halo.rotation.x = -Math.PI / 2;
   halo.visible = false;
   return {
-    type, root, reactionPivot, bodyPivot, headGroup, ears, arms, faces: model.faces,
+    type, root, reactionPivot, bodyPivot, headGroup, headMeshes, ears, arms, faces: model.faces,
     face: headGroup.getObjectByName('face'), chest: bodyPivot.getObjectByName('chest'),
     tail: bodyPivot.getObjectByName('tail'), halo, haloMat
   };
@@ -2381,13 +2392,16 @@ function seatAngleToPos(angle) {
 }
 
 function fitCamera(camera, aspect) {
-  const pitch = THREE.MathUtils.degToRad(33.5);
+  // Use the extra width for the room instead of moving closer to the table.
+  const wide = THREE.MathUtils.smoothstep(aspect, 1.5, 2.02);
+  camera.fov = THREE.MathUtils.lerp(54, 48.5, wide);
+  const pitch = THREE.MathUtils.degToRad(THREE.MathUtils.lerp(37, 41, wide));
   const sin = Math.sin(pitch);
   const cos = Math.cos(pitch);
   const halfFov = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
   const upperSlope = 0.84 * halfFov;
   const lowerSlope = 0.94 * halfFov;
-  let distance = 11.4;
+  let distance = THREE.MathUtils.lerp(11.4, 13.5, wide);
   let upperExtent = -Infinity;
   let lowerExtent = Infinity;
   function include(x, y, z) {
@@ -2419,7 +2433,8 @@ function fitCamera(camera, aspect) {
 
   const up = cos * headY - sin * headZ;
   const depth = sin * headY + cos * headZ;
-  const shift = THREE.MathUtils.clamp(up - 0.52 * halfFov * (distance - depth),
+  const dealerFraming = THREE.MathUtils.lerp(0.52, 0.43, wide);
+  const shift = THREE.MathUtils.clamp(up - dealerFraming * halfFov * (distance - depth),
     upperExtent - upperSlope * distance, lowerExtent + lowerSlope * distance);
   camera.aspect = aspect;
   camera.position.set(0, sin * distance + cos * shift, cos * distance - sin * shift);
@@ -3830,7 +3845,7 @@ function createSceneController() {
     renderer = testRenderer;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.12;
+    renderer.toneMappingExposure = 0.98;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -3844,16 +3859,16 @@ function createSceneController() {
     scene = new THREE.Scene();
     scene.background = new THREE.Color(0x0a101d);
     scene.environment = createRoomReflections();
-    scene.environmentIntensity = 0.65;
+    scene.environmentIntensity = 0.55;
     const w = Math.max(container.clientWidth || 960, 1);
     const h = Math.max(container.clientHeight || 540, 1);
     camera = new THREE.PerspectiveCamera(54, w / h, 0.1, 180);
     fitCamera(camera, w / h);
     renderer.setSize(w, h, false);
 
-    const hemi = new THREE.HemisphereLight(0xffecda, 0x57404e, 1.6);
+    const hemi = new THREE.HemisphereLight(0xfff0df, 0x57404e, 1.3);
     scene.add(hemi);
-    const keyLight = new THREE.DirectionalLight(0xffebcb, 2.1);
+    const keyLight = new THREE.DirectionalLight(0xffefd9, 1.58);
     keyLight.position.set(-4.5, 8.5, 6);
     keyLight.castShadow = true;
     keyLight.shadow.mapSize.set(2048, 2048);
@@ -3864,11 +3879,11 @@ function createSceneController() {
     keyLight.shadow.normalBias = 0.022;
     scene.add(keyLight);
 
-    const dealerFill = new THREE.SpotLight(0xffdabe, 53, 12, 0.49, 0.76, 2);
+    const dealerFill = new THREE.SpotLight(0xffe5cd, 36, 12, 0.56, 0.76, 2);
     dealerFill.position.set(1.6, 3.8, DEALER_POS.z + 4.25);
     dealerFill.target.position.set(0, 1.83, DEALER_POS.z);
     scene.add(dealerFill, dealerFill.target);
-    const blueRim = new THREE.DirectionalLight(0x809dff, 1.0);
+    const blueRim = new THREE.DirectionalLight(0xa6baff, 0.72);
     blueRim.position.set(3, 4, -8);
     scene.add(blueRim);
 
@@ -4275,9 +4290,13 @@ function createSceneController() {
     const size = projectionSize();
     if (!size) return null;
 
+    const viewProjection = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    const meshProjection = new THREE.Matrix4();
+    const vertex = new THREE.Vector3();
     const seats = {};
     for (const [seatIndex, angle] of seatAngles) {
-      if (!seatRecords.has(seatIndex)) {
+      const rec = seatRecords.get(seatIndex);
+      if (!rec) {
         const chair = seatChairs.get(seatIndex);
         const center = chair.localToWorld(characterAssets.chairCenter.clone());
         const { x, y } = projectToContainer(center, size);
@@ -4294,6 +4313,25 @@ function createSceneController() {
       headPos.y = 2.82;
       const headPt = projectToContainer(headPos, size);
 
+      // Project the animated head meshes so ears and fins are included at every chair angle.
+      const { headGroup, headMeshes } = rec.avatarObj;
+      headGroup.updateWorldMatrix(true, true);
+      let headLeft = Infinity;
+      let headRight = -Infinity;
+      let headTop = -Infinity;
+      for (const mesh of headMeshes) {
+        meshProjection.multiplyMatrices(viewProjection, mesh.matrixWorld);
+        const positions = mesh.geometry.attributes.position;
+        for (let index = 0; index < positions.count; index += 1) {
+          vertex.fromBufferAttribute(positions, index).applyMatrix4(meshProjection);
+          headLeft = Math.min(headLeft, vertex.x);
+          headRight = Math.max(headRight, vertex.x);
+          headTop = Math.max(headTop, vertex.y);
+        }
+      }
+      const nameX = (1 + (headLeft + headRight) / 2) * size.width / 2;
+      const nameY = (1 - headTop) * size.height / 2;
+
       const betPos = seatAngleToBetPos(angle);
       betPos.y = TABLE_TOP_Y + 0.16;
       const betPt = projectToContainer(betPos, size);
@@ -4304,6 +4342,8 @@ function createSceneController() {
         visible: basePt.visible,
         headX: headPt.x,
         headY: headPt.y,
+        nameX,
+        nameY,
         betX: betPt.x,
         betY: betPt.y,
         betVisible: betPt.visible

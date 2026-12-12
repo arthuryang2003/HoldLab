@@ -461,7 +461,7 @@
 
   function displayVersion(value) {
     const version = typeof value === 'string' ? value.trim() : '';
-    return version ? `v${version.replace(/^v/i, '')}` : 'v0.25.0';
+    return version ? `v${version.replace(/^v/i, '')}` : 'v0.33.2';
   }
 
   function bindUpdateControls() {
@@ -863,68 +863,39 @@
   }
 
   function layoutRevealedCards(slots, seatBoxes, stage, area, scale) {
-    const reveals = slots.map((slot, index) => ({
-      slot, seat: seatBoxes[index], cards: slot.querySelector('.showdown-head-cards')
-    })).filter(({ seat, cards }) => seat && cards);
-    if (!reveals.length) return [];
-
-    const edge = 8;
-    const gap = edge * scale;
-    const obstacles = [...seatBoxes, ...[el.showdownBanner, el.pot, el.actionBar, el.btnCoachToggle,
+    if (!el.opponents.querySelector('.showdown-head-cards')) return [];
+    const gap = 8 * scale;
+    const obstacles = [el.phaseLabel.parentElement, el.showdownBanner, el.pot, el.actionBar, el.btnCoachToggle,
       el.waitingCta, el.rebuyCta, el.mySeat.querySelector('.my-cards-col'), el.mySeat.querySelector('.my-plaque'),
       ...(el.stageWrap.classList.contains('webgl-active') ? [] : [el.board])]
-      .map((element) => stageBounds(element, stage))].filter(Boolean);
+      .map(element => stageBounds(element, stage)).filter(Boolean);
+    const groups = slots.map((slot, index) => ({
+      slot, seat: seatBoxes[index],
+      cards: slot.querySelector('.showdown-head-cards')?.getBoundingClientRect()
+    })).filter(({ slot, seat }) => {
+      if (!slot.classList.contains('seat-empty')) return seat;
+      if (seat) obstacles.push(seat);
+      return false;
+    }).sort((a, b) => a.seat.top - b.seat.top);
 
-    return reveals.map(({ slot, seat, cards }) => {
-      const { width, height } = cards.getBoundingClientRect();
+    // Keep each plaque at its head anchor until the space above it runs out.
+    const reveals = [];
+    for (const { slot, seat, cards } of groups) {
       const center = (seat.left + seat.right) / 2;
-      const clampX = (x) => clampCenter(x, width, edge, area.width - edge);
-      const clampY = (y) => clampCenter(y + height / 2, height, area.top, area.bottom) - height / 2;
-      const boxAt = (x, y) => ({ left: x - width / 2, right: x + width / 2, top: y, bottom: y + height });
-      const overlap = (box) => obstacles.reduce((sum, other) => sum +
-        Math.max(0, Math.min(box.right, other.right + 2) - Math.max(box.left, other.left - 2)) *
-        Math.max(0, Math.min(box.bottom, other.bottom + 2) - Math.max(box.top, other.top - 2)), 0);
-      const x = clampX(center);
-      const above = seat.top - gap - height;
-      const below = seat.bottom + gap;
-      const cost = (y) => overlap(boxAt(x, y)) + Math.abs(y - clampY(y)) * width;
-      const aboveCost = cost(above);
-      const useBelow = aboveCost > 0 && cost(below) <= aboveCost;
-      const y = useBelow ? below : above;
-      let best = boxAt(x, clampY(y));
-      let bestOverlap = overlap(best);
-
-      // In a crowded seat, try clearing the edges of nearby HUD elements on the chosen side.
-      if (bestOverlap > 0) {
-        const xs = [x];
-        const ys = [best.top];
-        for (const box of obstacles) {
-          xs.push(box.left - width / 2 - 3, box.right + width / 2 + 3);
-          ys.push(box.top - height - 3, box.bottom + 3);
-        }
-        let distance = (best.top - y) ** 2;
-        for (const rawX of xs) {
-          const candidateX = clampX(rawX);
-          for (const rawY of ys) {
-            const candidateY = clampY(rawY);
-            if (useBelow ? candidateY < seat.bottom : candidateY + height > seat.top) continue;
-            const candidate = boxAt(candidateX, candidateY);
-            const candidateOverlap = overlap(candidate);
-            const candidateDistance = (candidateX - x) ** 2 + (candidateY - y) ** 2;
-            if (candidateOverlap > bestOverlap || (candidateOverlap === bestOverlap && candidateDistance >= distance)) continue;
-            best = candidate;
-            bestOverlap = candidateOverlap;
-            distance = candidateDistance;
-          }
-        }
+      const cardBottom = seat.top - 5 * scale;
+      const pair = cards && { left: center - cards.width / 2, right: center + cards.width / 2,
+        top: cardBottom - cards.height, bottom: cardBottom };
+      const parts = pair ? [seat, pair] : [seat];
+      const shift = logic.revealShift(parts, obstacles, area.bottom, gap);
+      for (const part of parts) {
+        part.top += shift;
+        part.bottom += shift;
+        obstacles.push(part);
       }
-
-      slot.classList.toggle('is-cards-below', useBelow);
-      cards.style.setProperty('--revealed-x', `${((best.left + best.right) / 2 - center) / scale}px`);
-      cards.style.setProperty('--revealed-y', `${(best.top - y) / scale}px`);
-      obstacles.push(best);
-      return best;
-    });
+      slot.style.setProperty('--seat-y', seat.top + 'px');
+      if (pair) reveals.push(pair);
+    }
+    return reveals;
   }
 
   function layoutStageActions(width, height, actionEdge, rightSeatBounds, handBounds, stageScale) {
@@ -1085,6 +1056,9 @@
         slot.style.setProperty('--seat-x', `${x}px`);
         slot.style.setProperty('--seat-y', `${y}px`);
         return stageBounds(slot, stage);
+      }
+      if (Number.isFinite(anchor?.nameX) && Number.isFinite(anchor?.nameY)) {
+        return placeOpponentAtAnchor(slot, anchor.nameX, anchor.nameY - rect.height - 6, area, rect);
       }
       const useHeadAnchor = visibleAnchor(anchor) &&
         Number.isFinite(anchor.headX) && Number.isFinite(anchor.headY);
@@ -1438,7 +1412,7 @@
     container.appendChild(badge);
   }
 
-  function renderSeatCard(seat, view, isMe, bestFive) {
+  function renderSeatCard(seat, view, isMe, bestFive, leadingEquity) {
     const handOver = view?.phase === protocol.PHASES.HAND_OVER;
     const shownCards = handOver && seat.shownCards;
     const showFoldBadge = isMe && seat.folded && seat.holeCards?.length;
@@ -1458,24 +1432,30 @@
     }
 
     const nameLine = createEl('div', 'seat-name-line');
-    nameLine.appendChild(createEl('span', 'seat-name', seat.nickname || `座位 ${seat.seatIndex + 1}`));
-    const rebuyBadge = seat.rebuyCount > 0
-      ? createEl('span', 'seat-rebuy-badge', `买入×${seat.rebuyCount + 1}`) : null;
-    if (rebuyBadge) {
-      rebuyBadge.title = `累计买入 ${seat.totalBuyIn}`;
-      if (isMe) nameLine.appendChild(rebuyBadge);
-    }
+    const name = createEl('span', 'seat-name', seat.nickname || `座位 ${seat.seatIndex + 1}`);
+    name.title = name.textContent;
+    nameLine.appendChild(name);
+    const rebuyBadge = createEl('span', 'seat-rebuy-badge', `买入×${(seat.rebuyCount ?? 0) + 1}`);
+    if (Number.isFinite(seat.totalBuyIn)) rebuyBadge.title = `累计买入 ${seat.totalBuyIn}`;
+    const portrait = createEl('div', 'seat-portrait');
     if (seat.isButton) {
-      const dealer = createEl('span', isMe ? 'tag button' : 'dealer-dot', '庄');
+      const dealer = createEl('span', 'dealer-dot', '庄');
       dealer.setAttribute('aria-label', '庄家');
-      nameLine.appendChild(dealer);
+      portrait.appendChild(dealer);
     }
 
     const topRow = createEl('div', 'seat-top-row');
-    const stack = createEl('span', 'seat-stack', isMe ? `🪙 ${seat.stack}` : String(seat.stack));
+    const stack = createEl('span', 'seat-stack', String(seat.stack));
+    stack.classList.toggle('long-stack', stack.textContent.length >= 5);
+    const infoCol = createEl('div', 'seat-identity');
+    const stackLine = createEl('div', 'seat-stack-line');
+    stackLine.append(stack, rebuyBadge);
+    infoCol.append(nameLine, stackLine);
+    topRow.append(portrait, infoCol);
     const statusTag = seatStatusTagInfo(seat, view);
     const statusBadge = statusTag ? createEl('span', `seat-status-tag kind-${statusTag.kind}`, statusTag.text) : null;
 
+    if (statusBadge && !showFoldBadge) nameLine.appendChild(statusBadge);
     if (isMe) {
       const av = avatarInfo(seat.avatar, seat.seatIndex);
       const avCircle = createEl('div', 'avatar-circle', av.emoji);
@@ -1484,12 +1464,7 @@
         const difficulty = difficultyLabel(seat.aiDifficulty);
         nameLine.appendChild(createEl('span', 'tag ai', difficulty ? `${difficulty}AI` : 'AI'));
       }
-      const infoCol = createEl('div', 'seat-identity');
-      const stackLine = createEl('div', 'seat-stack-line');
-      stackLine.appendChild(stack);
-      if (!showFoldBadge && statusBadge) stackLine.appendChild(statusBadge);
-      infoCol.append(nameLine, stackLine);
-      topRow.append(avCircle, infoCol);
+      portrait.prepend(avCircle);
 
       const plaque = createEl('div', 'seat-identity my-plaque');
       plaque.title = '点击查看自身牌局数据';
@@ -1505,11 +1480,15 @@
       });
       const metaRow = createEl('div', 'seat-meta-row');
       for (const tag of logic.describeSeatTags(seat)) {
-        if (tag.kind === 'online') continue;
+        if (['online', 'allin', 'folded'].includes(tag.kind)) continue;
         metaRow.appendChild(createEl('span', `tag ${tag.kind}`, tag.kind === 'offline' ? '离线' : tag.text));
       }
       plaque.appendChild(topRow);
-      if (metaRow.childNodes.length) plaque.appendChild(metaRow);
+      if (metaRow.childElementCount) {
+        if (!statusBadge && metaRow.childElementCount === 1) nameLine.appendChild(metaRow.firstElementChild);
+        else portrait.appendChild(metaRow);
+      }
+      renderEquityBadge(plaque, seat, view, leadingEquity);
       renderSeatCountdown(plaque, seat, view);
       card.appendChild(plaque);
     } else {
@@ -1525,26 +1504,31 @@
           openGiftPicker(seat.seatIndex, avatar);
         });
       }
-      const infoCol = createEl('div', 'seat-identity');
-      if (statusBadge) nameLine.appendChild(statusBadge);
-      const stackLine = createEl('div', 'seat-stack-line');
+      portrait.prepend(avatar);
       const key = playerTagKey(seat);
       const saved = state.playerTags[key];
       const tagDef = saved && saved.tagId ? PLAYER_TAG_MAP.get(saved.tagId) : null;
       const tagBtn = createEl(
         'button',
         tagDef ? `player-tag-btn has-tag ptag-${tagDef.id}` : 'player-tag-btn',
-        tagDef ? tagDef.label : '+ 标签'
+        tagDef ? tagDef.label : '标签'
       );
       tagBtn.type = 'button';
       tagBtn.addEventListener('click', (ev) => {
         ev.stopPropagation();
         openTagModal(seat.seatIndex);
       });
-      stackLine.append(stack, tagBtn);
-      if (seat.connected === false) stackLine.appendChild(createEl('span', 'seat-offline', '离线'));
-      if (rebuyBadge) stackLine.appendChild(rebuyBadge);
-      renderSeatCountdown(stackLine, seat, view);
+      const metaRow = createEl('div', 'seat-meta-row');
+      if (seat.connected === false) metaRow.appendChild(createEl('span', 'seat-offline', '离线'));
+      if (tagDef) metaRow.appendChild(tagBtn);
+      else if (!statusBadge && !canManageSeats(view)) nameLine.appendChild(tagBtn);
+      else {
+        tagBtn.textContent = '+';
+        tagBtn.setAttribute('aria-label', '添加玩家标签');
+        tagBtn.title = '添加玩家标签';
+        portrait.appendChild(tagBtn);
+      }
+
       if (seat.isAI && canManageSeats(view)) {
         const remove = createEl('button', 'seat-remove-ai', '×');
         remove.type = 'button';
@@ -1556,9 +1540,10 @@
         });
         nameLine.appendChild(remove);
       }
-      infoCol.append(nameLine, stackLine);
-      topRow.append(avatar, infoCol);
       card.appendChild(topRow);
+      if (metaRow.childElementCount) card.appendChild(metaRow);
+      renderSeatCountdown(card, seat, view);
+      renderEquityBadge(card, seat, view, leadingEquity);
     }
 
     // Cards wrap
@@ -1609,7 +1594,6 @@
       for (const c of holeCards) {
         faceCards.appendChild(renderCard(c, false, bestFive?.has(c)));
       }
-      if (shownCards) faceCards.appendChild(createEl('span', 'card-status', '亮牌'));
       headCards.appendChild(faceCards);
       if (revealedStrength) {
         headCards.appendChild(createEl('div', 'revealed-hand-strength', revealedStrength));
@@ -1677,8 +1661,6 @@
   function renderTableBadges(view) {
     clearChildren(el.tableBadges);
     if (!view?.seats || betweenHands(view)) return;
-    const leadingEquity = Math.max(...Object.values(view.allInEquities || {})
-      .map((entry) => entry?.equityPct).filter(Number.isFinite));
     for (const seat of view.seats) {
       if (!seat) continue;
       if (seat.streetBet > 0) {
@@ -1686,13 +1668,6 @@
         badge.dataset.seatIndex = seat.seatIndex;
         el.tableBadges.appendChild(badge);
       }
-      const callouts = createEl('div', 'table-action-badge seat-callouts');
-      callouts.dataset.seatIndex = seat.seatIndex;
-      if (seat.seatIndex !== view.viewerSeat && seat.allIn && !seat.folded) {
-        callouts.appendChild(createEl('span', 'seat-status-tag kind-allin', '全下'));
-      }
-      renderEquityBadge(callouts, seat, view, leadingEquity);
-      if (callouts.childElementCount) el.tableBadges.appendChild(callouts);
     }
   }
 
@@ -3129,6 +3104,8 @@
         (!canManageSeats(view) || view.seats[state.addAiSeatIndex] !== null)) closeAddAiModal();
 
     state.seatCountdown = null;
+    const leadingEquity = Math.max(...Object.values(view?.allInEquities || {})
+      .map((entry) => entry?.equityPct).filter(Number.isFinite));
     clearChildren(el.opponents);
     const count = view ? (view.config?.maxSeats || view.seats?.length || 2) : 0;
     for (let seatIndex = 0; seatIndex < count; seatIndex++) {
@@ -3136,7 +3113,7 @@
       const seat = view.seats?.[seatIndex];
       const slot = createEl('div', seat ? 'opponent-slot' : 'opponent-slot seat-empty');
       slot.dataset.seatIndex = seatIndex;
-      const content = seat ? renderSeatCard(seat, view, false, winningCardsBySeat.get(seatIndex))
+      const content = seat ? renderSeatCard(seat, view, false, winningCardsBySeat.get(seatIndex), leadingEquity)
         : renderEmptySeat(view, seatIndex, choosingSeat);
       if (content) slot.appendChild(content);
       const revealedCards = content?.querySelector('.showdown-head-cards');
@@ -3146,7 +3123,7 @@
 
     clearChildren(el.mySeat);
     if (derived.me) {
-      el.mySeat.appendChild(renderSeatCard(derived.me, view, true, winningCardsBySeat.get(view.viewerSeat)));
+      el.mySeat.appendChild(renderSeatCard(derived.me, view, true, winningCardsBySeat.get(view.viewerSeat), leadingEquity));
     }
     if (state.giftPicker && !state.giftPicker.anchor.isConnected) closeGiftPicker();
 

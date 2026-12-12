@@ -406,7 +406,26 @@
     return presets[n] || [];
   }
 
+  // A card pair and its wider plaque have different horizontal footprints.
+  // Each collision excludes an interval of downward shifts for the whole group.
+  function revealShift(parts, obstacles, bottom, gap) {
+    let shift = Math.max(0, 8 - Math.min(...parts.map(p => p.top)));
+    const limit = Math.max(0, bottom - Math.max(...parts.map(p => p.bottom)));
+    const blocked = [];
+    for (const part of parts) {
+      for (const box of obstacles) {
+        if (part.left >= box.right + 3 || part.right <= box.left - 3) continue;
+        blocked.push([box.top - gap - part.bottom, box.bottom + gap - part.top]);
+      }
+    }
+    for (const [start, end] of blocked.sort((a, b) => a[0] - b[0])) {
+      if (shift > start && shift < end) shift = end;
+    }
+    return Math.min(shift, limit);
+  }
+
   return {
+    revealShift,
     parseJoinInput,
     buildReconnectCode,
     formatPotOddsText,

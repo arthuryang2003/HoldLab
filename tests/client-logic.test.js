@@ -199,3 +199,19 @@ test('waiting phase turn text', () => {
   assert.equal(L.turnText(v), '等待房主开始一手');
   assert.equal(protocol.PHASE_LABELS.waiting, '等待开局');
 });
+
+test('show cards stay above the original plaque when a header clears the narrower cards', () => {
+  const plaque = { left: 10, right: 140, top: 70, bottom: 130 };
+  const cards = { left: 35, right: 115, top: 15, bottom: 65 };
+  const header = { left: 122, right: 230, top: 8, bottom: 42 };
+  assert.equal(L.revealShift([plaque, cards], [header], 600, 8), 0);
+  assert.equal(L.revealShift([plaque, { ...cards, top: -10 }], [], 600, 8), 18);
+});
+
+test('show cards move down only far enough to clear adjacent cards and plaque', () => {
+  const plaque = { left: 10, right: 140, top: 200, bottom: 260 };
+  const cards = { left: 35, right: 115, top: 145, bottom: 195 };
+  const neighbour = [{ left: 100, right: 200, top: 160, bottom: 200 },
+    { left: 100, right: 200, top: 100, bottom: 155 }];
+  assert.equal(L.revealShift([plaque, cards], neighbour, 600, 8), 63);
+});

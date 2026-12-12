@@ -941,7 +941,7 @@ input[type="range"] {
 }
 
 .opponent-slot .seat-card.is-opponent {
-  width: max-content;
+  width: 148px;
   gap: 0;
   padding: 5px 8px;
   border-radius: 11px;
@@ -959,7 +959,6 @@ input[type="range"] {
 }
 
 .is-opponent .seat-name {
-  max-width: 13ch;
   font-size: 13.5px;
   line-height: 1.35;
 }
@@ -972,6 +971,7 @@ input[type="range"] {
   letter-spacing: 0;
 }
 
+.my-plaque .seat-stack,
 .is-opponent .seat-stack {
   display: inline-flex;
   align-items: center;
@@ -987,7 +987,7 @@ input[type="range"] {
 }
 
 .is-opponent .player-tag-btn {
-  padding: 0 5px;
+  padding: 0 3px;
   min-height: 18px;
   border-width: 1px;
 }
@@ -1128,15 +1128,12 @@ button.seat-avatar:hover,
 }
 
 .seat-rebuy-badge {
-  flex: 0 0 auto;
-  padding-inline: 5px;
-  border: 1px solid var(--gold-border);
-  border-radius: var(--radius-pill);
-  color: var(--gold-bright);
-  background: var(--gold-soft);
-  font-size: 10px;
-  font-weight: 700;
+  flex: none;
+  color: #c4cad4;
+  font-size: 10.5px;
+  font-weight: 600;
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .seat-stack-line {
@@ -1342,23 +1339,6 @@ button.seat-avatar:hover,
   backdrop-filter: blur(4px);
 }
 
-.table-action-badge.seat-callouts {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  box-shadow: none;
-  backdrop-filter: none;
-}
-
-.seat-callouts :is(.seat-status-tag, .seat-equity-badge) {
-  margin: 0;
-  padding: 2px 6px;
-  font-size: 11px;
-}
-
 .seat-status-tag {
   flex: 0 0 auto;
   padding: 3px 10px;
@@ -1410,8 +1390,8 @@ button.seat-avatar:hover,
 
 .seat-equity-badge {
   align-self: center;
-  margin-top: 4px;
-  padding: 3px 8px;
+  margin-top: 3px;
+  padding: 1px 8px;
   border: 1px solid #7593b2;
   border-radius: var(--radius-pill);
   background: #172b40;
@@ -1489,11 +1469,63 @@ button.seat-avatar:hover,
   white-space: nowrap;
 }
 
-.is-opponent .turn-countdown {
-  grid-template-columns: minmax(4ch, auto);
-  gap: 1px;
-  padding: 0;
+.seat-portrait {
+  position: relative;
+  flex: none;
+}
+
+.seat-portrait > .seat-meta-row {
+  position: absolute;
+  bottom: -6px;
+  left: 50%;
+  transform: translateX(-50%);
+  flex-wrap: nowrap;
+}
+.seat-portrait .tag {
   font-size: 10px;
+  line-height: 1.2;
+  padding: 0 3px;
+  white-space: nowrap;
+  background: #262531;
+  color: var(--champagne);
+}
+
+.seat-portrait > .dealer-dot,
+.is-opponent .seat-portrait > .player-tag-btn {
+  position: absolute;
+  right: -4px;
+  top: -5px;
+  z-index: 1;
+}
+
+.is-opponent .seat-portrait > .player-tag-btn {
+  top: auto;
+  bottom: -5px;
+  min-height: 15px;
+  width: 15px;
+  justify-content: center;
+  padding: 0;
+  border-style: solid;
+  background: #232932;
+  font-size: 12px;
+}
+
+.seat-name-line > .seat-name { flex: 1; }
+.seat-name-line > .player-tag-btn { flex: none; }
+.seat-top-row .seat-stack-line {
+  justify-content: space-between;
+  gap: 3px;
+}
+.seat-stack.long-stack::before { display: none; }
+.seat-top-row .seat-stack.long-stack { font-size: 12px; }
+.is-opponent .seat-stack-line:has(.long-stack) .seat-rebuy-badge { font-size: 10px; }
+.is-opponent .seat-meta-row { margin-top: 3px; justify-content: center; }
+
+.is-opponent .turn-countdown {
+  grid-template-columns: auto minmax(32px, 1fr);
+  gap: 6px;
+  padding: 3px 0 0;
+  font-size: 11px;
   line-height: 1.2;
 }
 
@@ -1610,10 +1642,8 @@ button.seat-avatar:hover,
   left: calc(100% + 8px);
   bottom: 0;
   flex: 0 0 auto;
-  width: max-content;
-  min-width: 156px;
-  max-width: 190px;
-  gap: 5px;
+  width: 174px;
+  gap: 3px;
   padding: 7px 9px;
   border: 1px solid var(--gold-border);
   border-radius: 14px;
@@ -1653,8 +1683,13 @@ button.seat-avatar:hover,
   flex-shrink: 0;
 }
 
+.my-plaque .seat-status-tag {
+  padding: 1px 5px;
+}
+
 .my-plaque .seat-stack {
-  font-size: 15px;
+  white-space: nowrap;
+  font-size: 14px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1876,9 +1911,9 @@ button.seat-avatar:hover,
 
 .opponent-slot .showdown-head-cards {
   position: absolute;
-  left: calc(50% + var(--revealed-x, 0px));
-  bottom: calc(100% + 8px);
-  transform: translate(-50%, var(--revealed-y, 0px));
+  left: 50%;
+  bottom: calc(100% + 5px);
+  transform: translateX(-50%);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1889,11 +1924,6 @@ button.seat-avatar:hover,
 
 .opponent-slot:has(> .showdown-head-cards) {
   z-index: 12;
-}
-
-.opponent-slot.is-cards-below .showdown-head-cards {
-  top: calc(100% + 8px);
-  bottom: auto;
 }
 
 .revealed-hand-strength {
@@ -1967,6 +1997,7 @@ button.seat-avatar:hover,
     payoutFade var(--fade-duration) ease-out calc(var(--flight-delay) + var(--flight-duration) + var(--arrival-hold)) forwards;
 }
 
+.my-plaque .seat-stack::before,
 .is-opponent .seat-stack::before,
 .payout-flight-pill::before {
   content: '';
