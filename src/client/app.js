@@ -862,6 +862,71 @@
     };
   }
 
+  function layoutRevealedCards(slots, seatBoxes, stage, area, scale) {
+    const reveals = slots.map((slot, index) => ({
+      slot, seat: seatBoxes[index], cards: slot.querySelector('.showdown-head-cards')
+    })).filter(({ seat, cards }) => seat && cards);
+    if (!reveals.length) return [];
+
+    const edge = 8;
+    const gap = edge * scale;
+    const obstacles = [...seatBoxes, ...[el.showdownBanner, el.pot, el.actionBar, el.btnCoachToggle,
+      el.waitingCta, el.rebuyCta, el.mySeat.querySelector('.my-cards-col'), el.mySeat.querySelector('.my-plaque'),
+      ...(el.stageWrap.classList.contains('webgl-active') ? [] : [el.board])]
+      .map((element) => stageBounds(element, stage))].filter(Boolean);
+
+    return reveals.map(({ slot, seat, cards }) => {
+      const { width, height } = cards.getBoundingClientRect();
+      const center = (seat.left + seat.right) / 2;
+      const clampX = (x) => clampCenter(x, width, edge, area.width - edge);
+      const clampY = (y) => clampCenter(y + height / 2, height, area.top, area.bottom) - height / 2;
+      const boxAt = (x, y) => ({ left: x - width / 2, right: x + width / 2, top: y, bottom: y + height });
+      const overlap = (box) => obstacles.reduce((sum, other) => sum +
+        Math.max(0, Math.min(box.right, other.right + 2) - Math.max(box.left, other.left - 2)) *
+        Math.max(0, Math.min(box.bottom, other.bottom + 2) - Math.max(box.top, other.top - 2)), 0);
+      const x = clampX(center);
+      const above = seat.top - gap - height;
+      const below = seat.bottom + gap;
+      const cost = (y) => overlap(boxAt(x, y)) + Math.abs(y - clampY(y)) * width;
+      const aboveCost = cost(above);
+      const useBelow = aboveCost > 0 && cost(below) <= aboveCost;
+      const y = useBelow ? below : above;
+      let best = boxAt(x, clampY(y));
+      let bestOverlap = overlap(best);
+
+      // In a crowded seat, try clearing the edges of nearby HUD elements on the chosen side.
+      if (bestOverlap > 0) {
+        const xs = [x];
+        const ys = [best.top];
+        for (const box of obstacles) {
+          xs.push(box.left - width / 2 - 3, box.right + width / 2 + 3);
+          ys.push(box.top - height - 3, box.bottom + 3);
+        }
+        let distance = (best.top - y) ** 2;
+        for (const rawX of xs) {
+          const candidateX = clampX(rawX);
+          for (const rawY of ys) {
+            const candidateY = clampY(rawY);
+            if (useBelow ? candidateY < seat.bottom : candidateY + height > seat.top) continue;
+            const candidate = boxAt(candidateX, candidateY);
+            const candidateOverlap = overlap(candidate);
+            const candidateDistance = (candidateX - x) ** 2 + (candidateY - y) ** 2;
+            if (candidateOverlap > bestOverlap || (candidateOverlap === bestOverlap && candidateDistance >= distance)) continue;
+            best = candidate;
+            bestOverlap = candidateOverlap;
+            distance = candidateDistance;
+          }
+        }
+      }
+
+      slot.classList.toggle('is-cards-below', useBelow);
+      cards.style.setProperty('--revealed-x', `${((best.left + best.right) / 2 - center) / scale}px`);
+      cards.style.setProperty('--revealed-y', `${(best.top - y) / scale}px`);
+      obstacles.push(best);
+      return best;
+    });
+  }
+
   function layoutStageActions(width, height, actionEdge, rightSeatBounds, handBounds, stageScale) {
     const actionBar = el.actionBar;
     if (actionBar.hidden) return;
@@ -897,7 +962,8 @@
     const center = projected ? point.x : width / 2;
     const x = clampCenter(center, w, edge, width - edge) - w / 2;
     let y = projected ? point.y - h - 6 : height * 0.08;
-    const obstacles = [el.showdownBanner, ...el.opponents.querySelectorAll('.opponent-slot:not(.seat-empty)')]
+    const obstacles = [el.showdownBanner,
+      ...el.opponents.querySelectorAll('.opponent-slot:not(.seat-empty), .showdown-head-cards')]
       .map((element) => stageBounds(element, stage))
       .filter((box) => box && x < box.right + edge && x + w > box.left - edge)
       .sort((a, b) => a.top - b.top);
@@ -1028,12 +1094,9 @@
       const targetY = useHeadAnchor
         ? anchor.headY - rect.height - 6
         : visibleAnchor(anchor) ? anchor.y : height * position.top / 100;
-      const headCards = slot.querySelector('.showdown-head-cards');
-      const seatArea = headCards
-        ? { ...area, top: top + headCards.getBoundingClientRect().height + 8 * stageScale }
-        : area;
-      return placeOpponentAtAnchor(slot, targetX, targetY, seatArea, rect);
+      return placeOpponentAtAnchor(slot, targetX, targetY, area, rect);
     });
+    const revealedBoxes = layoutRevealedCards(slots, seatBoxes, stage, area, stageScale);
     layoutDealerSpeech(amRoomHost() ? dealerSpeech : null, stage, width, height);
     layoutTableBadges(slots, anchors, stage, area);
     if (!el.coachPanel.hidden) {
@@ -1045,7 +1108,7 @@
       }
       const coachRight = actionEdge + el.coachPanel.getBoundingClientRect().width;
       const stageClearance = Math.max(0, height - actionEdge - edge);
-      const available = seatBoxes.reduce((limit, box) => {
+      const available = [...seatBoxes, ...revealedBoxes].reduce((limit, box) => {
         if (!box || box.left >= coachRight + edge || box.right <= actionEdge) return limit;
         return Math.min(limit, height - actionEdge - box.bottom - edge);
       }, stageClearance);
@@ -2140,13 +2203,14 @@
   }
 
   function createCoachCard(key, title) {
-    const details = createEl('details', 'coach-card');
+    const details = createEl('details', key === 'gto' ? 'coach-card coach-card-gto' : 'coach-card');
     const summary = createEl('summary');
     const heading = createEl('span', 'coach-card-heading');
-    const badge = createEl('span', 'coach-badge');
+    const badge = key === 'gto' ? null : createEl('span', 'coach-badge');
     const conclusion = createEl('span', 'coach-card-conclusion');
     const body = createEl('div', 'coach-card-body');
-    heading.append(createEl('strong', '', title), badge);
+    heading.append(createEl('strong', '', title));
+    if (badge) heading.append(badge);
     summary.append(heading, conclusion);
     details.append(summary, body);
     details.open = state.coachCardOpen[key];
@@ -2162,8 +2226,10 @@
   }
 
   function updateCoachCard(card, badge, conclusion) {
-    card.badge.textContent = badge || '';
-    card.badge.hidden = !badge;
+    if (card.badge) {
+      card.badge.textContent = badge || '';
+      card.badge.hidden = !badge;
+    }
     card.conclusion.classList.remove('coach-action-pill');
     card.conclusion.textContent = conclusion || '';
     clearChildren(card.body);
@@ -2181,8 +2247,9 @@
     const conclusion = primaryAction
       || { pending: '求解中…', multiway: '多人池', error: '求解失败', idle: '等待行动' }[gto?.status]
       || '暂无匹配';
-    const body = updateCoachCard(card, gto?.spotLabel, conclusion);
+    const body = updateCoachCard(card, '', conclusion);
     card.conclusion.classList.toggle('coach-action-pill', Boolean(primaryAction));
+    addCoachText(body, '场景', gto?.spotLabel);
     for (const action of actions) {
       const pct = coachActionFrequency(action);
       const row = createEl('div', 'coach-action');
@@ -3072,6 +3139,8 @@
       const content = seat ? renderSeatCard(seat, view, false, winningCardsBySeat.get(seatIndex))
         : renderEmptySeat(view, seatIndex, choosingSeat);
       if (content) slot.appendChild(content);
+      const revealedCards = content?.querySelector('.showdown-head-cards');
+      if (revealedCards) slot.appendChild(revealedCards);
       el.opponents.appendChild(slot);
     }
 

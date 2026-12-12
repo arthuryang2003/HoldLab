@@ -1876,15 +1876,24 @@ button.seat-avatar:hover,
 
 .opponent-slot .showdown-head-cards {
   position: absolute;
-  left: 50%;
+  left: calc(50% + var(--revealed-x, 0px));
   bottom: calc(100% + 8px);
-  transform: translateX(-50%);
+  transform: translate(-50%, var(--revealed-y, 0px));
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 4px;
   pointer-events: none;
+  z-index: 1;
+}
+
+.opponent-slot:has(> .showdown-head-cards) {
   z-index: 12;
+}
+
+.opponent-slot.is-cards-below .showdown-head-cards {
+  top: calc(100% + 8px);
+  bottom: auto;
 }
 
 .revealed-hand-strength {
@@ -2630,6 +2639,11 @@ button.seat-avatar:hover,
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.coach-card-gto > summary {
+  grid-template-columns: max-content minmax(0, 1fr);
+  white-space: nowrap;
 }
 
 .coach-card-body {
