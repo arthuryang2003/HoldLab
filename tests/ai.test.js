@@ -121,8 +121,14 @@ test('protocol: exports AVATARS, DEALER_AVATARS, AI_DIFFICULTIES, PLAYER_TAGS, S
   assert.deepEqual(DEALER_AVATARS.map((d) => d.id), ['miku', 'sakura', 'yuki']);
   assert.equal(AI_DIFFICULTIES.length, 3);
   assert.deepEqual(AI_DIFFICULTIES.map((d) => d.id), ['beginner', 'standard', 'advanced']);
-  assert.equal(PLAYER_TAGS.length, 6);
-  assert.deepEqual(PLAYER_TAGS.map((t) => t.id), ['tag', 'lag', 'nit', 'calling_station', 'maniac', 'balanced']);
+  assert.deepEqual(PLAYER_TAGS, [
+    { id: 'tag', label: '紧凶', color: '#e74c3c' },
+    { id: 'lag', label: '松凶', color: '#e67e22' },
+    { id: 'nit', label: '紧弱', color: '#7f8c8d' },
+    { id: 'loose_passive', label: '松弱', color: '#2ecc71' },
+    { id: 'calling_station', label: '跟注站', color: '#3498db' },
+    { id: 'maniac', label: '傻凶', color: '#9b59b6' }
+  ]);
   assert.equal(CLIENT_MSG.SET_DEALER, 'set_dealer');
 });
 

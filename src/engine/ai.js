@@ -31,20 +31,12 @@ const AI_PERSONAS = Object.freeze({
     fold: 0.095, call: -0.065, aggression: -0.055, largeBet: -0.04, selectivity: 0.23,
     cBet: -0.03, barrel: -0.07, bluff: -0.07, semiBluff: -0.025
   }),
-  calling_station: Object.freeze({
-    fold: -0.095, call: 0.14, aggression: -0.065, largeBet: -0.025, selectivity: 0.02,
-    cBet: -0.055, barrel: -0.065, bluff: -0.09, semiBluff: -0.04
-  }),
-  maniac: Object.freeze({
-    fold: -0.065, call: -0.02, aggression: 0.185, largeBet: 0.11, selectivity: -0.1,
-    cBet: 0.09, barrel: 0.11, bluff: 0.12, semiBluff: 0.09
-  }),
   balanced: Object.freeze({
     fold: 0, call: 0, aggression: 0, largeBet: 0, selectivity: 0.07,
     cBet: 0.025, barrel: 0.015, bluff: 0, semiBluff: 0.025
   })
 });
-const PERSONA_IDS = Object.keys(AI_PERSONAS);
+const PERSONA_IDS = Object.freeze(Object.keys(AI_PERSONAS));
 
 function resolveAiPersona(aiPersona, rng = Math.random) {
   if (typeof aiPersona === 'string' && Object.hasOwn(AI_PERSONAS, aiPersona)) return aiPersona;

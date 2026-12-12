@@ -9,6 +9,8 @@ const { AI_PERSONAS, chooseAiAction, resolveAiPersona } = require('../src/engine
 const { createDeck } = require('../src/engine/deck');
 const { ACTION_TYPES, CLIENT_MSG, SERVER_MSG, PHASES, computeBetPreview, computePotOdds } = require('../src/shared/protocol');
 
+const EXPECTED_PERSONAS = ['tag', 'lag', 'nit', 'balanced'];
+
 function seededRng(seed) {
   return () => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
@@ -83,23 +85,29 @@ test('PING receives an immediate sender-only PONG before joining and after takin
   assert.deepEqual(host.messages.filter((message) => message.type === SERVER_MSG.PONG).map((message) => message.ts), [beforeJoining, afterJoining]);
 });
 
+test('persona resolution preserves valid IDs and randomizes missing or invalid IDs among four styles', () => {
+  assert.deepEqual(Object.keys(AI_PERSONAS), EXPECTED_PERSONAS);
+  for (const persona of EXPECTED_PERSONAS) {
+    assert.equal(resolveAiPersona(persona, () => assert.fail('valid persona consumed RNG')), persona);
+  }
+  for (const invalid of [undefined, null, 'calling_station', 'maniac', 'loose_passive', 'constructor']) {
+    const rng = seededRng(513);
+    assert.deepEqual(Array.from({ length: 4 }, () => resolveAiPersona(invalid, rng)), ['lag', 'balanced', 'tag', 'nit']);
+  }
+});
+
 test('initial and manually added AIs gain private personas that survive room snapshots', async (t) => {
-  assert.deepEqual(Object.keys(AI_PERSONAS).sort(), ['balanced', 'calling_station', 'lag', 'maniac', 'nit', 'tag']);
-  const seed = 513;
-  const expectedRng = seededRng(seed);
-  const { room, info } = await startRoom(t, { maxSeats: 7, aiCount: 4, aiRng: seededRng(seed) });
-  const expectedInitial = Array.from({ length: 4 }, () => resolveAiPersona(undefined, expectedRng));
+  const { room, info } = await startRoom(t, { maxSeats: 7, aiCount: 4, aiRng: seededRng(513) });
+  const expectedInitial = ['lag', 'balanced', 'tag', 'nit'];
   assert.deepEqual(room.engine.seats.slice(1, 5).map((seat) => seat.aiPersona), expectedInitial);
-  assert.ok(new Set(expectedInitial).size >= 2);
 
   const host = await connect(info);
   await join(host, info, { hostKey: info.hostKey });
   host.send(CLIENT_MSG.ADD_AI, { seatIndex: 5 });
   await host.receive(SERVER_MSG.STATE, ({ view }) => view.seats[5]?.isAI);
-  host.send(CLIENT_MSG.ADD_AI, { seatIndex: 6, aiPersona: 'maniac' });
+  host.send(CLIENT_MSG.ADD_AI, { seatIndex: 6, aiPersona: 'nit' });
   const { view } = await host.receive(SERVER_MSG.STATE, (message) => message.view.seats[6]?.isAI);
-  const expected = [...expectedInitial, resolveAiPersona(undefined, expectedRng), 'maniac'];
-  assert.ok(expected.every((persona) => Object.hasOwn(AI_PERSONAS, persona)));
+  const expected = [...expectedInitial, 'lag', 'nit'];
   assert.deepEqual(room.engine.seats.slice(1).map((seat) => seat.aiPersona), expected);
   assert.equal(Object.hasOwn(room.engine.seats[0], 'aiPersona'), false);
   assert.ok(view.seats.every((seat) => !Object.hasOwn(seat, 'aiPersona')));
@@ -111,12 +119,15 @@ test('initial and manually added AIs gain private personas that survive room sna
   assert.deepEqual(restored.engine.seats.slice(1).map((seat) => seat.aiPersona), expected);
   assert.deepEqual(restored.exportSnapshot().players.filter((player) => player.isAI).map((player) => player.aiPersona), expected);
 
-  // Pre-v0.32 snapshots receive a persona on import and save it on the next export.
+  // Snapshots with missing or retired personas get valid IDs on import.
   delete snapshot.engine.seats[1].aiPersona;
   delete snapshot.players.find((player) => player.seatIndex === 1).aiPersona;
+  snapshot.engine.seats[3].aiPersona = 'maniac';
+  snapshot.players.find((player) => player.seatIndex === 3).aiPersona = 'maniac';
   const restoredLegacy = new RoomServer({ snapshot, aiRng: () => 0.99 });
-  assert.equal(restoredLegacy.engine.seats[1].aiPersona, 'balanced');
-  assert.equal(restoredLegacy.exportSnapshot().players.find((player) => player.seatIndex === 1).aiPersona, 'balanced');
+  const migrated = ['balanced', 'balanced', 'balanced', 'nit', 'lag', 'nit'];
+  assert.deepEqual(restoredLegacy.engine.seats.slice(1).map((seat) => seat.aiPersona), migrated);
+  assert.deepEqual(restoredLegacy.exportSnapshot().players.filter((player) => player.isAI).map((player) => player.aiPersona), migrated);
 
   const explicit = new RoomServer({ aiCount: 1, aiPersona: 'nit', aiRng: () => 0.99 });
   assert.equal(explicit.engine.seats[1].aiPersona, 'nit');
@@ -169,7 +180,7 @@ function sampleActions(views, aiPersona, difficulty = 'standard') {
   return counts;
 }
 
-test('seeded deals distinguish tight, loose-aggressive and calling-station decisions', () => {
+test('seeded deals distinguish tight-passive, tight-aggressive, loose-aggressive and balanced decisions', () => {
   const rng = seededRng(1049);
   const deals = Array.from({ length: 600 }, () => {
     const deck = createDeck();
@@ -177,23 +188,25 @@ test('seeded deals distinguish tight, loose-aggressive and calling-station decis
   });
   const preflop = deals.map((deal) => decisionView(deal.slice(0, 2), [], { pot: 30, callAmount: 20, canRaise: true }));
   const flop = deals.map((deal) => decisionView(deal.slice(0, 2), deal.slice(2)));
-  const tag = sampleActions(preflop, 'tag');
-  const lag = sampleActions(preflop, 'lag');
-  const station = sampleActions(preflop, 'calling_station');
-  const preflopCounts = JSON.stringify({ tag, lag, station });
-  assert.ok(tag.fold - Math.max(lag.fold, station.fold) >= 30, preflopCounts);
-  assert.ok(lag.raise - tag.raise >= 12 && tag.raise - station.raise >= 30, preflopCounts);
-  assert.ok(station.call - Math.max(tag.call, lag.call) >= 50, preflopCounts);
-
-  const postflop = Object.fromEntries(['tag', 'lag', 'calling_station'].map((persona) => [persona, sampleActions(flop, persona)]));
-  assert.ok(postflop.lag.bet - postflop.tag.bet >= 30 && postflop.tag.bet - postflop.calling_station.bet >= 30, JSON.stringify(postflop));
+  const opening = Object.fromEntries(EXPECTED_PERSONAS.map((persona) => [persona, sampleActions(preflop, persona)]));
+  const postflop = Object.fromEntries(EXPECTED_PERSONAS.map((persona) => [persona, sampleActions(flop, persona)]));
+  const counts = JSON.stringify({ opening, postflop });
+  assert.ok(opening.nit.fold - opening.tag.fold >= 30, counts);
+  assert.ok(opening.tag.fold - opening.balanced.fold >= 30, counts);
+  assert.ok(opening.balanced.fold - opening.lag.fold >= 30, counts);
+  assert.ok(opening.lag.raise - Math.max(opening.tag.raise, opening.balanced.raise) >= 15, counts);
+  assert.ok(postflop.lag.bet - postflop.tag.bet >= 30, counts);
+  assert.ok(postflop.tag.bet - postflop.balanced.bet >= 30, counts);
+  assert.ok(postflop.balanced.bet - postflop.nit.bet >= 30, counts);
 });
 
-test('a fixed marginal hand mixes legal actions with the injected RNG', () => {
-  const view = decisionView(['7c', '2d'], ['As', 'Kd', '9c']);
+test('a fixed flush draw mixes legal actions and LAG semi-bluffs more often', () => {
+  const view = decisionView(['8h', '5h'], ['As', 'Kh', '2h']);
   const views = Array(160).fill(view);
   const counts = sampleActions(views, 'lag');
+  const tag = sampleActions(views, 'tag');
   assert.ok(counts.bet > 0 && counts.check > 0, JSON.stringify(counts));
+  assert.ok(counts.bet - tag.bet >= 15, JSON.stringify({ lag: counts, tag }));
   assert.deepEqual(sampleActions(views, 'lag'), counts);
 });
 
@@ -204,7 +217,7 @@ test('a short all-in raise can target the exact stack limit between betting unit
   const rng = seededRng(251);
   let raises = 0;
   for (let i = 0; i < 80; i += 1) {
-    const decision = chooseAiAction(view, { difficulty: 'standard', aiPersona: 'maniac', rng });
+    const decision = chooseAiAction(view, { difficulty: 'standard', aiPersona: 'lag', rng });
     if (decision.actionType !== ACTION_TYPES.RAISE) continue;
     raises += 1;
     assert.equal(decision.targetStreetBet, 85);
