@@ -8,6 +8,7 @@ const { Worker } = require('node:worker_threads');
 const protocol = require('../src/shared/protocol');
 const {
   ALL_169_HANDS,
+  inferSeatPositions,
   solvePreflopGto,
   getPreflopFrequencies
 } = require('../src/engine/gtoPreflopData');
@@ -354,6 +355,50 @@ test('Postflop multi-way pot (3+ players) solves with multiway DCFR+ within 1.5s
   assertActionsValid(res8, mw8Flop.legalActions);
 });
 
+test('Nine-handed preflop keeps all positions and counts folded seats for position', () => {
+  const view = makePreflopView({ numPlayers: 9, viewerSeat: 5, holeCards: ['Qc', 'Jh'] });
+  view.seats[3].folded = true;
+  view.seats[3].hasCards = false;
+  const positions = inferSeatPositions(view);
+  assert.equal(new Set(positions.values()).size, 9);
+  assert.equal(positions.get(5), 'UTG+2');
+  assert.equal(positions.get(8), 'CO');
+  const result = solvePreflopGto(view);
+  assert.match(result.spotLabel, /UTG\+2/);
+  assert.equal(result.tableCount, 9);
+  assert.equal(result.activeCount, 8);
+  assertActionsValid(result, view.legalActions);
+  const frequencies = {};
+  for (const position of ['UTG+1', 'UTG+2', 'LJ']) {
+    frequencies[position] = ALL_169_HANDS.map(hand => getPreflopFrequencies(hand, { scenario: 'open', position }));
+  }
+  assert.notDeepEqual(frequencies['UTG+2'], frequencies['UTG+1']);
+  assert.notDeepEqual(frequencies['UTG+2'], frequencies.LJ);
+});
+
+test('Nine-handed postflop uses eight opponents and can simulate a nine-player pool from heads-up', () => {
+  const options = { phase: 'flop', board: ['As', 'Kd', '9c'], heroCards: ['Qc', 'Jh'] };
+  const nine = makePostflopView({ ...options, numActive: 9 });
+  const real = solvePostflopGto(nine);
+  assert.equal(real.activeCount, 9);
+  assert.equal(real.simulated, false);
+  assert.match(real.spotLabel, /9人池/);
+  assertActionsValid(real, nine.legalActions);
+  nine.seats[8].inHand = false;
+  assert.equal(solvePostflopGto(nine).activeCount, 8);
+  const headsUp = makePostflopView(options);
+  const simulated = solvePostflopGto({ view: headsUp, simulatedPlayerCount: 9 });
+  assert.equal(simulated.activeCount, 9);
+  assert.equal(simulated.simulated, true);
+  assert.match(simulated.spotLabel, /试算.*9人池/);
+  assertActionsValid(simulated, headsUp.legalActions);
+  for (const invalid of [1, 10, 2.5, '9']) {
+    const result = solvePostflopGto({ view: headsUp, simulatedPlayerCount: invalid });
+    assert.equal(result.activeCount, 2);
+    assert.equal(result.simulated, false);
+  }
+});
+
 test('gtoWorker.js runs in worker_threads and returns DCFR+ solution', async () => {
   const workerPath = path.join(__dirname, '..', 'src', 'engine', 'gtoWorker.js');
   const view = makePostflopView({
@@ -372,11 +417,13 @@ test('gtoWorker.js runs in worker_threads and returns DCFR+ solution', async () 
       worker.terminate();
       reject(err);
     });
-    worker.postMessage({ id: 'req-1', input: view });
+    worker.postMessage({ id: 'req-1', input: { view, simulatedPlayerCount: 9 } });
   });
 
   assert.equal(response.id, 'req-1');
   assert.equal(response.ok, true);
   assert.equal(response.result.matched, true);
+  assert.equal(response.result.simulated, true);
+  assert.equal(response.result.activeCount, 9);
   assertActionsValid(response.result, view.legalActions);
 });

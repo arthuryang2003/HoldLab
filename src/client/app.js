@@ -388,6 +388,7 @@
     postflopSolveSeq: 0,
     postflopGtoPending: false,
     postflopGtoCache: null,
+    gtoTrial: null,
     aiConfig: null,
     aiConfigLoad: null,
     aiSettingsSaving: false,
@@ -461,7 +462,7 @@
 
   function displayVersion(value) {
     const version = typeof value === 'string' ? value.trim() : '';
-    return version ? `v${version.replace(/^v/i, '')}` : 'v0.33.2';
+    return version ? `v${version.replace(/^v/i, '')}` : 'v0.34.0';
   }
 
   function bindUpdateControls() {
@@ -1167,7 +1168,7 @@
     // AI count slider label
     const updateAiCountBadge = () => {
       if (!el.aiCount || !el.aiCountBadge) return;
-      const n = Math.max(1, Math.min(7, Math.floor(Number(el.aiCount.value) || 3)));
+      const n = Math.max(1, Math.min(protocol.MAX_SEATS - 1, Math.floor(Number(el.aiCount.value) || 3)));
       el.aiCountBadge.textContent = `${n} 名 AI · ${n + 1}人桌`;
     };
     if (el.aiCount) {
@@ -1520,8 +1521,10 @@
       });
       const metaRow = createEl('div', 'seat-meta-row');
       if (seat.connected === false) metaRow.appendChild(createEl('span', 'seat-offline', '离线'));
-      if (tagDef) metaRow.appendChild(tagBtn);
-      else if (!statusBadge && !canManageSeats(view)) nameLine.appendChild(tagBtn);
+      if (tagDef) {
+        tagBtn.title = tagDef.label + ' · 编辑玩家标签';
+        portrait.appendChild(tagBtn);
+      } else if (!statusBadge && !canManageSeats(view)) nameLine.appendChild(tagBtn);
       else {
         tagBtn.textContent = '+';
         tagBtn.setAttribute('aria-label', '添加玩家标签');
@@ -2225,6 +2228,8 @@
     const body = updateCoachCard(card, '', conclusion);
     card.conclusion.classList.toggle('coach-action-pill', Boolean(primaryAction));
     addCoachText(body, '场景', gto?.spotLabel);
+    const input = state.view?.coach?.gto?.solverInput;
+    if (input && gto?.status !== 'pending') renderGtoTrial(body, input);
     for (const action of actions) {
       const pct = coachActionFrequency(action);
       const row = createEl('div', 'coach-action');
@@ -2239,6 +2244,56 @@
     addCoachText(body, '', gto?.summary || gto?.source || '当前局面暂无 GTO 建议。');
     addCoachText(body, '', gto?.reason);
     addCoachText(body, '局限', gto?.limitations);
+  }
+
+  // Keep hypothetical results out of the live recommendation and AI context.
+  function renderGtoTrial(body, input) {
+    const row = createEl('label', 'gto-trial', '翻后人数试算');
+    const select = createEl('select');
+    select.id = 'gto-trial-count';
+    select.add(new Option('选择人数', ''));
+    for (let n = 2; n <= protocol.MAX_SEATS; n++) select.add(new Option(n + ' 人', String(n)));
+    const output = createEl('div', 'gto-trial-result');
+    output.setAttribute('aria-live', 'polite');
+    function refresh() {
+      const trial = state.gtoTrial;
+      select.value = trial ? String(trial.count) : '';
+      select.disabled = Boolean(trial?.pending);
+      output.hidden = !trial;
+      output.textContent = trial?.text || '';
+    }
+    select.addEventListener('change', async () => {
+      const count = Number(select.value);
+      if (!count) {
+        state.gtoTrial = null;
+        refresh();
+        return;
+      }
+      const trial = { count, pending: true, text: '正在试算…' };
+      state.gtoTrial = trial;
+      refresh();
+      try {
+        const reply = await window.holdlab.solvePostflopGto({ ...input, simulatedPlayerCount: count });
+        const result = reply?.result;
+        if (!reply?.ok || !result?.simulated || !result.actions?.length) {
+          trial.text = reply?.error || result?.reason || '此局面暂时无法试算';
+        } else {
+          const frequencies = result.actions.map(action =>
+            action.label + ' ' + coachPercent(coachActionFrequency(action)));
+          trial.text = count + ' 人试算 · ' + frequencies.join(' / ') +
+            '。仅调整对手数量，沿用当前牌面、位置和底池。';
+        }
+      } catch (err) {
+        trial.text = err?.message || '试算失败';
+      }
+      if (state.gtoTrial !== trial) return;
+      trial.pending = false;
+      if (row.isConnected) refresh();
+      else renderGtoCard(coachGtoForView(state.view));
+    });
+    row.appendChild(select);
+    body.append(row, output);
+    refresh();
   }
 
   function renderLocalStrategyCard(strategy) {
@@ -2389,6 +2444,7 @@
     }
     if (changed) {
       state.postflopSolveSeq++;
+      state.gtoTrial = null;
       state.postflopGtoPending = false;
       state.postflopGtoCache = null;
       state.aiAnalyzeSeq++;
@@ -2464,8 +2520,6 @@
     toolbar.append(button, status);
     body.append(toolbar);
     if (!result) return;
-    if (aiAction) body.append(createEl('strong', 'coach-action-pill', aiAction));
-    if (result.consensus) body.append(createEl('span', 'coach-badge', result.consensus));
     addCoachText(body, 'GTO 与本土实战', result.gtoVsLocal);
     addCoachText(body, '综合理由', result.rationale);
     if (result.reasoningContent) {
@@ -2564,6 +2618,7 @@
       state.coachCards = {};
     } else {
       state.postflopSolveSeq++;
+      state.gtoTrial = null;
       state.postflopGtoPending = false;
       state.coachView = undefined;
     }
@@ -2784,8 +2839,8 @@
     let handName = award.handName;
     if (handName === '高牌') {
       const detail = view.seats?.[award.seatIndex]?.revealedHandStrength?.detail;
-      const highest = award.bestFive?.[0];
-      handName = detail || (highest ? `高牌 ${protocol.formatCard(highest).rank}` : handName);
+      const hand = view.settlement?.showdown?.find(entry => entry.seatIndex === award.seatIndex);
+      handName = detail || protocol.describeRevealedHighCard(hand, hand?.holeCards);
     }
     return `${award.name}${handName ? ` 凭${handName}` : ''} 赢得${award.label} ${signedAmount(award.payout)}`;
   }
@@ -3262,10 +3317,13 @@
         );
         btn.type = 'button';
         btn.dataset.tag = tagDef.id;
+        btn.setAttribute('aria-pressed', String(btn.classList.contains('selected')));
         btn.addEventListener('click', () => {
           state.tagModalSelectedTag = state.tagModalSelectedTag === tagDef.id ? null : tagDef.id;
           for (const child of el.tagPicker.children) {
-            child.classList.toggle('selected', child.dataset.tag === state.tagModalSelectedTag);
+            const selected = child.dataset.tag === state.tagModalSelectedTag;
+            child.classList.toggle('selected', selected);
+            child.setAttribute('aria-pressed', String(selected));
           }
         });
         el.tagPicker.appendChild(btn);
@@ -3730,7 +3788,7 @@
 
     const nickname = (el.aiNick ? el.aiNick.value : '').trim() || '牌手';
     const avatar = (el.aiAvatar && el.aiAvatar.value) || 'shiba';
-    const aiCount = Math.max(1, Math.min(7, Math.floor(Number(el.aiCount ? el.aiCount.value : 3))));
+    const aiCount = Math.max(1, Math.min(protocol.MAX_SEATS - 1, Math.floor(Number(el.aiCount ? el.aiCount.value : 3))));
     const aiDifficulty = (el.aiDifficulty && el.aiDifficulty.value) || 'standard';
     const dealerAvatar = (el.aiDealer && el.aiDealer.value) || DEALER_LIST[0].id;
     const blinds = updateBlinds(el.aiBb, el.aiBlindsHint, true);
@@ -4165,7 +4223,15 @@
     new ResizeObserver(() => {
       if (state.mode === 'online') resize3D();
     }).observe(el.stageWrap);
-    new ResizeObserver(() => syncStageAnchors()).observe(el.coachPanel);
+    // Updating the panel's clearance can resize the panel itself. Defer that
+    // write until the following frame, outside the current resize delivery.
+    new ResizeObserver(() => {
+      if (!state.coachOpen || state.stageLayoutFrame !== null) return;
+      state.stageLayoutFrame = requestAnimationFrame(() => {
+        state.stageLayoutFrame = null;
+        syncStageAnchors();
+      });
+    }).observe(el.coachPanel);
   }
 
   showScreen('lobby');

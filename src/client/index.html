@@ -20,7 +20,7 @@
       <div class="lobby-identity">
         <span id="lobby-client-uid" title="系统自动分配，用于断线恢复进度；昵称可随时自由修改" aria-describedby="lobby-client-uid-hint">玩家 ID：—</span>
         <span id="lobby-client-uid-hint" hidden>系统自动分配，用于断线恢复进度；昵称可随时自由修改</span>
-        <span id="app-version-pill">v0.33.2</span>
+        <span id="app-version-pill">v0.34.0</span>
         <button type="button" class="btn small ghost" id="btn-check-update" aria-haspopup="dialog" aria-controls="update-modal">检查更新</button>
       </div>
     </header>
@@ -30,7 +30,7 @@
       <form id="form-ai" class="card card-hero" autocomplete="off">
         <div class="card-head">
           <h2>AI 实战练习桌</h2>
-          <p class="hint">与 1–7 名 AI 练习，支持连续对局和对手标签。</p>
+          <p class="hint">与 1–8 名 AI 练习，支持连续对局和对手标签。</p>
         </div>
 
         <div class="field-group">
@@ -47,7 +47,7 @@
         <div class="row">
           <div class="field-group">
             <label for="ai-count">AI 对手数量 <span id="ai-count-badge" class="inline-pill">3 名 AI · 4人桌</span></label>
-            <input id="ai-count" type="range" min="1" max="7" step="1" value="3">
+            <input id="ai-count" type="range" min="1" max="8" step="1" value="3">
           </div>
           <div class="field-group">
             <label for="ai-difficulty">AI 难度</label>
@@ -104,6 +104,7 @@
               <option value="6" selected>6 人桌</option>
               <option value="7">7 人桌</option>
               <option value="8">8 人桌</option>
+              <option value="9">9 人桌</option>
             </select>
           </label>
           <label>行动时限
@@ -235,7 +236,7 @@
         <div id="scene3d-mount" class="scene3d-mount" aria-label="3D 牌桌舞台"></div>
         <div id="table-badges" class="table-badges-layer" aria-live="polite"></div>
 
-        <!-- 2-7 名对手环绕 HUD -->
+        <!-- 1-8 名对手环绕 HUD -->
         <div id="opponents" class="opponents-layer"></div>
 
         <div class="phase-line">

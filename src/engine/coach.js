@@ -13,7 +13,8 @@ const POSITION_NAMES = {
   5: ['BTN', 'SB', 'BB', 'UTG', 'CO'],
   6: ['BTN', 'SB', 'BB', 'UTG', 'HJ', 'CO'],
   7: ['BTN', 'SB', 'BB', 'UTG', 'UTG+1', 'HJ', 'CO'],
-  8: ['BTN', 'SB', 'BB', 'UTG', 'UTG+1', 'LJ', 'HJ', 'CO']
+  8: ['BTN', 'SB', 'BB', 'UTG', 'UTG+1', 'LJ', 'HJ', 'CO'],
+  9: ['BTN', 'SB', 'BB', 'UTG', 'UTG+1', 'UTG+2', 'LJ', 'HJ', 'CO']
 };
 
 function seatPotOdds(view, player) {
@@ -56,6 +57,7 @@ function buildGtoEntry(view, position, activeCount) {
       source: isPreflop ? 'GTO 翻前数据库' : 'GTO 翻后求解器',
       matched: false,
       status: 'idle',
+      activeCount,
       spotLabel: '等待行动',
       actions: [],
       summary: '当前未轮到你行动',
@@ -81,6 +83,8 @@ function buildGtoEntry(view, position, activeCount) {
       stack: seat.stack,
       streetBet: seat.streetBet,
       totalCommitted: seat.totalCommitted,
+      inHand: seat.inHand,
+      hasCards: seat.hasCards,
       folded: seat.folded,
       allIn: seat.allIn,
       isButton: seat.isButton,
@@ -93,6 +97,7 @@ function buildGtoEntry(view, position, activeCount) {
     source: 'GTO 翻后求解器',
     matched: false,
     status: 'pending',
+    activeCount,
     canSolvePostflop: true,
     spotLabel: `${position || ''} ${poolTag}翻后`.trim(),
     actions: [],
@@ -226,7 +231,7 @@ function analyzeSeatView(view) {
   }
 
   const board = Array.isArray(view.board) ? view.board : [];
-  const players = (view.seats || []).filter(Boolean);
+  const players = (view.seats || []).filter((seat) => seat && seat.inHand !== false);
   const activeOpponents = players.filter((s) => s.seatIndex !== view.viewerSeat && !s.folded);
   const activeCount = (player.folded ? 0 : 1) + activeOpponents.length;
   const position = resolveTablePosition(view, players);

@@ -57,7 +57,7 @@ class RoomServer {
     this.requestedPort = opts.port === undefined || opts.port === null ? DEFAULT_PORT : Number(opts.port);
 
     const rawAiCount = Math.floor(Number(opts.aiCount) || 0);
-    this.aiCount = Math.max(0, Math.min(7, Number.isFinite(rawAiCount) ? rawAiCount : 0));
+    this.aiCount = Math.max(0, Math.min(protocol.MAX_SEATS - 1, Number.isFinite(rawAiCount) ? rawAiCount : 0));
     this.aiDifficulty = sanitizeDifficulty(opts.aiDifficulty, 'standard');
     const rawDelay = Number(opts.aiDelayMs ?? snapshot?.aiDelayMs ?? DEFAULT_AI_DELAY_MS);
     this.aiDelayMs = Number.isFinite(rawDelay) ? Math.max(0, rawDelay) : DEFAULT_AI_DELAY_MS;
@@ -73,8 +73,7 @@ class RoomServer {
     this.aiRng = typeof opts.aiRng === 'function' ? opts.aiRng : null;
 
     const requestedMaxSeats = Math.floor(Number(opts.maxSeats) || DEFAULT_CONFIG.maxSeats);
-    const minSeatsForAi = this.aiCount > 0 ? Math.min(8, this.aiCount + 1) : 2;
-    const effectiveMaxSeats = Math.max(2, Math.min(8, Math.max(requestedMaxSeats, minSeatsForAi)));
+    const effectiveMaxSeats = Math.max(2, Math.min(protocol.MAX_SEATS, Math.max(requestedMaxSeats, this.aiCount + 1)));
 
     this.config = {
       ...protocol.normalizeBlinds(opts),

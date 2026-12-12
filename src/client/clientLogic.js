@@ -213,10 +213,7 @@
         if (handName === undefined) {
           const hand = showdown.get(seatIndex);
           handName = hand?.handName || null;
-          if (handName === '高牌' && hand.bestFive?.length) {
-            const { rank } = protocol.formatCard(hand.bestFive[0]);
-            if (rank !== '?') handName = `高牌 ${rank}`;
-          }
+          if (handName === '高牌') handName = protocol.describeRevealedHighCard(hand, hand.holeCards);
         }
         return {
           seatIndex,
@@ -353,11 +350,11 @@
   }
 
   /**
-   * Compute balanced arc positions (percentage left/top) for 1..7 opponents
+   * Compute balanced arc positions (percentage left/top) for 1..8 opponents
    * around the 3D table stage so seats never collide with the center board.
    */
   function getOpponentArcPositions(count) {
-    const n = Math.max(0, Math.min(7, Math.floor(Number(count) || 0)));
+    const n = Math.max(0, Math.min(protocol.MAX_SEATS - 1, Math.floor(Number(count) || 0)));
     const presets = {
       0: [],
       1: [
@@ -392,6 +389,12 @@
         { left: 71, top: 12 },
         { left: 85, top: 25 },
         { left: 89, top: 55 }
+      ],
+      8: [
+        { left: 22, top: 69 }, { left: 10, top: 48 },
+        { left: 17, top: 27 }, { left: 35, top: 12 },
+        { left: 65, top: 12 }, { left: 83, top: 27 },
+        { left: 90, top: 48 }, { left: 78, top: 69 }
       ],
       7: [
         { left: 12, top: 69 },

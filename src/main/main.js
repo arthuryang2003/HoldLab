@@ -333,13 +333,16 @@ function runSmoke(win) {
         const res = await wc.executeJavaScript(`(async () => {
           const btn = document.getElementById('btn-ai-start');
           if (!btn) return { ok: false, detail: 'no #btn-ai-start button' };
+          const count = document.getElementById('ai-count');
+          count.value = '8';
+          count.dispatchEvent(new Event('input'));
           btn.click();
           let ready = false;
           for (let i = 0; i < 40; i++) {
             await new Promise((r) => setTimeout(r, 150));
             const tbl = document.getElementById('table-screen');
             const opp = document.getElementById('opponents');
-            if (tbl && !tbl.classList.contains('hidden') && opp && opp.children.length >= 2) {
+            if (tbl && !tbl.classList.contains('hidden') && opp && opp.querySelectorAll('.seat-card').length === 8) {
               ready = true;
               break;
             }
@@ -359,7 +362,7 @@ function runSmoke(win) {
           const hasMount = !!document.getElementById('scene3d-mount');
           const text = document.body.innerText;
           return {
-            ok: ready && has3d && hasMount && oppCount >= 2 && coachOpenOk && text.includes('底池'),
+            ok: ready && has3d && hasMount && oppCount === 8 && coachOpenOk && text.includes('底池'),
             hasBridge: !!(window.holdlab && window.holdlab.solvePostflopGto && window.holdlab.getAiConfig),
             pageErrors: (window.__holdlabErrors || []).slice(),
             detail: { ready, has3d, hasMount, oppCount, coachOpenOk, sample: text.slice(0, 180) }

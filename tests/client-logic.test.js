@@ -215,3 +215,22 @@ test('show cards move down only far enough to clear adjacent cards and plaque', 
     { left: 100, right: 200, top: 100, bottom: 155 }];
   assert.equal(L.revealShift([plaque, cards], neighbour, 600, 8), 63);
 });
+
+test('nine seats provide eight different fallback positions', () => {
+  const positions = L.getOpponentArcPositions(8);
+  assert.equal(positions.length, 8);
+  assert.equal(new Set(positions.map(p => p.left + ',' + p.top)).size, 8);
+});
+
+test('legacy high-card pot summaries omit the board high card', () => {
+  const view = clone(SAMPLE_RAISE_80_VIEW);
+  view.settlement = {
+    reason: 'showdown',
+    pots: [{ potLabel: '底池', amount: 80, winners: [0] }],
+    showdown: [{ seatIndex: 0, handName: '高牌', holeCards: ['Qc', 'Jh'],
+      bestFive: ['As', 'Kd', 'Qc', 'Jh', '9s'] }]
+  };
+  assert.match(L.describeSettlement(view).pots[0], /高牌 · 底牌 Q\/J/);
+  view.settlement.showdown[0].holeCards = ['2c', '3h'];
+  assert.match(L.describeSettlement(view).pots[0], /高牌 · 公共牌/);
+});

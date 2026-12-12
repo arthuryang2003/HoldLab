@@ -90,6 +90,7 @@
   const SUIT_SYMBOLS = Object.freeze({ s: '♠', h: '♥', d: '♦', c: '♣' });
   const SUIT_COLORS = Object.freeze({ s: 'black', h: 'red', d: 'red', c: 'black' });
 
+  const MAX_SEATS = 9;
   const DEFAULT_CONFIG = Object.freeze({
     smallBlind: 10,
     bigBlind: 20,
@@ -316,6 +317,16 @@
     return targets;
   }
 
+  // bestFive is in evaluator order. Only describe cards visible at showdown.
+  function describeRevealedHighCard(hand, holeCards) {
+    if (!hand?.bestFive?.length || !holeCards?.length) return '高牌';
+    const included = hand.bestFive.filter(card => holeCards.includes(card));
+    if (!included.length) return '高牌 · 公共牌';
+    const ranks = included.map(card => formatCard(card).rank);
+    if (included[0] === hand.bestFive[0]) return '高牌 ' + ranks[0];
+    return '高牌 · 底牌 ' + ranks.join('/');
+  }
+
   function newActionId() {
     const rand = Math.random().toString(36).slice(2, 10);
     return `a-${Date.now().toString(36)}-${rand}`;
@@ -332,6 +343,7 @@
     SUIT_SYMBOLS,
     SUIT_COLORS,
     DEFAULT_CONFIG,
+    MAX_SEATS,
     DEFAULT_PORT,
     AVATARS,
     DEALER_AVATARS,
@@ -344,6 +356,7 @@
     isRoomCodeOnly,
     formatRoomShareCode,
     formatCard,
+    describeRevealedHighCard,
     computePotOdds,
     computeBetPreview,
     computeQuickBetTargets,

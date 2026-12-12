@@ -794,12 +794,15 @@ function solvePostflopGto(input = {}) {
   const seats = Array.isArray(view.seats) ? view.seats.filter(Boolean) : [];
   const hasCardsFlag = seats.some((s) => typeof s.hasCards === 'boolean');
   const activeSeats = seats.filter((s) => {
-    if (s.folded) return false;
+    if (s.folded || s.inHand === false) return false;
     if (hasCardsFlag) return s.hasCards || (Array.isArray(s.holeCards) && s.holeCards.length === 2);
     return true;
   });
 
-  const activeCount = Math.max(2, activeSeats.length);
+  const simulatedPlayerCount = input.simulatedPlayerCount;
+  const simulated = Number.isInteger(simulatedPlayerCount) &&
+    simulatedPlayerCount >= 2 && simulatedPlayerCount <= protocol.MAX_SEATS;
+  const activeCount = simulated ? simulatedPlayerCount : Math.max(2, activeSeats.length);
   const isMultiway = activeCount >= 3;
 
   const phase = view.phase;
@@ -815,7 +818,7 @@ function solvePostflopGto(input = {}) {
 
   const viewerSeat = input.seatIndex ?? view.viewerSeat ?? view.actingSeat;
   const heroSeatObj = seats.find((s) => s.seatIndex === viewerSeat);
-  const villainSeatObj = activeSeats.find((s) => s.seatIndex !== viewerSeat) || seats.find((s) => s.seatIndex !== viewerSeat);
+  const opponents = activeSeats.filter((s) => s.seatIndex !== viewerSeat);
   const heroCards = input.holeCards || heroSeatObj?.holeCards;
   const board = Array.isArray(view.board) ? view.board : [];
 
@@ -844,14 +847,17 @@ function solvePostflopGto(input = {}) {
   const pot = Math.max(bigBlind, Number(view.pot) || bigBlind);
   const callAmount = Math.max(0, Number(legal.callAmount) || 0);
   const heroStack = Math.max(0, Number(legal.myStack ?? heroSeatObj?.stack ?? bigBlind * 50));
-  const villStack = Math.max(0, Number(villainSeatObj?.stack ?? heroStack));
+  const villStack = Math.max(0, ...opponents.map((seat) => Number(seat.stack ?? heroStack) || 0));
   const effectiveStack = Math.max(callAmount, Math.min(heroStack, villStack + callAmount));
 
   // Determine SRP vs 3-Bet pot & IP/OOP
   const logs = Array.isArray(view.actionLog) ? view.actionLog : [];
   const preflopRaises = logs.filter((e) => e && e.phase === 'preflop' && (e.actionType === 'raise' || e.actionType === 'bet')).length;
   const is3BetPot = preflopRaises >= 2 || pot > bigBlind * 13;
-  const heroIsIP = view.buttonSeat === viewerSeat || (!legal.canCheck && heroStack > 0 && view.sbSeat === viewerSeat && activeSeats.length === 2);
+  const tableSpan = 1 + Math.max(0, ...seats.map((seat) => seat.seatIndex));
+  const postflopOrder = (seatIndex) => seatIndex > view.buttonSeat ? seatIndex : seatIndex + tableSpan;
+  const heroIsIP = Number.isInteger(view.buttonSeat) && opponents.length > 0 &&
+    opponents.every((seat) => postflopOrder(seat.seatIndex) < postflopOrder(viewerSeat));
 
   // Build abstract betting tree root actions aligned with legalActions
   const rootActions = [];
@@ -1018,17 +1024,20 @@ function solvePostflopGto(input = {}) {
     matched: true,
     multiway: isMultiway,
     activeCount,
-    spotLabel,
+    simulated,
+    spotLabel: simulated ? `试算 · ${spotLabel}` : spotLabel,
     iterations,
     solveMs,
     actions: combined,
     summary: isMultiway
-      ? `${activeCount}人底池多方胜率约 ${avgEqPct}%，DCFR+（${iterations} 轮）推荐以「${primary.label} (${primary.freqPct}%)」为主频决策。`
+      ? `${activeCount}人底池模型胜率约 ${avgEqPct}%，DCFR+（${iterations} 轮）推荐以「${primary.label} (${primary.freqPct}%)」为主频决策。`
       : `当前手牌对抗对手范围平均胜率约 ${avgEqPct}%，DCFR+（${iterations} 轮）推荐以「${primary.label} (${primary.freqPct}%)」为主频决策。`,
     reason: `${is3BetPot ? '3-Bet 底池' : '单次加注底池'} · ${isMultiway ? `${activeCount}人底池 · ` : ''}${heroIsIP ? '有利位置 (IP)' : '不利位置 (OOP)'}，基于阻断牌与抽象下注树在 ${solveMs}ms 内收敛。`,
-    limitations: isMultiway
-      ? `${activeCount}人底池多方 DCFR+ 近似均衡解`
-      : '基于先验范围与抽象下注树的实时 DCFR+ 近似均衡解'
+    limitations: [
+      simulated ? '按指定人数试算，沿用本手牌面、底池与合法动作。' : '',
+      isMultiway ? `${activeCount} 人模型使用同一先验对手范围及近似联合概率，省略逐座行动与边池。`
+        : '基于先验范围与抽象下注树的实时 DCFR+ 近似均衡解。'
+    ].join('')
   };
 }
 

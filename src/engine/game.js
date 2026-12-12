@@ -7,7 +7,7 @@ const { CATEGORY, evaluateHand, compareScores } = require('./evaluator');
 const { resolveAiPersona } = require('./ai');
 const coach = require('./coach');
 
-const { ERROR_CODES, ACTION_TYPES, PHASES, AVATARS, DEALER_AVATARS, AI_DIFFICULTIES } = protocol;
+const { ERROR_CODES, ACTION_TYPES, PHASES, AVATARS, DEALER_AVATARS, AI_DIFFICULTIES, describeRevealedHighCard } = protocol;
 const BETTING_PHASES = new Set([PHASES.PREFLOP, PHASES.FLOP, PHASES.TURN, PHASES.RIVER]);
 const VALID_AVATAR_IDS = new Set(AVATARS.map((a) => a.id));
 const VALID_DEALER_IDS = new Set(DEALER_AVATARS.map((d) => d.id));
@@ -38,7 +38,7 @@ function nonnegativeInteger(value, fallback) {
 function normalizeMaxSeats(raw) {
   const n = Math.floor(Number(raw));
   if (!Number.isFinite(n)) return protocol.DEFAULT_CONFIG.maxSeats;
-  return Math.max(2, Math.min(8, n));
+  return Math.max(2, Math.min(protocol.MAX_SEATS, n));
 }
 
 function normalizeAvatar(raw, fallback = 'bear') {
@@ -68,7 +68,7 @@ function rankLabel(val) {
   return String(val);
 }
 
-function describeCurrentHand(holeCards, board) {
+function describeCurrentHand(holeCards, board, revealed = false) {
   if (!Array.isArray(holeCards) || holeCards.length < 2) return null;
   if (!Array.isArray(board) || board.length < 3) {
     const r1 = rankVal(holeCards[0]);
@@ -82,7 +82,9 @@ function describeCurrentHand(holeCards, board) {
   const res = evaluateHand([...holeCards, ...board]);
   const s = res.score || [];
   let detail = res.handName;
-  if (res.category === 0) detail = `高牌 ${rankLabel(s[1])}`;
+  if (res.category === CATEGORY.HIGH_CARD) {
+    detail = revealed ? describeRevealedHighCard(res, holeCards) : `高牌 ${rankLabel(s[1])}`;
+  }
   else if (res.category === 1) detail = `一对 ${rankLabel(s[1])}`;
   else if (res.category === 2) detail = `两对 ${rankLabel(s[1])}/${rankLabel(s[2])}`;
   else if (res.category === 3) detail = `三条 ${rankLabel(s[1])}`;
@@ -118,8 +120,7 @@ function describePots(pots) {
 }
 
 /**
- * No-limit Texas Hold'em engine. Seats are an array (2–8 capable); v0.1 is
- * verified for heads-up. All amounts are integer chips.
+ * No-limit Texas Hold'em engine. All amounts are integer chips.
  */
 class PokerEngine {
   constructor(config = {}, options = {}) {
@@ -661,7 +662,8 @@ class PokerEngine {
         handName: r.handName,
         bestFive: r.bestFive.slice()
       });
-      this.log(p.seatIndex, `${p.nickname} 亮牌 ${fmtCards(p.holeCards)}（${r.handName}）`);
+      const handLabel = r.category === CATEGORY.HIGH_CARD ? '' : `（${r.handName}）`;
+      this.log(p.seatIndex, `${p.nickname} 亮牌 ${fmtCards(p.holeCards)}${handLabel}`);
     }
     const pots = this.buildPots();
     const payouts = {};
@@ -680,7 +682,7 @@ class PokerEngine {
       pot.winners = winners;
       const winningHand = results[winners[0]];
       pot.winningHandName = winningHand.category === CATEGORY.HIGH_CARD
-        ? `${winningHand.handName} ${rankLabel(winningHand.score[1])}`
+        ? describeRevealedHighCard(winningHand, this.seats[winners[0]].holeCards)
         : winningHand.handName;
       const share = Math.floor(pot.amount / winners.length);
       let remainder = pot.amount - share * winners.length;
@@ -976,7 +978,7 @@ class PokerEngine {
         hasCards,
         holeCards,
         revealedHandStrength: holeCards !== null && (revealed || (handOver && p.seatIndex === viewerSeat))
-          ? describeCurrentHand(p.holeCards, this.board)
+          ? describeCurrentHand(p.holeCards, this.board, true)
           : null,
         shownCards,
         canShowCards: handOver && p.inHand && Array.isArray(p.holeCards) && p.holeCards.length === 2

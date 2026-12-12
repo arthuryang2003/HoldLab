@@ -20,7 +20,8 @@ const POSITION_NAMES = {
   5: ['BTN', 'SB', 'BB', 'UTG', 'CO'],
   6: ['BTN', 'SB', 'BB', 'UTG', 'HJ', 'CO'],
   7: ['BTN', 'SB', 'BB', 'UTG', 'UTG+1', 'HJ', 'CO'],
-  8: ['BTN', 'SB', 'BB', 'UTG', 'UTG+1', 'LJ', 'HJ', 'CO']
+  8: ['BTN', 'SB', 'BB', 'UTG', 'UTG+1', 'LJ', 'HJ', 'CO'],
+  9: ['BTN', 'SB', 'BB', 'UTG', 'UTG+1', 'UTG+2', 'LJ', 'HJ', 'CO']
 };
 
 const RULES = {
@@ -99,7 +100,7 @@ function isHeroInPosition(view, players, activeOpponents) {
 function computeContestablePot(view, player) {
   const call = view.legalActions?.callAmount || 0;
   let pot = Math.max(0, Number(view.pot) || 0);
-  const players = (view.seats || []).filter(Boolean);
+  const players = (view.seats || []).filter((seat) => seat && seat.inHand !== false);
   if (call > 0 && players.length > 0 && players.every((s) => Number.isFinite(s.totalCommitted))) {
     const cap = (player.totalCommitted || 0) + call;
     const totalCommittedSum = players.reduce((sum, s) => sum + s.totalCommitted, 0);

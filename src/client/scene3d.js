@@ -41,7 +41,9 @@ const SEAT_ANGLE_TEMPLATES = {
   5: [Math.PI * 0.5, Math.PI * 0.88, -Math.PI * 0.78, -Math.PI * 0.22, Math.PI * 0.12],
   6: [Math.PI * 0.5, Math.PI * 0.82, Math.PI * 1.08, -Math.PI * 0.72, -Math.PI * 0.28, Math.PI * 0.18],
   7: [Math.PI * 0.5, Math.PI * 0.78, Math.PI * 1.0, -Math.PI * 0.76, -Math.PI * 0.24, 0.0, Math.PI * 0.22],
-  8: [Math.PI * 0.5, Math.PI * 0.74, Math.PI * 0.94, -Math.PI * 0.86, -Math.PI * 0.66, -Math.PI * 0.34, -Math.PI * 0.14, Math.PI * 0.26]
+  8: [Math.PI * 0.5, Math.PI * 0.74, Math.PI * 0.94, -Math.PI * 0.86, -Math.PI * 0.66, -Math.PI * 0.34, -Math.PI * 0.14, Math.PI * 0.26],
+  9: [Math.PI * 0.5, Math.PI * 0.74, Math.PI * 0.96, -Math.PI * 0.86, -Math.PI * 0.67,
+    -Math.PI * 0.33, -Math.PI * 0.14, Math.PI * 0.04, Math.PI * 0.26]
 };
 
 const TABLE_RX = 5.2;
@@ -322,7 +324,13 @@ function createBoardShadowTexture() {
   });
 }
 
-function createDealerFaceTexture(palette, openness) {
+const DEALER_MAKEUP = {
+  miku: { skin: '#ffe4d8', shadow: '#63546f', lip: '#b74e63', eye: 0.85, lift: 0.11 },
+  sakura: { skin: '#f8d3c5', shadow: '#9b5f73', lip: '#a83d5c', eye: 0.90, lift: 0.09 },
+  yuki: { skin: '#f5e0db', shadow: '#61617b', lip: '#9b5b78', eye: 0.79, lift: 0.14 }
+};
+
+function createDealerFaceTexture(palette, openness, look) {
   return paintedTexture(512, 512, (ctx, width, height) => {
     const oval = (x, y, rx, ry, color, angle = 0) => {
       ctx.fillStyle = color;
@@ -330,7 +338,7 @@ function createDealerFaceTexture(palette, openness) {
       ctx.ellipse(x, y, rx, ry, angle, 0, TAU);
       ctx.fill();
     };
-    ctx.fillStyle = '#ffdfd0';
+    ctx.fillStyle = look.skin;
     ctx.fillRect(0, 0, width, height);
     const porcelain = ctx.createRadialGradient(256, 229, 35, 256, 259, 170);
     porcelain.addColorStop(0, '#fff2e8');
@@ -344,11 +352,11 @@ function createDealerFaceTexture(palette, openness) {
       cheek.addColorStop(0, palette.blush);
       cheek.addColorStop(1, '#ee8c9c00');
       oval(cheekX, 301, 34, 17, cheek, side * -0.1);
-      for (const dx of [-9, 0, 9]) oval(cheekX + dx, 301, 1.2, 3.6, '#ca74828f', 0.39);
+      oval(cheekX - side * 11, 288, 23, 5, '#fff0e775', -side * 0.21);
 
       ctx.save();
-      ctx.translate(256 + side * 81, 256);
-      ctx.scale(side * 1.19, 1.22);
+      ctx.translate(256 + side * 79, 255);
+      ctx.scale(side * 1.24, 1.13);
       ctx.lineCap = 'round';
       ctx.strokeStyle = palette.brow;
       ctx.beginPath();
@@ -366,7 +374,12 @@ function createDealerFaceTexture(palette, openness) {
       ctx.stroke();
 
       // Compress the painted iris and highlights into a closed lash line.
-      ctx.scale(1, openness);
+      ctx.scale(1, openness * look.eye);
+      ctx.rotate(-look.lift);
+      const eyeshadow = ctx.createRadialGradient(10, -24, 4, 10, -24, 36);
+      eyeshadow.addColorStop(0, `${look.shadow}a0`);
+      eyeshadow.addColorStop(1, `${look.shadow}00`);
+      oval(9, -25, 36, 17, eyeshadow, -0.1);
       const outline = new Path2D();
       outline.moveTo(-34, 1);
       outline.bezierCurveTo(-27, -31, 14, -39, 36, -8);
@@ -393,8 +406,8 @@ function createDealerFaceTexture(palette, openness) {
       oval(-4, -7, 10, 17, '#32253d');
       oval(6, 17, 4, 2, '#fff2dfac', -0.18);
       for (const x of [-16, -10, 5, 12]) oval(x, 15, 1.5, 4, '#fff1cf9c', x * 0.031);
-      oval(-11, -13, 7, 8, '#fffaf3', -0.4);
-      oval(9, 7, 4, 4, '#ffffff');
+      oval(-11, -13, 5.4, 6.1, '#fffaf3', -0.4);
+      oval(9, 7, 3.3, 3.3, '#ffffff');
       ctx.restore();
 
       ctx.strokeStyle = '#a66576';
@@ -429,15 +442,27 @@ function createDealerFaceTexture(palette, openness) {
       }
     }
 
-    oval(258, 293, 5, 2.5, '#da9a87', -0.31);
-    oval(255, 288, 4, 2, '#fff7ed', -0.31);
-    oval(256, 329, 13, 3, '#efa79170');
-    ctx.strokeStyle = '#a94860';
-    ctx.lineWidth = 3.6;
+    oval(255, 285, 3, 9, '#fff6ea9b', -0.31);
+    oval(258, 296, 7, 2.8, '#c47d7260', -0.21);
+    oval(252, 293, 4.7, 2, '#fff7edf0', -0.31);
+    oval(256, 337, 13, 3, '#efa79170');
+    ctx.fillStyle = `${look.lip}b8`;
+    ctx.beginPath();
+    ctx.moveTo(232, 317);
+    ctx.quadraticCurveTo(244, 318, 250, 314);
+    ctx.quadraticCurveTo(254, 313, 256, 316);
+    ctx.quadraticCurveTo(263, 312, 267, 316);
+    ctx.quadraticCurveTo(274, 318, 280, 315);
+    ctx.bezierCurveTo(272, 326, 257, 333, 243, 323);
+    ctx.closePath();
+    ctx.fill();
+    oval(259, 324, 9.5, 1.5, '#ffe6dcab', -0.11);
+    ctx.strokeStyle = look.lip;
+    ctx.lineWidth = 1.9;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(239, 317);
-    ctx.bezierCurveTo(246, 322, 266, 325, 273, 315);
+    ctx.moveTo(233, 317);
+    ctx.bezierCurveTo(246, 320, 263, 325, 279, 315);
     ctx.stroke();
   });
 }
@@ -1386,7 +1411,7 @@ function createOvalTable(feltTex) {
   // Beveled leather bolster with real circular cutouts over the recessed cup wells.
   const bolster = ellipsePath(new THREE.Shape(), TABLE_OUTER_RX - 0.045, TABLE_OUTER_RZ - 0.045);
   bolster.holes.push(ellipsePath(new THREE.Path(), TABLE_RX + 0.021, TABLE_RZ + 0.021));
-  const wellPositions = SEAT_ANGLE_TEMPLATES[8].map(a => new THREE.Vector2(
+  const wellPositions = SEAT_ANGLE_TEMPLATES[9].map(a => new THREE.Vector2(
     Math.cos(a) * (TABLE_RX + TABLE_OUTER_RX) / 2, Math.sin(a) * (TABLE_RZ + TABLE_OUTER_RZ) / 2
   ));
   for (const { x, y } of wellPositions) {
@@ -1700,9 +1725,85 @@ function paintAnimalMuzzle(type, style) {
   });
 }
 
+const ANIMAL_SUITS = {
+  bear: [0x273144, 0x17202f, 0xfff4e5, 'bow'],
+  shark: [0x35526a, 0x233a52, 0xe3f4ff, 'tie'],
+  lion: [0x38283f, 0x564064, 0xfff1da, 'cravat'],
+  shiba: [0x584037, 0x362732, 0xffecd2, 'tie'],
+  fox: [0x244441, 0x173132, 0xf4eee1, 'cravat'],
+  rabbit: [0x695581, 0x443557, 0xf5ecfb, 'bow']
+};
+
+function dressAnimal(chest, jacketColor, lapelColor, shirt, silk, gold, neckwear, oval) {
+  const satin = characterMat(lapelColor, 0.49, { sheen: 0.35 });
+  const waistcoat = characterMat(new THREE.Color(jacketColor).lerp(shirt.color, 0.17), 0.74);
+  const panel = (material, points, offset) => {
+    // Subdivide the pattern before draping it over the curved torso.
+    const vertices = [];
+    const normals = [];
+    const outline = points.map(([x, y]) => new THREE.Vector2(x, y));
+    const divisions = 7;
+    for (const indices of THREE.ShapeUtils.triangulateShape(outline, [])) {
+      const [a, b, c] = indices.map(index => outline[index]);
+      const vertex = (u, v) => {
+        const x = a.x + (b.x - a.x) * u / divisions + (c.x - a.x) * v / divisions;
+        const y = a.y + (b.y - a.y) * u / divisions + (c.y - a.y) * v / divisions;
+        const width = 0.423 - 0.75 * (y - 0.42) ** 2;
+        const front = Math.sqrt(Math.max(0.008, width ** 2 - x ** 2));
+        const normalLength = Math.hypot(0.94 * x, 1.41 * width * (y - 0.42), front);
+        vertices.push(x, y, 0.94 * front + offset);
+        normals.push(0.94 * x / normalLength, 1.41 * width * (y - 0.42) / normalLength, front / normalLength);
+      };
+      for (let u = 0; u < divisions; u++) {
+        for (let v = 0; v < divisions - u; v++) {
+          vertex(u, v);
+          vertex(u + 1, v);
+          vertex(u, v + 1);
+          if (u + v < divisions - 1) {
+            vertex(u + 1, v);
+            vertex(u + 1, v + 1);
+            vertex(u, v + 1);
+          }
+        }
+      }
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+    geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+    placeMesh(chest, geometry, material, 0, 0, 0);
+  };
+  panel(shirt, [[-0.16, 0.86], [0.16, 0.86], [0.19, 0.71], [0.09, 0.43], [-0.09, 0.43], [-0.19, 0.71]], 0.014);
+  panel(waistcoat, [[0, 0.54], [0.13, 0.66], [0.19, 0.47], [0.14, 0.26], [-0.14, 0.26], [-0.19, 0.47], [-0.13, 0.66]], 0.018);
+  for (const side of [-1, 1]) {
+    const mirror = points => points.map(([x, y]) => [x * side, y]);
+    panel(satin, mirror([[0.18, 0.83], [0.263, 0.75], [0.215, 0.68], [0.286, 0.635], [0.071, 0.43], [0.133, 0.69]]), 0.026);
+    panel(shirt, mirror([[0.025, 0.81], [0.14, 0.866], [0.17, 0.799], [0.092, 0.724]]), 0.038);
+    if (neckwear === 'bow') {
+      panel(silk, mirror([[0, 0.751], [0.11, 0.788], [0.135, 0.763], [0.12, 0.714], [0.017, 0.731]]), 0.049);
+    }
+  }
+  panel(silk, [[0.23, 0.628], [0.265, 0.665], [0.302, 0.648], [0.311, 0.616]], 0.038);
+  panel(satin, [[0.215, 0.627], [0.318, 0.625], [0.313, 0.603], [0.218, 0.605]], 0.041);
+  if (neckwear === 'bow') {
+    oval(chest, silk, 0, 0.747, 0.38, 0.037, 0.033, 0.025);
+  } else {
+    const cravat = neckwear === 'cravat';
+    const width = cravat ? 0.071 : 0.052;
+    const hem = cravat ? 0.56 : 0.46;
+    panel(silk, [[-0.027, 0.752], [0.027, 0.752], [width, hem + 0.04], [0, hem], [-width, hem + 0.04]], 0.045);
+    panel(silk, [[-0.04, 0.784], [0.04, 0.784], [0.031, 0.737], [-0.031, 0.737]], 0.054);
+    if (cravat) oval(chest, gold, 0, 0.697, 0.397, 0.023, 0.026, 0.015);
+  }
+  for (const y of [0.435, 0.345, 0.27]) oval(chest, gold, 0.021, y, y > 0.3 ? 0.421 : 0.404, 0.018, 0.018, 0.011);
+  oval(chest, gold, -0.213, 0.681, 0.331, 0.017, 0.029, 0.013).rotation.z = -0.44;
+}
+
 function createAnimalModel(type, assets) {
   const style = ANIMAL_STYLE[type];
-  const { orb, detail, faceGeo, gold, visorGeo } = assets;
+  const { detail, faceGeo, gold } = assets;
+  const [jacketColor, lapelColor, shirtColor, neckwear] = ANIMAL_SUITS[type];
+  const jacket = characterMat(jacketColor, 0.63, { sheen: 0.24 });
+  const shirt = characterMat(shirtColor, 0.67);
   const fur = characterMat(style.fur, 0.59, { sheen: 0.16, sheenColor: 0xffdfc7 });
   const cream = characterMat(style.cream, 0.66);
   const inner = characterMat(style.inner, 0.68);
@@ -1717,10 +1818,10 @@ function createAnimalModel(type, assets) {
   const chest = new THREE.Group();
   chest.name = 'chest';
   body.add(chest);
-  placeMesh(chest, assets.torsoGeo, fur, 0, 0, 0).castShadow = true;
+  placeMesh(chest, assets.torsoGeo, jacket, 0, 0, 0).castShadow = true;
   const oval = (parent, material, x, y, z, sx, sy, sz) =>
     sculptOval(parent, detail, material, x, y, z, sx, sy, sz);
-  oval(chest, cream, 0, 0.50, 0.255, 0.282, 0.355, 0.18);
+  dressAnimal(chest, jacketColor, lapelColor, shirt, silk, gold, neckwear, oval);
 
   const head = new THREE.Group();
   head.name = 'head';
@@ -1748,9 +1849,11 @@ function createAnimalModel(type, assets) {
     arm.position.set(side * 0.33, 0.664, 0.017);
     arm.rotation.z = side * 0.25;
     body.add(arm);
-    oval(arm, fur, 0, -0.17, 0.058, type === 'shark' ? 0.125 : 0.132, 0.235, 0.139);
+    oval(arm, jacket, 0, -0.135, 0.048, 0.138, 0.197, 0.139);
+    oval(arm, shirt, 0, -0.257, 0.095, 0.121, 0.063, 0.119);
+    oval(arm, gold, side * 0.065, -0.255, 0.192, 0.017, 0.016, 0.011);
     oval(arm, type === 'fox' ? dark : fur, 0, -0.307, 0.112, 0.137, 0.097, 0.128);
-    oval(body, fur, side * 0.213, 0.117, 0.198, 0.176, 0.117, 0.245).castShadow = true;
+    oval(body, jacket, side * 0.213, 0.117, 0.171, 0.176, 0.117, 0.206).castShadow = true;
     oval(body, type === 'fox' ? dark : cream, side * 0.213, 0.122, 0.344, 0.124, 0.072, 0.104);
     if (type === 'shark') continue;
 
@@ -1813,28 +1916,6 @@ function createAnimalModel(type, assets) {
     }
   }
 
-  if (type === 'shiba') {
-    const collar = placeMesh(chest, assets.collarGeo, silk, 0, 0.76, 0.019);
-    collar.rotation.x = Math.PI / 2;
-    oval(chest, gold, 0, 0.729, 0.367, 0.06, 0.064, 0.047);
-    oval(chest, dark, 0, 0.709, 0.404, 0.028, 0.009, 0.01);
-  } else {
-    for (const side of [-1, 1]) {
-      const bow = placeMesh(chest, assets.bowGeo, silk, 0, 0.808, 0.378);
-      bow.scale.x = side;
-      bow.rotation.y = side * 0.15;
-    }
-    oval(chest, gold, 0, 0.808, 0.404, 0.044, 0.044, 0.03);
-  }
-
-  const visor = new THREE.Group();
-  visor.position.set(type === 'rabbit' ? 0.05 : -0.026, 0.325, 0.21);
-  visor.rotation.set(-0.17, 0, type === 'lion' ? -0.16 : 0.08);
-  head.add(visor);
-  sculptOval(visor, orb, silk, 0, 0.005, -0.022, 0.298, 0.068, 0.148);
-  placeMesh(visor, visorGeo, silk, 0, -0.012, 0);
-  oval(visor, gold, 0, 0.035, 0.101, 0.038, 0.028, 0.013);
-
   collectObjectResources(body, true, assets.resources);
   for (const material of faces) assets.resources.add(material).add(material.map);
   return { body, faces };
@@ -1854,19 +1935,9 @@ function createCharacterAssets() {
     taperGeo: sculptLathe([[0, 0], [0.76, 0.11], [0.98, 0.37], [0.80, 0.62],
       [0.40, 0.88], [0, 1]], 1, 20, 20),
     curlGeo: new THREE.TorusGeometry(0.117, 0.058, 9, 24, TAU * 0.83),
-    collarGeo: new THREE.TorusGeometry(0.302, 0.043, 10, 28),
     haloGeo: new THREE.RingGeometry(0.58, 0.78, 36)
   };
   assets.faceGeo = animalFaceGeometry(assets.orb);
-  assets.visorGeo = dealerFabric(new THREE.Group(), assets.gold, 0, 0, 0, shape => {
-    shape.moveTo(-0.28, 0.014).quadraticCurveTo(0, 0.079, 0.28, 0.014);
-    shape.quadraticCurveTo(0.237, -0.162, 0, -0.194).quadraticCurveTo(-0.237, -0.162, -0.28, 0.014);
-    shape.closePath();
-  }, 0.013).geometry.rotateX(-Math.PI / 2);
-  assets.bowGeo = dealerFabric(new THREE.Group(), assets.gold, 0, 0, 0, shape => {
-    shape.moveTo(0, 0).bezierCurveTo(0.065, 0.036, 0.18, 0.101, 0.182, 0.041);
-    shape.quadraticCurveTo(0.195, -0.089, 0.157, -0.065).quadraticCurveTo(0.06, -0.038, 0, 0);
-  }, 0.013).geometry;
   for (const resource of Object.values(assets)) {
     if (resource.isBufferGeometry || resource.isMaterial) assets.resources.add(resource);
   }
@@ -2092,8 +2163,8 @@ function createAnimeDealer(type, faceTextures) {
   const bodyGroup = new THREE.Group();
   root.add(bodyGroup);
 
-  const skin = characterMat(0xffdfd0, 0.65);
-  const hairFinish = { clearcoat: 0.43, clearcoatRoughness: 0.3 };
+  const skin = characterMat(DEALER_MAKEUP[type].skin, 0.65);
+  const hairFinish = { clearcoat: 0.37, clearcoatRoughness: 0.37 };
   const hair = characterMat(palette.hair, 0.34, hairFinish);
   const hairShadow = characterMat(palette.shadow, 0.43, hairFinish);
   const hairLight = characterMat(palette.highlight, 0.36, hairFinish);
@@ -2106,6 +2177,7 @@ function createAnimeDealer(type, faceTextures) {
   const gloveSeam = characterMat(0xe1c9c0, 0.68);
   const silk = characterMat(palette.silk, 0.34, { clearcoat: 0.27 });
   const gold = characterMat(0xd7ad69, 0.34, { metalness: 0.52 });
+  const pearl = characterMat(0xf9e5dc, 0.38, { clearcoat: 0.36 });
   const bead = new THREE.SphereGeometry(1, 16, 12);
   const oval = (parent, material, x, y, z, sx, sy, sz) => {
     const mesh = placeMesh(parent, bead, material, x, y, z);
@@ -2138,23 +2210,30 @@ function createAnimeDealer(type, faceTextures) {
   ], 3));
   bib.setIndex([0, 3, 5, 0, 5, 2, 2, 5, 4, 2, 4, 1, 3, 6, 5, 5, 6, 8, 5, 8, 7, 5, 7, 4]);
   bib.computeVertexNormals();
-  placeMesh(bodyGroup, bib, white, 0, 0, 0);
+  placeMesh(bodyGroup, bib, white, 0, 0, 0.031);
   for (const side of [-1, 1]) {
     curveLine(bodyGroup, gold, [
-      [side * 0.19, 1.91, 0.339], [side * 0.097, 1.73, 0.35], [0, 1.58, 0.332]
+      [side * 0.19, 1.91, 0.369], [side * 0.097, 1.73, 0.38], [0, 1.58, 0.362]
     ], 0.009);
     const collar = dealerFabric(bodyGroup, cuffMat, side * 0.022, 2.01, 0.296, shape => {
       shape.moveTo(0, 0.057).lineTo(0.124, 0.099).lineTo(0.169, -0.005).lineTo(0.081, -0.095).closePath();
     });
     collar.scale.x = side;
     collar.rotation.x = -0.68;
-    const bow = dealerFabric(bodyGroup, silk, 0, 1.959, 0.371, shape => {
+    const bow = dealerFabric(bodyGroup, silk, 0, 1.959, 0.406, shape => {
       shape.moveTo(0, 0.009).bezierCurveTo(0.044, 0.035, 0.135, 0.09, 0.153, 0.055);
       shape.quadraticCurveTo(0.175, 0.01, 0.151, -0.052);
       shape.bezierCurveTo(0.135, -0.077, 0.043, -0.034, 0, -0.013).closePath();
     }, 0.014);
     bow.scale.x = side;
     bow.rotation.y = side * 0.14;
+    if (type !== 'miku') bow.scale.set(side * 0.71, 0.65, 0.74);
+    const lapel = dealerFabric(bodyGroup, folds, side * 0.107, 1.85, 0.35, shape => {
+      shape.moveTo(0.13, 0.17).lineTo(0.25, 0.09).lineTo(0.169, 0.024).lineTo(0.20, -0.006)
+        .quadraticCurveTo(0.128, -0.13, 0.009, -0.27).quadraticCurveTo(0.077, -0.112, 0.098, 0.071).closePath();
+    }, 0.011);
+    lapel.scale.x = side;
+    lapel.rotation.set(0.15, side * 0.44, 0);
     curveLine(bodyGroup, gold, [
       [side * 0.24, 1.34, 0.244], [side * 0.31, 1.36, 0.205], [side * 0.35, 1.38, 0.154]
     ], 0.008);
@@ -2168,7 +2247,21 @@ function createAnimeDealer(type, faceTextures) {
       [side * 0.015, 0.991, 0.342], [side * 0.22, 1.029, 0.313], [side * 0.418, 1.125, 0.18]
     ], 0.009);
   }
-  oval(bodyGroup, silk, 0, 1.959, 0.395, 0.039, 0.041, 0.027);
+  oval(bodyGroup, silk, 0, 1.959, 0.43, 0.039, 0.041, 0.027);
+  if (type === 'sakura') {
+    const brooch = oval(bodyGroup, gold, 0, 1.921, 0.441, 0.033, 0.043, 0.015);
+    brooch.rotation.z = -0.22;
+    oval(bodyGroup, pearl, 0, 1.923, 0.454, 0.018, 0.029, 0.009);
+  } else if (type === 'yuki') {
+    for (const side of [-1, 1]) {
+      const ribbon = dealerFabric(bodyGroup, silk, side * 0.026, 1.94, 0.421, shape => {
+        shape.moveTo(0, 0).lineTo(0.042, -0.012).lineTo(0.091, -0.22).lineTo(0.056, -0.193)
+          .lineTo(0.04, -0.226).closePath();
+      }, 0.006);
+      ribbon.scale.x = side;
+      ribbon.rotation.x = 0.06;
+    }
+  }
   for (const [y, z] of [[1.52, 0.294], [1.39, 0.287], [1.26, 0.291], [1.13, 0.306]]) {
     oval(bodyGroup, gold, 0, y, z, 0.024, 0.024, 0.013);
   }
@@ -2212,26 +2305,37 @@ function createAnimeDealer(type, faceTextures) {
   const headGroup = new THREE.Group();
   headGroup.position.set(0, 2.586, 0.034);
   bodyGroup.add(headGroup);
+  const jaw = type === 'sakura' ? 1.035 : type === 'yuki' ? 0.92 : 0.97;
   const headGeometry = sculptLathe([
-    [0, -0.435], [0.14, -0.413], [0.265, -0.354], [0.35, -0.267],
-    [0.417, -0.148], [0.449, -0.015], [0.448, 0.119], [0.408, 0.267],
-    [0.314, 0.385], [0.17, 0.45], [0, 0.471]
-  ], 0.86, 46, 56);
+    [0, -0.433], [0.118 * jaw, -0.416], [0.244 * jaw, -0.356], [0.321 * jaw, -0.272],
+    [0.389 * jaw, -0.156], [0.431, -0.022], [0.433, 0.118], [0.402, 0.267],
+    [0.315, 0.385], [0.17, 0.45], [0, 0.471]
+  ], 0.86, 56, 64);
   const faceUV = headGeometry.attributes.uv;
   const vertices = headGeometry.attributes.position;
   for (let i = 0; i < faceUV.count; i++) {
     const x = vertices.getX(i);
+    const y = vertices.getY(i);
     const z = vertices.getZ(i);
     const u = 0.5 + x / 1.02;
     faceUV.setXY(i, z >= 0 ? u : THREE.MathUtils.lerp(u, x < 0 ? 0 : 1, Math.min(1, -z * 7)),
-      0.5 + vertices.getY(i) / 1.02);
+      0.5 + y / 1.02);
+    if (z > 0) {
+      const nose = 0.038 * Math.exp(-((x / 0.061) ** 2 + ((y + 0.068) / 0.078) ** 2));
+      const lips = 0.016 * Math.exp(-((x / 0.095) ** 2 + ((y + 0.13) / 0.022) ** 2));
+      vertices.setZ(i, z + (nose + lips) * Math.min(1, z * 6));
+    }
   }
-  const faceMaterial = characterMat(0xf0dcd1, 0.67, { map: faceTextures[0], envMapIntensity: 0.22 });
+  headGeometry.computeVertexNormals();
+  const faceMaterial = characterMat(0xfaf2eb, 0.65, { map: faceTextures[0], envMapIntensity: 0.22 });
   const head = placeMesh(headGroup, headGeometry, faceMaterial, 0, 0, 0);
   head.castShadow = true;
   for (const side of [-1, 1]) {
     oval(headGroup, skin, side * 0.43, -0.096, 0.019, 0.061, 0.104, 0.064);
     oval(headGroup, gold, side * 0.437, -0.163, 0.068, 0.023, 0.028, 0.016);
+    curveLine(headGroup, gold, [[side * 0.439, -0.174, 0.073], [side * 0.450, -0.206, 0.072],
+      [side * 0.438, -0.231, 0.079]], 0.005);
+    oval(headGroup, type === 'miku' ? silk : pearl, side * 0.438, -0.237, 0.079, 0.014, 0.025, 0.015);
   }
 
   const cap = new THREE.PlaneGeometry(1, 1, 48, 20);
@@ -2240,7 +2344,8 @@ function createAnimeDealer(type, faceTextures) {
   for (let i = 0; i < capPositions.count; i++) {
     const angle = (capUV.getX(i) - 0.5) * TAU;
     const front = (1 + Math.cos(angle)) / 2;
-    const hem = THREE.MathUtils.lerp(2.24, 1.32, front ** 1.7);
+    const frontHem = type === 'sakura' ? 1.33 : type === 'yuki' ? 1.12 : 1.25;
+    const hem = THREE.MathUtils.lerp(2.25, frontHem, front ** 1.7);
     const latitude = (1 - capUV.getY(i)) * hem;
     capPositions.setXYZ(i, 0.488 * Math.sin(angle) * Math.sin(latitude),
       0.034 + 0.488 * Math.cos(latitude), -0.018 + 0.439 * Math.cos(angle) * Math.sin(latitude));
@@ -2250,12 +2355,12 @@ function createAnimeDealer(type, faceTextures) {
 
   const part = type === 'sakura' ? -1 : 1;
   for (const [material, sections] of [
-    [hair, [[0.12, 0.497, 0.12, 0.01], [0.052, 0.406, 0.30, 0.133], [-0.098, 0.29, 0.409, 0.133], [-0.241, 0.162, 0.366, 0.005]]],
-    [hairLight, [[0.164, 0.47, 0.15, 0.003], [0.052, 0.392, 0.368, 0.059], [-0.077, 0.295, 0.452, 0.054], [-0.215, 0.193, 0.397, 0.003]]],
-    [hair, [[0.143, 0.465, 0.18, 0.01], [0.226, 0.36, 0.322, 0.118], [0.279, 0.238, 0.344, 0.105], [0.325, 0.113, 0.275, 0.003]]],
-    [hairShadow, [[-0.041, 0.492, 0.09, 0.003], [-0.218, 0.372, 0.318, 0.125], [-0.321, 0.233, 0.329, 0.09], [-0.39, 0.116, 0.236, 0.004]]]
+    [hair, [[0.135, 0.462, 0.16, 0.005], [0.04, 0.402, 0.305, 0.113], [-0.096, 0.292, 0.4, 0.126], [-0.26, 0.153, 0.35, 0.005]]],
+    [hairGlint, [[0.146, 0.455, 0.187, 0.002], [0.046, 0.384, 0.345, 0.046], [-0.086, 0.283, 0.443, 0.039], [-0.23, 0.182, 0.389, 0.003]]],
+    [hair, [[0.145, 0.452, 0.17, 0.007], [0.223, 0.351, 0.287, 0.071], [0.296, 0.234, 0.325, 0.075], [0.337, 0.108, 0.271, 0.003]]],
+    [hairShadow, [[-0.062, 0.461, 0.13, 0.004], [-0.204, 0.352, 0.289, 0.064], [-0.318, 0.226, 0.303, 0.067], [-0.389, 0.102, 0.228, 0.004]]]
   ]) {
-    dealerStrand(headGroup, material, sections.map(([x, y, z, width]) => [x * part, y, z, width]), 0.4);
+    dealerStrand(headGroup, material, sections.map(([x, y, z, width]) => [x * part, y, z, width]), 0.27);
   }
 
   const swayParts = [];
@@ -2274,11 +2379,10 @@ function createAnimeDealer(type, faceTextures) {
   }
 
   if (type === 'miku') {
-    const headset = makeMat(0x242239, 0.38, 0.24);
-    const ribbon = makeMat(0xe478a0, 0.4, 0.22);
+    const ribbon = characterMat(0x21464d, 0.35, { sheen: 0.25, sheenColor: palette.highlight });
     for (const side of [-1, 1]) {
       const tail = new THREE.Group();
-      tail.position.set(side * 0.452, 0.275, -0.13);
+      tail.position.set(side * 0.405, 0.233, -0.16);
       headGroup.add(tail);
       swayParts.push({ node: tail, side });
       for (const [offset, material] of [[0, hair], [-0.093, hairShadow], [0.105, hairLight]]) {
@@ -2289,16 +2393,16 @@ function createAnimeDealer(type, faceTextures) {
           [side * (0.52 + offset), -1.19 + offset, -0.125, 0.004]
         ], 0.67);
       }
-      for (const [offset, width, material] of [[0, 0.092, headset], [0.037, 0.02, ribbon]]) {
+      for (const [offset, width, material] of [[0, 0.066, ribbon], [0.035, 0.01, gold]]) {
         const tie = placeMesh(tail, new THREE.CylinderGeometry(0.125, 0.125, width, 8),
           material, side * 0.046, -0.013 + offset, -0.005);
         tie.rotation.z = side * 1.03;
       }
-      oval(headGroup, headset, side * 0.459, -0.061, 0.058, 0.058, 0.105, 0.105);
-      oval(headGroup, hairLight, side * 0.509, -0.061, 0.058, 0.014, 0.07, 0.07);
+      if (side > 0) {
+        curveLine(headGroup, gold, [[0.452, 0.174, 0.286], [0.425, 0.205, 0.326], [0.394, 0.245, 0.337]], 0.009);
+        oval(headGroup, pearl, 0.416, 0.217, 0.337, 0.017, 0.018, 0.016);
+      }
     }
-    curveLine(headGroup, headset, [[0.49, -0.1, 0.12], [0.428, -0.188, 0.27], [0.312, -0.247, 0.32]], 0.013);
-    oval(headGroup, headset, 0.3, -0.248, 0.325, 0.033, 0.018, 0.018);
   } else {
     const locks = new THREE.Group();
     headGroup.add(locks);
@@ -2307,8 +2411,8 @@ function createAnimeDealer(type, faceTextures) {
       const x = i * 0.122;
       dealerStrand(locks, i % 3 === 0 ? hairLight : i % 3 === 1 ? hairShadow : hair, [
         [x * 0.74, 0.288, -0.285, 0.035], [x, 0.055, -0.283, 0.168],
-        [x * 1.36, -0.34, -0.253, 0.16], [x * 1.64 + 0.035, -0.73, -0.223, 0.109],
-        [x * 1.68 - 0.10, -1.08 + Math.abs(x) * 0.22, -0.173, 0.004]
+        [x * 1.36, -0.34, -0.253, 0.16], [x * 1.64 + 0.035, type === 'sakura' ? -0.58 : -0.73, -0.223, 0.109],
+        [x * 1.68 - 0.10, (type === 'sakura' ? -0.77 : -1.08) + Math.abs(x) * 0.22, -0.173, 0.004]
       ]);
     }
 
@@ -2338,16 +2442,13 @@ function createAnimeDealer(type, faceTextures) {
         oval(headGroup, silk, side * 0.547, -0.743, 0.056, 0.038, 0.026, 0.035);
       }
 
-      const jewel = new THREE.OctahedronGeometry(1);
-      const crystal = makeMat(0x629ed5, 0.28, 0.31, { emissive: 0x364a68, emissiveIntensity: 0.28 });
       curveLine(headGroup, gold, [
-        [-0.32, 0.342, 0.296], [-0.18, 0.414, 0.319], [0, 0.447, 0.323],
-        [0.18, 0.414, 0.319], [0.32, 0.342, 0.296]
-      ], 0.014);
-      for (let i = -2; i <= 2; i++) {
-        const gem = placeMesh(headGroup, jewel, crystal, i * 0.104, 0.501 - Math.abs(i) * 0.041, 0.348);
-        gem.scale.set(0.044 - Math.abs(i) * 0.008, 0.087 - Math.abs(i) * 0.022, 0.035);
-        gem.rotation.z = -i * 0.17;
+        [0.28, 0.382, 0.291], [0.342, 0.337, 0.304], [0.393, 0.28, 0.277], [0.426, 0.209, 0.245]
+      ], 0.01);
+      for (let i = 0; i < 5; i++) {
+        const size = 0.025 - i * 0.0024;
+        oval(headGroup, pearl, 0.294 + i * 0.031, 0.379 - i * 0.036,
+          0.311 - i * 0.012, size, size, size * 0.82);
       }
     }
   }
@@ -3894,7 +3995,7 @@ function createSceneController() {
     dealerBtnTex = createDealerButtonTexture();
     characterAssets = createCharacterAssets();
     dealerFaceTextures = Object.fromEntries(Object.entries(DEALER_PALETTES).map(([type, palette]) => [
-      type, [1, 0.65, 0.30, 0.035].map(openness => createDealerFaceTexture(palette, openness))
+      type, [1, 0.65, 0.30, 0.035].map(openness => createDealerFaceTexture(palette, openness, DEALER_MAKEUP[type]))
     ]));
 
     cardGeo = createCardGeometry(0.68, 0.018, 0.96);
@@ -3996,7 +4097,7 @@ function createSceneController() {
       setDealer(view.dealerAvatar);
     }
 
-    const count = THREE.MathUtils.clamp(view.config?.maxSeats || view.seats?.length || 2, 2, 8);
+    const count = THREE.MathUtils.clamp(view.config?.maxSeats || view.seats?.length || 2, 2, 9);
     const rawSeats = Array.isArray(view.seats) ? view.seats.filter(seat =>
       Number.isInteger(seat?.seatIndex) && seat.seatIndex >= 0 && seat.seatIndex < count) : [];
     const viewerSeat = Number.isInteger(view.viewerSeat) && view.viewerSeat >= 0 && view.viewerSeat < count
@@ -4109,7 +4210,7 @@ function createSceneController() {
       deferredShowdown = { showdownBySeat, winnerSeatSet };
     }
 
-    ordered.slice(0, 8).forEach((seat) => {
+    ordered.slice(0, count).forEach((seat) => {
       const angle = seatAngles.get(seat.seatIndex);
       const avatarType = AVATAR_TYPES.includes(seat.avatar)
         ? seat.avatar : AVATAR_TYPES[seat.seatIndex % AVATAR_TYPES.length];

@@ -1275,13 +1275,6 @@ button.seat-avatar:hover,
   color: #fff;
 }
 
-.player-tag-btn.ptag-tag { background: #4c6ef5; border-color: #748ffc; }
-.player-tag-btn.ptag-lag { background: #e64980; border-color: #f783ac; }
-.player-tag-btn.ptag-station { background: #e89020; border-color: #ffc078; }
-.player-tag-btn.ptag-rock { background: #606c7a; border-color: #9aa5b1; }
-.player-tag-btn.ptag-maniac { background: #9c36b5; border-color: #da77f2; }
-.player-tag-btn.ptag-fish { background: #15aabf; border-color: #66d9e8; }
-
 /* ==================== 牌桌提示、公共牌与底池 ==================== */
 
 .phase-line {
@@ -1498,7 +1491,22 @@ button.seat-avatar:hover,
   z-index: 1;
 }
 
-.is-opponent .seat-portrait > .player-tag-btn {
+.is-opponent .seat-portrait > .player-tag-btn.has-tag {
+  top: auto;
+  bottom: -6px;
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+  min-height: 15px;
+  width: max-content;
+  padding: 0 2px;
+  font-size: 10px;
+  line-height: 1.2;
+  white-space: nowrap;
+  border-radius: 5px;
+}
+
+.is-opponent .seat-portrait > .player-tag-btn:not(.has-tag) {
   top: auto;
   bottom: -5px;
   min-height: 15px;
@@ -2677,6 +2685,29 @@ button.seat-avatar:hover,
   white-space: nowrap;
 }
 
+.gto-trial {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin: 6px 0;
+  font-size: 12px;
+}
+.gto-trial select {
+  width: auto;
+  min-height: 28px;
+  padding: 2px 6px;
+  font-size: inherit;
+}
+.gto-trial-result {
+  padding: 6px 8px;
+  border-left: 2px solid var(--gold);
+  background: var(--gold-soft);
+  color: var(--gold-bright);
+  font-size: 12px;
+}
+
 .coach-card-body {
   padding: 6px 10px 9px;
   border-top: 1px solid var(--gold-soft);
@@ -3099,16 +3130,29 @@ button.seat-avatar:hover,
 
 .tag-choice.selected {
   color: #fff;
-  border-color: transparent;
+  background: #475569;
+  border-color: var(--champagne);
   box-shadow: 0 3px 10px rgba(24, 14, 38, 0.22);
 }
 
-.tag-choice.selected[data-tag="tag"] { background: #4c6ef5; }
-.tag-choice.selected[data-tag="lag"] { background: #e64980; }
-.tag-choice.selected[data-tag="station"] { background: #e89020; }
-.tag-choice.selected[data-tag="rock"] { background: #606c7a; }
-.tag-choice.selected[data-tag="maniac"] { background: #9c36b5; }
-.tag-choice.selected[data-tag="fish"] { background: #15aabf; }
+.player-tag-btn.ptag-tag,
+.tag-choice.selected[data-tag="tag"] { background: #4c6ef5; border-color: #748ffc; }
+.player-tag-btn.ptag-lag,
+.tag-choice.selected[data-tag="lag"] { background: #e64980; border-color: #f783ac; }
+.player-tag-btn.ptag-station,
+.tag-choice.selected[data-tag="station"] { background: #e89020; border-color: #ffc078; }
+.player-tag-btn.ptag-rock,
+.tag-choice.selected[data-tag="rock"] { background: #606c7a; border-color: #9aa5b1; }
+.player-tag-btn.ptag-maniac,
+.tag-choice.selected[data-tag="maniac"] { background: #9c36b5; border-color: #da77f2; }
+.player-tag-btn.ptag-fish,
+.tag-choice.selected[data-tag="fish"] { background: #15aabf; border-color: #66d9e8; }
+.player-tag-btn.ptag-nit,
+.tag-choice.selected[data-tag="nit"] { background: #526278; border-color: #8394a9; }
+.player-tag-btn.ptag-loose_passive,
+.tag-choice.selected[data-tag="loose_passive"] { background: #196847; border-color: #48ad80; }
+.player-tag-btn.ptag-calling_station,
+.tag-choice.selected[data-tag="calling_station"] { background: #215c96; border-color: #6aa6dc; }
 
 .tag-note-input {
   resize: vertical;

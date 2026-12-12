@@ -208,6 +208,78 @@ test('start hand: shared public state, private hole cards', async (t) => {
   assert.ok(hv.roomCode && hv.inviteText);
 });
 
+test('nine-seat room fills, deals private cards and reconnects seat 8 after a call', async (t) => {
+  const { RoomServer } = require('../src/server/roomServer');
+  const room = new RoomServer({ port: 0, host: '127.0.0.1', maxSeats: 9, allowCoach: false, deckFactory: fixedDeck });
+  const info = await room.start();
+  const clients = [];
+  t.after(async () => {
+    for (const client of clients) client.close();
+    await room.stop();
+  });
+  async function join(fields) {
+    const client = await new Client(info.localUrl).open();
+    clients.push(client);
+    client.send({ type: 'join', roomCode: info.roomCode, ...fields });
+    return client;
+  }
+
+  let lastWelcome;
+  for (let seatIndex = 0; seatIndex < 9; seatIndex += 1) {
+    const client = await join({ nickname: `Seat ${seatIndex}`, hostKey: seatIndex === 0 ? info.hostKey : undefined });
+    lastWelcome = await client.waitFor((message) => message.type === 'welcome');
+    assert.equal(lastWelcome.seatIndex, seatIndex);
+  }
+  const extra = await join({ nickname: 'Extra' });
+  await extra.waitError('ROOM_FULL');
+
+  const [host] = clients;
+  host.send({ type: 'start_hand' });
+  const [initial] = await Promise.all(clients.slice(0, 9).map(async (client, seatIndex) => {
+    const view = await client.waitState((state) => state.phase === 'preflop');
+    assert.equal(view.config.maxSeats, 9);
+    assert.equal(view.viewerSeat, seatIndex);
+    assert.equal(view.seats[seatIndex].holeCards.length, 2);
+    assert.equal(view.seats.filter((player) => player.holeCards !== null).length, 1);
+    return view;
+  }));
+  assert.equal(initial.actingSeat, 3);
+
+  for (let seatIndex = 3; seatIndex <= 8; seatIndex += 1) {
+    clients[seatIndex].send({ type: 'action', handId: 1, actionId: `call-${seatIndex}`, actionType: 'call' });
+    const next = (seatIndex + 1) % 9;
+    await host.waitState((view) => view.actingSeat === next);
+  }
+
+  clients[8].close();
+  await host.waitState((view) => view.seats[8].connected === false);
+  const rejoined = await join({ playerToken: lastWelcome.playerToken });
+  const welcome = await rejoined.waitFor((message) => message.type === 'welcome');
+  assert.equal(welcome.reconnected, true);
+  assert.equal(welcome.seatIndex, 8);
+  const view = await rejoined.waitState();
+  assert.equal(view.actingSeat, 0);
+  assert.equal(view.seats[8].streetBet, 20);
+  assert.equal(view.pot, 150);
+  assert.equal(view.seats.filter((player) => player.holeCards !== null).length, 1);
+
+  let state = await host.waitState((latest) => latest.seats[8].connected);
+  for (let turns = 0; turns < 30 && state.phase !== 'hand_over'; turns += 1) {
+    const acting = state.actingSeat;
+    const client = acting === 8 ? rejoined : clients[acting];
+    const actionType = state.seats[acting].streetBet < state.currentBet ? 'call' : 'check';
+    const priorActions = state.handActions.length;
+    client.send({ type: 'action', handId: 1, actionId: `finish-${turns}`, actionType });
+    state = await host.waitState((latest) => latest.handActions.length > priorActions);
+  }
+  assert.equal(state.phase, 'hand_over');
+  assert.equal(state.settlement.showdown.length, 9);
+  assert.equal(state.pot, 180);
+  const remote = await rejoined.waitState((latest) => latest.phase === 'hand_over');
+  assert.deepEqual(remote.board, state.board);
+  assert.deepEqual(remote.settlement, state.settlement);
+});
+
 test('cross-module example: raise to 40, re-raise to 80', async (t) => {
   const { host, friend } = await setupRoom(t);
   await startHand(host, friend);

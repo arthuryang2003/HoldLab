@@ -241,6 +241,29 @@ test('翻后单挑与多人底池均返回 pending 求解器描述符', () => {
   assert.match(mwRes.gto.spotLabel, /3人池/);
 });
 
+test('九人教练求解输入保留完整人数与活动标记并遮蔽对手底牌', () => {
+  const holes = ['Qc', 'Jh'];
+  const board = ['As', 'Kd', '9c'];
+  const seats = Array.from({ length: 9 }, (_, seatIndex) => ({
+    seatIndex, stack: 1900, streetBet: 0, totalCommitted: 100,
+    folded: false, inHand: true, hasCards: true,
+    holeCards: seatIndex === 0 ? holes : ['2d', '3s']
+  }));
+  const view = seatView(holes, board, { seats, config: { maxSeats: 9, bigBlind: 20, smallBlind: 10 } });
+  const coach = analyzeSeatView(view);
+  assert.equal(coach.gto.activeCount, 9);
+  assert.match(coach.gto.spotLabel, /9人池/);
+  const snapshot = coach.gto.solverInput.view;
+  assert.equal(snapshot.config.maxSeats, 9);
+  assert.equal(snapshot.seats.length, 9);
+  assert.ok(snapshot.seats.every(seat => seat.inHand && seat.hasCards));
+  assert.deepEqual(snapshot.seats[0].holeCards, holes);
+  assert.ok(snapshot.seats.slice(1).every(seat => seat.holeCards === null));
+  seats[8].inHand = false;
+  seats[8].hasCards = false;
+  assert.equal(analyzeSeatView(view).gto.activeCount, 8);
+});
+
 test('真实开局按小盲位发牌，座位视图包含教练且保留底牌隐私', () => {
   const engine = new PokerEngine({ maxSeats: 6 }, {
     deckFactory: () => stackedDeck(['8s', '7s', 'Ah', 'Jh', 'Qc', 'Qd', 'Ks', '2s', 'Jd'])

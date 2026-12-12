@@ -8,10 +8,11 @@ const RANK_VAL = {
   '9': 9, '8': 8, '7': 7, '6': 6, '5': 5, '4': 4, '3': 3, '2': 2
 };
 
-const ALL_POSITIONS = ['UTG', 'UTG+1', 'LJ', 'HJ', 'CO', 'BTN', 'SB', 'BB'];
+const ALL_POSITIONS = ['UTG', 'UTG+1', 'UTG+2', 'LJ', 'HJ', 'CO', 'BTN', 'SB', 'BB'];
 const POSITION_ZH = {
   UTG: '枪口位 (UTG)',
   'UTG+1': '枪口+1 (UTG+1)',
+  'UTG+2': '枪口+2 (UTG+2)',
   LJ: '劫持前位 (LJ)',
   HJ: '劫持位 (HJ)',
   CO: '关煞位 (CO)',
@@ -23,6 +24,7 @@ const POSITION_ZH = {
 const POSITION_TIGHTNESS = {
   UTG: 1.0,
   'UTG+1': 0.92,
+  'UTG+2': 0.88,
   LJ: 0.84,
   HJ: 0.74,
   CO: 0.60,
@@ -202,6 +204,7 @@ function getPreflopFrequencies(handKey, options = {}) {
     const thresholds = {
       UTG: 62.5,
       'UTG+1': 59.5,
+      'UTG+2': 58.0,
       LJ: 56.5,
       HJ: 53.0,
       CO: 48.0,
@@ -332,12 +335,11 @@ function getPreflopFrequencies(handKey, options = {}) {
 }
 
 /**
- * Infers table positions for active seats in the current hand (2-8 players).
+ * Infers table positions for active seats in the current hand (2-9 players).
  */
 function inferSeatPositions(view) {
   const seats = Array.isArray(view?.seats) ? view.seats : [];
-  const active = seats.filter((s) => s && (s.hasCards || !s.folded));
-  const pool = active.length >= 2 ? active : seats.filter(Boolean);
+  const pool = seats.filter((s) => s && s.inHand !== false);
   const n = pool.length;
   const map = new Map();
   if (n < 2) return map;
@@ -367,9 +369,10 @@ function inferSeatPositions(view) {
     5: ['BTN', 'SB', 'BB', 'HJ', 'CO'],
     6: ['BTN', 'SB', 'BB', 'LJ', 'HJ', 'CO'],
     7: ['BTN', 'SB', 'BB', 'UTG', 'LJ', 'HJ', 'CO'],
-    8: ['BTN', 'SB', 'BB', 'UTG', 'UTG+1', 'LJ', 'HJ', 'CO']
+    8: ['BTN', 'SB', 'BB', 'UTG', 'UTG+1', 'LJ', 'HJ', 'CO'],
+    9: ['BTN', 'SB', 'BB', 'UTG', 'UTG+1', 'UTG+2', 'LJ', 'HJ', 'CO']
   };
-  const roles = roleByCount[Math.min(8, n)] || roleByCount[8];
+  const roles = roleByCount[n] || [];
   for (let i = 0; i < rotated.length && i < roles.length; i++) {
     map.set(rotated[i].seatIndex, roles[i]);
   }
@@ -385,7 +388,7 @@ function inferPreflopContext(view, context = {}) {
   const position = context.position || posMap.get(viewerSeat) || 'BTN';
 
   const seats = Array.isArray(view?.seats) ? view.seats.filter(Boolean) : [];
-  const activeCount = seats.filter((s) => s.hasCards || !s.folded).length || seats.length || 2;
+  const activeCount = seats.filter((s) => s.inHand !== false && !s.folded).length;
   const bigBlind = Number(context.bigBlind || view?.config?.bigBlind || protocol.DEFAULT_CONFIG.bigBlind);
   const currentBet = Number(context.currentBet ?? view?.currentBet ?? bigBlind);
 
@@ -430,7 +433,8 @@ function inferPreflopContext(view, context = {}) {
     threeBettorPosition,
     bigBlind,
     currentBet,
-    activeCount
+    activeCount,
+    tableCount: posMap.size
   };
 }
 
@@ -520,7 +524,7 @@ function solvePreflopGto(view, context = {}) {
       ? (ctx.activeCount === 2 ? ctx.bigBlind * 2.5 : ctx.bigBlind * 3)
       : Math.max(ctx.currentBet * 3.5, ctx.bigBlind * 9);
   } else if (ctx.scenario === 'vsOpen') {
-    const isIP = ctx.position === 'BTN' || ctx.position === 'CO' || (ctx.position === 'HJ' && (ctx.openerPosition === 'UTG' || ctx.openerPosition === 'UTG+1' || ctx.openerPosition === 'LJ'));
+    const isIP = ctx.position === 'BTN' || ctx.position === 'CO' || (ctx.position === 'HJ' && ['UTG', 'UTG+1', 'UTG+2', 'LJ'].includes(ctx.openerPosition));
     idealTarget = ctx.currentBet * (isIP ? 3.0 : 3.5);
   } else if (ctx.scenario === 'vs3Bet') {
     idealTarget = ctx.currentBet * 2.3;
@@ -617,18 +621,20 @@ function solvePreflopGto(view, context = {}) {
   const primary = actions[0];
   const posDesc = POSITION_ZH[ctx.position] || ctx.position;
   const summary = `${handKey}（${feat.tier} 级）在「${spotLabel}」中以「${primary.label} (${primary.freqPct}%)」为主频策略。`;
-  const reason = `100BB 6/8人桌 GTO 翻前矩阵：${posDesc}，手牌综合评分 ${feat.score.toFixed(1)}，采取混合频率平衡价值与阻断牌范围。`;
+  const reason = `100BB ${ctx.tableCount || 2} 人位置近似矩阵：${posDesc}，手牌综合评分 ${feat.score.toFixed(1)}，采取混合频率平衡价值与阻断牌范围。`;
 
   return {
     source: 'GTO 翻前数据库',
     matched: true,
     spotLabel,
+    activeCount: ctx.activeCount,
+    tableCount: ctx.tableCount,
     handKey,
     tier: feat.tier,
     actions,
     summary,
     reason,
-    limitations: null
+    limitations: '频率由起手牌与位置模型近似估计，采用 100BB 基准。'
   };
 }
 
