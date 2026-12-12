@@ -2,10 +2,14 @@
 
 更新于 2026-12-12。项目启动说明见 [README.md](README.md)，产品需求见 [PROJECT.md](PROJECT.md)，技术架构见 [ARCHITECTURE.md](ARCHITECTURE.md)。
 
-## 当前进度（v0.32.0 · 本地待确认，未发布 Release）
+## 当前进度（v0.33.0 · 本地待确认，未发布 Release）
 
-已完成 **v0.32.0** 筹码起飞荷官底池即刻归零、联机实时网络延迟显示、AI 隐藏行为风格与概率化正 EV 决策、玩家标签与 AI 风格统一及整体界面视觉比例美化（148 项自动化测试与 Electron 冒烟测试全部通过，待用户实机确认后再发布 GitHub Release）：
+已完成 **v0.33.0** 策略推荐开关与弹窗互斥交互、6 种玩家行为标签与 4 种 AI 性格精简、以及新手「牌力说明」10 种牌型示例弹窗（149 项自动化测试与 Electron 冒烟测试全部通过，待用户实机确认后再发布 GitHub Release）：
 
+- **v0.33.0（策略推荐互斥交互、行为标签与 AI 性格精细划分、新手「牌力说明」弹窗）**：
+  - **策略推荐互斥交互**（`src/client/index.html`, `src/client/styles.css`, `src/client/app.js`）：点击左下角「策略推荐」打开弹窗后立即隐藏开关按钮，弹窗贴齐左下角底边；点击右上角 `×` 关闭弹窗后按钮恢复显示（房主禁用策略辅助时两者均隐藏）。
+  - **行为标签与 AI 性格精分**（`src/shared/protocol.js`, `src/engine/ai.js`, `tests/ai.test.js`, `tests/v032-ai-ping.test.js`）：玩家打标更新为「紧凶 / 松凶 / 紧弱 / 松弱 / 跟注站 / 傻凶」6 类；AI 随机分配的隐藏性格精简为「紧凶 / 松凶 / 紧弱 / 平衡」4 类。
+  - **新手「牌力说明」弹窗**（`src/client/index.html`, `src/client/styles.css`, `src/client/app.js`）：牌桌顶栏新增「牌力说明」按钮，弹窗由强到弱列出皇家同花顺到高牌全部 10 种牌型，每种配有 5 张红黑分明的可视化迷你牌例与简明说明，支持点击 `×`、遮罩或按 `Esc` 关闭。
 - **v0.32.0（筹码起飞底池即刻清零、联机实时延迟显示、AI 隐藏行为风格与概率化正 EV 决策、行为标签统一、整体界面比例美化）**：
   - **筹码开始移动即清空荷官底池**（`src/client/scene3d.js`, `src/client/app.js`）：结算筹码飞离荷官面前的瞬间，3D 中央底池筹码堆与 2D `#pot-display` 数字立刻归零为 `0`，不再等飞行结束才清空。
   - **联机实时网络延迟（Ping ms）**（`src/shared/protocol.js`, `src/server/roomServer.js`, `src/client/index.html`, `src/client/app.js`, `src/client/styles.css`）：新增 `PING`/`PONG` 心跳协议，牌桌顶栏每 3 秒实时展示绿/黄/红状态圆点与毫秒级 RTT 延迟。
