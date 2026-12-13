@@ -4,20 +4,34 @@
   if (typeof window === 'undefined' || window.HoldLabAudio) return;
 
   const storageKey = 'holdlab_sound_muted';
+  const volumeKey = 'holdlab_sound_volume';
   const AudioContext = window.AudioContext || window.webkitAudioContext;
   const outputLevel = 0.55;
   let muted = false;
+  let volume = 1;
   let context;
   let master;
   let noiseBuffer;
   let softNoiseBuffer;
   let lastDeal = -Infinity;
+  const combatSoundEnds = [];
   let resuming = false;
 
   try {
     muted = window.localStorage.getItem(storageKey) === 'true';
+    const storedVolume = window.localStorage.getItem(volumeKey);
+    if (storedVolume !== null) volume = normalizeVolume(storedVolume);
   } catch {
     // Audio still works when the renderer denies storage access.
+  }
+
+  function normalizeVolume(value) {
+    const amount = Number(value);
+    return Number.isFinite(amount) ? Math.max(0, Math.min(1, amount)) : 1;
+  }
+
+  function applyOutputLevel() {
+    if (master) master.gain.value = muted ? 0 : outputLevel * volume;
   }
 
   function unlock() {
@@ -26,13 +40,14 @@
       if (!context || context.state === 'closed') {
         const nextContext = new AudioContext();
         const nextMaster = nextContext.createGain();
-        nextMaster.gain.value = muted ? 0 : outputLevel;
         nextMaster.connect(nextContext.destination);
         context = nextContext;
         master = nextMaster;
+        applyOutputLevel();
         noiseBuffer = undefined;
         softNoiseBuffer = undefined;
         lastDeal = -Infinity;
+        combatSoundEnds.length = 0;
       }
 
       if (context.state !== 'running') {
@@ -49,7 +64,7 @@
 
   function setMuted(value) {
     muted = Boolean(value);
-    if (master) master.gain.value = muted ? 0 : outputLevel;
+    applyOutputLevel();
     try {
       window.localStorage.setItem(storageKey, String(muted));
     } catch {
@@ -58,8 +73,34 @@
     return muted;
   }
 
+  function setVolume(value) {
+    volume = normalizeVolume(value);
+    applyOutputLevel();
+    try {
+      window.localStorage.setItem(volumeKey, String(volume));
+    } catch {
+      // Retain the preference for this session.
+    }
+    return volume;
+  }
+
   function emit(render) {
-    if (!muted && context?.state === 'running') render(context.currentTime + 0.005);
+    if (!muted && volume > 0 && context?.state === 'running') render(context.currentTime + 0.005);
+  }
+
+  function emitCombat(level, duration, render, delay = 0) {
+    const intensity = normalizeVolume(level);
+    if (!intensity) return;
+    emit((now) => {
+      for (let index = combatSoundEnds.length - 1; index >= 0; index -= 1) {
+        if (combatSoundEnds[index] <= now) combatSoundEnds.splice(index, 1);
+      }
+      // Bound how many voices can sum when several opponents swing at once.
+      if (combatSoundEnds.length >= 4) return;
+      const start = now + normalizeVolume(delay);
+      combatSoundEnds.push(start + duration);
+      render(start, intensity);
+    });
   }
 
   function envelope(source, start, duration, level, attack, body = 0) {
@@ -148,6 +189,36 @@
   }
 
   window.HoldLabAudio = {
+    playPunch(level = 1) {
+      emitCombat(level, 0.080, (start, intensity) => {
+        noise(start, 0.080, {
+          level: intensity * 0.32, type: 'bandpass', frequency: 680, q: 0.85,
+          attack: 0.010, body: 0.017, sweep: [[0.013, 1550], [0.071, 470]],
+        });
+      });
+    },
+    playBatSwing(level = 1) {
+      emitCombat(level, 0.174, (start, intensity) => {
+        noise(start, 0.174, {
+          level: intensity * 0.36, type: 'bandpass', frequency: 510, q: 1.45,
+          attack: 0.038, body: 0.048, sweep: [[0.047, 2150], [0.103, 1200], [0.162, 315]],
+        });
+      });
+    },
+    playImpact(bat = false, level = 1, delay = 0) {
+      emitCombat(level, bat ? 0.115 : 0.072, (start, intensity) => {
+        noise(start, bat ? 0.037 : 0.026, {
+          level: intensity * (bat ? 0.19 : 0.16), type: 'bandpass', frequency: bat ? 1660 : 890,
+          q: 0.8, attack: 0.001, sweep: [[0.020, bat ? 780 : 410]],
+        });
+        tone(start, bat ? 0.115 : 0.072, intensity * (bat ? 0.24 : 0.21), bat ? 154 : 192, {
+          endFrequency: bat ? 62 : 82, attack: 0.002,
+        });
+        if (bat) {
+          tone(start, 0.059, intensity * 0.071, 512, { endFrequency: 387, attack: 0.0015, type: 'triangle' });
+        }
+      }, delay);
+    },
     playDeal() {
       emit((start) => {
         if (start - lastDeal < 0.17) return;
@@ -212,6 +283,8 @@
     setMuted,
     isMuted: () => muted,
     toggleMute: () => setMuted(!muted),
+    setVolume,
+    getVolume: () => volume,
   };
 
   if (AudioContext) {

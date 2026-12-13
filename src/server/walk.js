@@ -1,0 +1,438 @@
+'use strict';
+
+const { SEAT_ANGLE_TEMPLATES, SERVER_MSG, AVATARS } = require('../shared/protocol');
+
+const STEP = 50;
+const RADIUS = 0.45;
+// Wall panels project into the room. Keep the full head and the selection ring inside.
+const WALL_INSET = 1;
+const TABLE_RX = 5.68;
+const TABLE_RZ = 4.38;
+const TABLE_Y = 1.055;
+const CHAIR_CLEARANCE = 1.24;
+const SPEED = 0.22;
+const SPRINT_SPEED = 0.36;
+const MAX_STAMINA = 100;
+const SPRINT_COST = 1;
+const SPRINT_RESTART_STAMINA = 15;
+const PUNCH_COST = 8;
+const BAT_SWING_COST = 16;
+const STAMINA_RECOVERY_DELAY = 700;
+const STAMINA_RECOVERY_PER_STEP = 1;
+const GRAVITY = 0.06;
+const JUMP_SPEED = 0.45;
+const FULL_TURN = 2 * Math.PI;
+const ATTACK_FACING_DOT = 0.5;
+const BAT_RACKS = [{ x: -9, z: 4 }, { x: 9, z: 4 }];
+const DEALER = { x: 0, z: -5.4 };
+const clamp = (n, max) => Math.max(-max, Math.min(max, n));
+const distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+
+function tableDistance({ x, z }, padding = 0) {
+  return Math.hypot(x / (TABLE_RX + padding), z / (TABLE_RZ + padding));
+}
+
+function surfaceHeight(point) {
+  return tableDistance(point, 0.09) <= 1 ? TABLE_Y : 0;
+}
+
+class WalkRoom {
+  constructor(room) {
+    this.room = room;
+    this.actors = new Map();
+    const angles = SEAT_ANGLE_TEMPLATES[room.config.maxSeats];
+    this.seats = angles.map(a => ({
+      x: (TABLE_RX + CHAIR_CLEARANCE) * Math.cos(a),
+      z: (TABLE_RZ + CHAIR_CLEARANCE) * Math.sin(a)
+    }));
+    this.furniture = this.seats.map(({ x, z }) => {
+      const shift = 1 + 0.30 / Math.hypot(x, z);
+      return { x: x * shift, z: z * shift, radius: 0.88 };
+    });
+    this.furniture.push({ ...DEALER, radius: 1.12 });
+    this.bats = BAT_RACKS.flatMap(({ x, z }) => [-0.25, 0.25].map(offset => ({ x: x + offset, z })))
+      .map((home, id) => ({ id, home, ...home, y: 0, rack: true, owner: null, flight: null }));
+    this.seatHits = new Map();
+  }
+
+  blocked(point, y, targetFurniture) {
+    if (BAT_RACKS.some(rack => Math.abs(point.x - rack.x) < 0.625 + RADIUS &&
+        Math.abs(point.z - rack.z) < 0.28 + RADIUS)) return true;
+    const edge = tableDistance(point, RADIUS);
+    if (y < TABLE_Y && edge < 1) return true;
+    // When stepping off the rail, leave enough floor space for the landing.
+    const landing = edge < 1 && !surfaceHeight(point) ? { x: point.x / edge, z: point.z / edge } : point;
+    return this.furniture.some(obstacle => obstacle !== targetFurniture && (
+      distance(point, obstacle) < obstacle.radius + RADIUS ||
+      distance(landing, obstacle) < obstacle.radius + RADIUS
+    ));
+  }
+
+  move(p, dx, dz) {
+    const x = clamp(p.x + dx, 13 - WALL_INSET), z = clamp(p.z + dz, 12 - WALL_INSET);
+    if (!this.blocked({ x, z }, p.y)) {
+      p.x = x;
+      p.z = z;
+      return;
+    }
+    // Resolve each axis when the diagonal is blocked so players slide along obstacles.
+    if (!this.blocked({ x, z: p.z }, p.y)) p.x = x;
+    if (!this.blocked({ x: p.x, z }, p.y)) p.z = z;
+  }
+
+  sync() {
+    for (const [ws, actor] of this.actors) {
+      if (this.room.spectators.get(ws)?.walk) continue;
+      if (actor.bat) this.returnBat(actor.bat);
+      this.actors.delete(ws);
+    }
+    for (const [ws, user] of this.room.spectators) {
+      if (!user.walk) continue;
+      const actor = this.actors.get(ws);
+      if (actor) {
+        actor.nickname = user.nickname;
+        actor.avatar = AVATARS.find(a => a.id === user.avatar)?.id || AVATARS[0].id;
+        continue;
+      }
+      const last = this.seats[user.lastSeatIndex];
+      const seat = last || this.seats[0];
+      const p = {
+        clientUid: user.clientUid, nickname: user.nickname,
+        avatar: AVATARS.find(a => a.id === user.avatar)?.id || AVATARS[0].id,
+        x: seat.x, y: 0, z: seat.z, yaw: Math.PI, aimYaw: null,
+        hp: 100, punch: 0, hit: 0, stun: 0, cooldown: 0,
+        stamina: MAX_STAMINA, recoverAfter: 0, sprintExhausted: false, running: false,
+        dx: 0, dz: 0, expires: 0, sprint: false, attack: false, jump: false, pickup: false,
+        bat: false, hand: 'right', airborne: false, vy: 0, knockX: 0, knockZ: 0
+      };
+      const n = this.actors.size;
+      const offset = n ? Math.ceil(n / 2) * (n % 2 ? 1 : -1) : 0;
+      if (!last) {
+        p.x = clamp(offset * 1.15, 13 - WALL_INSET);
+        p.z = 8.4;
+      } else {
+        const spawnScale = 1 + 1.67 / Math.hypot(seat.x, seat.z);
+        p.x *= spawnScale;
+        p.z *= spawnScale;
+        p.yaw = Math.atan2(-p.x, -p.z);
+      }
+      this.actors.set(ws, p);
+    }
+    if (!this.actors.size) {
+      if (this.timer) {
+        this.stop();
+        this.send();
+      }
+      return;
+    }
+    if (!this.timer) this.timer = setInterval(() => this.step(), STEP).unref();
+    this.send();
+  }
+
+  stop() {
+    clearInterval(this.timer);
+    this.timer = null;
+    for (const bat of this.bats) this.returnBat(bat);
+    this.seatHits.clear();
+    this.actors.clear();
+  }
+
+  near(p) {
+    if (!p || p.stun || p.airborne || p.y > 0) return null;
+    // Allow for the chair offset, both collision radii and one blocked sprint step.
+    let seat = null, range = 2;
+    this.seats.forEach((s, i) => {
+      if (this.room.players.has(i) || (i === 0 && this.room.hostSeatReserved)) return;
+      const d = distance(s, p);
+      if (d <= range) {
+        seat = i;
+        range = d;
+      }
+    });
+    return seat;
+  }
+
+  canSit(ws, i) {
+    return Number.isInteger(i) && this.near(this.actors.get(ws)) === i;
+  }
+
+  availableBat(p) {
+    if (p.bat || p.stun || p.airborne) return null;
+    let nearest = null;
+    let range = 1.8;
+    for (const bat of this.bats) {
+      if (bat.owner || bat.flight || Math.abs(p.y - bat.y) > 0.1) continue;
+      const d = distance(p, bat);
+      if (d <= range && (!nearest || d < range)) {
+        nearest = bat;
+        range = d;
+      }
+    }
+    return nearest;
+  }
+
+  canPickUp(p) {
+    return Boolean(this.availableBat(p));
+  }
+
+  returnBat(bat) {
+    if (bat.owner) bat.owner.bat = false;
+    Object.assign(bat, bat.home, { owner: null, y: 0, rack: true, flight: null });
+  }
+
+  dropBat(p, flight = null) {
+    const bat = p.bat;
+    Object.assign(bat, { owner: null, rack: false, x: p.x, y: p.y, z: p.z, flight });
+    p.bat = false;
+  }
+
+  advanceBat(bat) {
+    const { flight } = bat;
+    bat.x = clamp(bat.x + flight.x, 13 - WALL_INSET);
+    bat.z = clamp(bat.z + flight.z, 12 - WALL_INSET);
+    bat.y += flight.y;
+    flight.y -= GRAVITY;
+    const surface = surfaceHeight(bat);
+    if (flight.y <= 0 && bat.y <= surface) {
+      bat.y = surface;
+      bat.flight = null;
+    }
+  }
+
+  input(ws, { dx, dz, punch, attack, jump, pickup, sprint, yaw }) {
+    const p = this.actors.get(ws);
+    if (!p || !Number.isFinite(dx) || !Number.isFinite(dz)) return;
+    const scale = Math.max(1, Math.abs(dx), Math.abs(dz));
+    dx /= scale;
+    dz /= scale;
+    const len = Math.max(1, Math.hypot(dx, dz));
+    p.dx = dx / len;
+    p.dz = dz / len;
+    p.sprint = sprint === true;
+    p.aimYaw = Number.isFinite(yaw) ? (yaw % FULL_TURN + FULL_TURN) % FULL_TURN : null;
+    p.expires = Date.now() + 350;
+    if (p.stun) return;
+    if ((attack === true || punch === true) && !p.cooldown) p.attack = true;
+    if (jump === true && !p.airborne) p.jump = true;
+    if (pickup === true) p.pickup = true;
+  }
+
+  strike(p) {
+    const cost = p.bat ? BAT_SWING_COST : PUNCH_COST;
+    if (p.stamina < cost) return;
+    this.spendStamina(p, cost);
+    p.punch = p.bat ? 440 : 200;
+    p.cooldown = p.bat ? 750 : 300;
+    if (!p.bat) p.hand = p.hand === 'left' ? 'right' : 'left';
+    let target, range = p.bat ? 2.5 : 1.85;
+    for (const q of this.actors.values()) {
+      if (p === q || q.stun || Math.abs(p.y - q.y) > 0.8) continue;
+      const d = distance(p, q);
+      if (d < range && this.canStrike(p, q, d)) { target = q; range = d; }
+    }
+    let seatIndex = null;
+    if (p.y <= 1.8) {
+      for (const i of [-1, ...this.room.players.keys()]) {
+        const seat = i === -1 ? DEALER : this.seats[i];
+        if (!seat) continue;
+        const d = distance(p, seat);
+        const furniture = i === -1 ? this.furniture.at(-1) : this.furniture[i];
+        if (d < range && this.canStrike(p, { ...seat, y: p.y }, d, furniture)) {
+          target = seat;
+          seatIndex = i;
+          range = d;
+        }
+      }
+    }
+    // Capture the equipment now. A second hit can disarm this actor during the same tick.
+    const swing = { clientUid: p.clientUid, bat: Boolean(p.bat), hit: Boolean(target) };
+    if (!target) return swing;
+    const hitYaw = Math.atan2(target.x - p.x, target.z - p.z);
+    if (p.aimYaw === null) p.yaw = hitYaw;
+    const hit = p.bat ? 650 : 250;
+    if (seatIndex !== null) {
+      this.seatHits.set(seatIndex, hit);
+      return swing;
+    }
+    target.hit = hit;
+    target.hp = Math.max(0, target.hp - (p.bat ? 40 : 20));
+    if (!target.hp) target.stun = 2500;
+    target.airborne = true;
+    target.vy = Math.max(target.vy, p.bat ? 0.42 : 0.13);
+    const x = Math.sin(hitYaw), z = Math.cos(hitYaw);
+    const impulse = p.bat ? 0.57 : 0.17;
+    target.knockX = x * impulse;
+    target.knockZ = z * impulse;
+    const behind = range > 0 && Math.cos(hitYaw - target.yaw) > ATTACK_FACING_DOT;
+    if (target.bat && (p.bat || behind)) {
+      this.dropBat(target, { x: x * (p.bat ? 0.32 : 0.16), y: p.bat ? 0.4 : 0.24, z: z * (p.bat ? 0.32 : 0.16) });
+    }
+    return swing;
+  }
+
+  canStrike(start, end, d, targetFurniture) {
+    if (start.aimYaw !== null) {
+      const forward = (end.x - start.x) * Math.sin(start.aimYaw) + (end.z - start.z) * Math.cos(start.aimYaw);
+      if (forward < d * ATTACK_FACING_DOT) return false;
+    }
+    return this.canReach(start, end, d, targetFurniture);
+  }
+
+  spendStamina(p, amount) {
+    p.stamina -= amount;
+    p.recoverAfter = STAMINA_RECOVERY_DELAY;
+    if (!p.stamina && p.sprint) p.sprintExhausted = true;
+  }
+
+  canReach(start, end, distance, targetFurniture) {
+    const steps = Math.ceil(distance / SPEED);
+    for (let step = 1; step < steps; step++) {
+      const progress = step / steps;
+      const x = start.x + (end.x - start.x) * progress;
+      const z = start.z + (end.z - start.z) * progress;
+      const y = start.y + (end.y - start.y) * progress;
+      if (this.blocked({ x, z }, y, targetFurniture)) return false;
+    }
+    return true;
+  }
+
+  fall(p) {
+    const surface = surfaceHeight(p);
+    if (!p.airborne && p.y === surface) return false;
+    p.airborne = true;
+    const y = p.y + p.vy;
+    p.vy -= GRAVITY;
+    if (p.vy <= 0 && y <= surface) {
+      p.y = surface;
+      p.vy = 0;
+      p.airborne = false;
+      p.knockX = 0;
+      p.knockZ = 0;
+    } else {
+      p.y = y;
+    }
+    // Step off the bolster outside the floor-level table collision boundary.
+    if (!surface && p.y < TABLE_Y) {
+      const edge = tableDistance(p, RADIUS);
+      if (edge < 1) {
+        p.x /= edge;
+        p.z /= edge;
+      }
+    }
+    return true;
+  }
+
+  step() {
+    const now = Date.now();
+    let dirty = false;
+    for (const [seatIndex, hit] of this.seatHits) {
+      if (hit <= STEP || (seatIndex !== -1 && !this.room.players.has(seatIndex))) this.seatHits.delete(seatIndex);
+      else this.seatHits.set(seatIndex, hit - STEP);
+      dirty = true;
+    }
+    for (const bat of this.bats) {
+      if (!bat.flight) continue;
+      this.advanceBat(bat);
+      dirty = true;
+    }
+    for (const p of this.actors.values()) {
+      const wasRunning = p.running;
+      p.running = false;
+      p.recoverAfter = Math.max(0, p.recoverAfter - STEP);
+      if (!p.sprint && p.sprintExhausted) {
+        p.sprintExhausted = false;
+        dirty = true;
+      }
+      for (const field of ['punch', 'hit', 'stun', 'cooldown']) {
+        if (p[field]) {
+          p[field] = Math.max(0, p[field] - STEP);
+          dirty = true;
+        }
+      }
+      if (!p.stun && !p.hp) p.hp = 100;
+      if (p.pickup && !p.stun) {
+        if (p.bat) {
+          this.dropBat(p, p.airborne ? { x: 0, y: p.vy, z: 0 } : null);
+          dirty = true;
+        } else {
+          const bat = this.availableBat(p);
+          if (bat) {
+            bat.owner = p;
+            p.bat = bat;
+            dirty = true;
+          }
+        }
+      }
+      p.pickup = false;
+      if (p.jump && !p.stun && !p.airborne) {
+        p.airborne = true;
+        p.vy = JUMP_SPEED;
+      }
+      p.jump = false;
+      if (!p.stun && now < p.expires) {
+        if (p.aimYaw !== null && p.yaw !== p.aimYaw) {
+          p.yaw = p.aimYaw;
+          dirty = true;
+        }
+        if (p.dx || p.dz) {
+          const canSprint = p.sprint && !p.sprintExhausted &&
+            p.stamina >= (wasRunning ? SPRINT_COST : SPRINT_RESTART_STAMINA);
+          const speed = canSprint ? SPRINT_SPEED : SPEED;
+          const { x, z } = p;
+          this.move(p, p.dx * speed, p.dz * speed);
+          p.running = canSprint && Math.hypot(p.x - x, p.z - z) > 1e-6;
+          if (p.running) this.spendStamina(p, SPRINT_COST);
+          if (p.aimYaw === null) p.yaw = Math.atan2(p.dx, p.dz);
+          dirty = true;
+        }
+      }
+      if (p.knockX || p.knockZ) {
+        this.move(p, p.knockX, p.knockZ);
+        p.knockX *= 0.84;
+        p.knockZ *= 0.84;
+      }
+      if (this.fall(p)) dirty = true;
+      if (p.running !== wasRunning) dirty = true;
+    }
+    const swings = [];
+    for (const p of this.actors.values()) {
+      if (p.attack && !p.stun) {
+        const swing = this.strike(p);
+        if (swing) {
+          swings.push(swing);
+          dirty = true;
+        }
+      }
+      p.attack = false;
+      if (!p.recoverAfter && p.stamina < MAX_STAMINA) {
+        p.stamina = Math.min(MAX_STAMINA, p.stamina + STAMINA_RECOVERY_PER_STEP);
+        dirty = true;
+      }
+    }
+    if (dirty) this.send(swings);
+  }
+
+  send(swings) {
+    const players = Array.from(this.actors.values(), p => ({
+      clientUid: p.clientUid, nickname: p.nickname, avatar: p.avatar,
+      x: p.x, y: p.y, z: p.z, yaw: p.yaw, hp: p.hp, punch: p.punch, hit: p.hit, stun: p.stun,
+      stamina: p.stamina, running: p.running, sprintExhausted: p.sprintExhausted,
+      hand: p.bat ? 'right' : p.hand, bat: Boolean(p.bat), airborne: p.airborne
+    }));
+    const bats = this.bats.filter(bat => !bat.owner).map(({ id, x, y, z, rack }) => ({ id, x, y, z, rack }));
+    const seatHits = Array.from(this.seatHits, ([seatIndex, hit]) => ({ seatIndex, hit }));
+    const sockets = new Set(this.room.spectators.keys());
+    for (const { ws } of this.room.players.values()) if (ws) sockets.add(ws);
+    for (const ws of sockets) {
+      if (ws.bufferedAmount > 65536) continue;
+      const p = this.actors.get(ws);
+      this.room._send(ws, {
+        type: SERVER_MSG.WALK_STATE, players, bats, seatHits,
+        swings: swings?.length ? swings : undefined,
+        nearSeat: this.near(p), nearBat: Boolean(p && this.canPickUp(p))
+      });
+    }
+  }
+}
+
+module.exports = { WalkRoom };

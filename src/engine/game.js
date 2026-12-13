@@ -126,6 +126,7 @@ class PokerEngine {
   constructor(config = {}, options = {}) {
     this.config = {
       ...protocol.normalizeBlinds(config),
+      ...protocol.normalizeTournament(config),
       turnTimeLimitSec: protocol.normalizeTurnTimeLimit(config.turnTimeLimitSec),
       startingStack: config.startingStack ?? protocol.DEFAULT_CONFIG.startingStack,
       allowCoach: config.allowCoach !== false,
@@ -249,18 +250,23 @@ class PokerEngine {
     return true;
   }
 
-  leavePlayer(seatIndex) {
+  leavePlayer(seatIndex, { standing = false, preserveAllIn = standing } = {}) {
     const p = this.seats[seatIndex];
     if (!p) return { ok: false };
     if (!this.isHandInProgress()) {
       this.removePlayer(seatIndex);
-      this.log(seatIndex, `${p.nickname} 离开了房间`);
+      this.log(seatIndex, `${p.nickname}${standing ? '已下座' : '离开了房间'}`);
       return { ok: true, removed: true };
     }
 
     p.leftTable = true;
     p.connected = false;
     p.isHost = false;
+    // Committed all-in hands and an already revealed runout still settle normally.
+    if (preserveAllIn && (p.allIn || this.allInRunout)) {
+      this.log(seatIndex, `${p.nickname}${standing ? '已下座' : '离开了房间'}，本手仍参与结算`);
+      return { ok: true, removed: false };
+    }
     if (this.actingSeat === seatIndex) {
       this.applyAction(seatIndex, { handId: this.handId, actionType: ACTION_TYPES.FOLD });
     } else if (p.inHand && !p.folded) {
@@ -288,7 +294,8 @@ class PokerEngine {
       return fail(ERROR_CODES.CANNOT_REBUY, '仅在筹码归零且本手结束后可重新买入');
     }
     const maxAmount = this.config.startingStack;
-    if (!Number.isInteger(amount) || amount < this.config.bigBlind || amount > maxAmount) {
+    const minAmount = this.config.mode === 'sng' ? maxAmount : this.config.bigBlind;
+    if (!Number.isInteger(amount) || amount < minAmount || amount > maxAmount) {
       return fail(ERROR_CODES.BAD_AMOUNT, `单次重新买入金额必须为 ${this.config.bigBlind} 到 ${maxAmount} 之间的整数`);
     }
     p.stack += amount;
@@ -303,7 +310,8 @@ class PokerEngine {
   }
 
   eligibleSeats() {
-    return this.seats.filter((p) => p && (p.stack > 0 || p.isAI)).map((p) => p.seatIndex);
+    return this.seats.filter((p) => p && (p.stack > 0 || (p.isAI && this.config.mode !== 'sng')))
+      .map((p) => p.seatIndex);
   }
 
   occupiedSeats() {
@@ -357,7 +365,7 @@ class PokerEngine {
     this.handStartStacks = {};
     for (const p of this.seats) {
       if (!p) continue;
-      if (p.isAI && p.stack <= 0) {
+      if (p.isAI && p.stack <= 0 && this.config.mode !== 'sng') {
         p.stack += this.config.startingStack;
         p.totalBuyIn += this.config.startingStack;
         p.rebuyCount += 1;
@@ -964,6 +972,7 @@ class PokerEngine {
         avatar: p.avatar || 'bear',
         stats: { ...p.stats },
         connected: p.connected,
+        leftTable: p.leftTable,
         stack: p.stack,
         totalBuyIn: p.totalBuyIn,
         rebuyCount: p.rebuyCount,

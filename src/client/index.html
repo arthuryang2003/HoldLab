@@ -6,6 +6,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src ws: wss:; style-src 'self' 'unsafe-inline'; script-src 'self'">
   <title>HoldLab · 德州扑克</title>
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="gameSettings.css">
 </head>
 <body>
   <!-- ==================== 大厅 ==================== -->
@@ -20,7 +21,8 @@
       <div class="lobby-identity">
         <span id="lobby-client-uid" title="系统自动分配，用于断线恢复进度；昵称可随时自由修改" aria-describedby="lobby-client-uid-hint">玩家 ID：—</span>
         <span id="lobby-client-uid-hint" hidden>系统自动分配，用于断线恢复进度；昵称可随时自由修改</span>
-        <span id="app-version-pill">v0.34.0</span>
+        <span id="app-version-pill">v0.38.4</span>
+        <button type="button" class="btn small ghost" data-game-settings aria-haspopup="dialog">游戏设置</button>
         <button type="button" class="btn small ghost" id="btn-check-update" aria-haspopup="dialog" aria-controls="update-modal">检查更新</button>
       </div>
     </header>
@@ -34,13 +36,20 @@
         </div>
 
         <div class="field-group">
+          <label for="ai-table-mode">玩法</label>
+          <select id="ai-table-mode">
+            <option value="cash">常规桌</option>
+            <option value="sng">SNG 锦标赛</option>
+          </select>
+        </div>
+        <div class="field-group">
           <label for="ai-nick">我的昵称</label>
           <input id="ai-nick" maxlength="12" value="牌手" required>
         </div>
 
         <div class="field-group">
-          <span class="field-label">选择你的 3D 动物形象</span>
-          <div id="ai-avatar-picker" class="avatar-grid" role="radiogroup" aria-label="选择你的 3D 动物形象"></div>
+          <span class="field-label">选择你的动物形象</span>
+          <div id="ai-avatar-picker" class="avatar-grid" role="radiogroup" aria-label="选择你的动物形象"></div>
           <input type="hidden" id="ai-avatar" value="shiba">
         </div>
 
@@ -88,6 +97,13 @@
           <h2>好友联机开桌</h2>
           <p class="hint">创建房间后可邀请好友，也可补充 AI 凑桌。</p>
         </div>
+        <div class="field-group">
+          <label for="create-presentation">房间版本</label>
+          <select id="create-presentation">
+            <option value="classic" selected>2D 版 · 经典牌桌</option>
+            <option value="walk">3D 预览版</option>
+          </select>
+        </div>
 
         <div class="row">
           <label>房主昵称（可自定义）<input id="create-nick" maxlength="20" value="房主" required></label>
@@ -118,12 +134,34 @@
         </div>
 
         <label>荷官<select id="create-dealer"></select></label>
+        <label>玩法<select id="create-mode">
+          <option value="cash">常规桌</option>
+          <option value="sng">SNG 锦标赛</option>
+        </select></label>
 
         <div class="row">
           <label>大盲注 (BB)<input id="create-bb" type="number" min="2" step="2" value="20" required aria-describedby="create-blinds-hint"></label>
           <label>初始筹码<input id="create-stack" type="number" min="20" value="2000" required></label>
         </div>
         <p id="create-blinds-hint" class="hint blinds-hint" aria-live="polite">小盲 10 / 大盲 20</p>
+        <fieldset id="create-sng" class="sng-settings" hidden disabled>
+          <legend>SNG 赛制</legend>
+          <div class="row">
+            <label>每人买入次数<input id="create-sng-entries" type="number" min="1" max="10" value="3" required></label>
+            <label>每级分钟数<input id="create-sng-minutes" type="number" min="1" max="60" value="5" required></label>
+          </div>
+          <label>升盲速度<select id="create-sng-speed">
+            <option value="slow">慢速</option>
+            <option value="standard" selected>标准</option>
+            <option value="fast">快速</option>
+            <option value="custom">自定义</option>
+          </select></label>
+          <fieldset id="create-sng-custom" class="sng-custom" hidden disabled>
+            <legend>自定义盲注结构</legend>
+            <div id="create-sng-levels"></div>
+            <button type="button" class="btn small ghost" id="btn-sng-add-level">添加级别</button>
+          </fieldset>
+        </fieldset>
 
         <label class="allow-coach"><input id="create-allow-coach" type="checkbox" checked>允许开启策略辅助</label>
         <label class="enable-p2p">
@@ -138,13 +176,13 @@
           </label>
         </details>
 
-        <button type="submit" class="btn jade" id="btn-create">创建房间并入座</button>
+        <button type="submit" class="btn jade" id="btn-create">创建并进入房间</button>
       </form>
 
       <form id="form-join" class="card" autocomplete="off">
         <div class="card-head">
           <h2>加入好友牌桌</h2>
-          <p class="hint">用好友分享的房间号入座。</p>
+          <p class="hint">版本跟随房主。2D 版点击空位入座，3D 预览版走到空位旁按 E。</p>
         </div>
 
         <label>房间号
@@ -160,7 +198,7 @@
           </label>
         </details>
 
-        <p class="join-tip hint">局域网邀请地址也可粘贴到房间号栏。<br>断线后，可用原邀请信息重新入座。</p>
+        <p class="join-tip hint">局域网邀请地址也可粘贴到房间号栏。<br>断线后，可用原邀请信息重新连接。</p>
         <p id="join-status" class="join-status" role="status" aria-live="polite" aria-atomic="true" hidden></p>
         <div class="join-actions">
           <button type="submit" class="btn gold-btn" id="btn-join">加入好友牌桌</button>
@@ -199,6 +237,7 @@
         <div class="top-badges">
           <span id="hud-hand-badge" class="hud-pill">未开始</span>
           <span id="hud-blinds-badge" class="hud-pill">盲注 —</span>
+          <span id="hud-sng-badge" class="hud-pill" hidden></span>
         </div>
 
         <span class="spacer"></span>
@@ -223,21 +262,40 @@
           <select id="my-avatar-select"></select>
         </label>
 
+        <button type="button" class="btn small ghost" data-game-settings aria-haspopup="dialog">游戏设置</button>
         <button type="button" class="btn small ghost" id="btn-audio-toggle" aria-label="静音" aria-pressed="false">
           <span aria-hidden="true">🔊</span><span>音效</span>
         </button>
         <button type="button" class="btn small ghost" id="btn-hand-ranks" aria-haspopup="dialog" aria-controls="hand-ranks-modal">牌力说明</button>
         <button type="button" class="btn small ghost" id="btn-toggle-sidebar" title="展开/收起房间信息与行动记录">牌局面板</button>
+        <button type="button" class="btn small ghost" id="btn-stand-up" aria-haspopup="dialog" hidden>离座</button>
         <button type="button" class="btn small ghost" id="btn-leave">返回大厅</button>
+        <div id="walk-controls" class="walk-controls" hidden>
+          <details id="walk-controls-details" open>
+            <summary>漫游操作</summary>
+            <div class="walk-controls-keys">
+              <span><kbd>W/S</kbd> <kbd>↑/↓</kbd> 前后</span>
+              <span><kbd>A/D</kbd> <kbd>←/→</kbd> 横移</span>
+              <span><kbd>鼠标</kbd> 转向</span>
+              <span><kbd>右键</kbd> 释放鼠标</span>
+              <span><kbd>左键</kbd> 攻击</span>
+              <span><kbd>Shift</kbd> 冲刺</span>
+              <span><kbd>空格</kbd> 跳跃</span>
+              <span><kbd>E</kbd> 靠近空位入座</span>
+              <span><kbd>F</kbd> <span id="walk-bat">拾放球棒</span></span>
+            </div>
+          </details>
+          <span id="walk-lock-hint" class="walk-lock-hint" role="status" hidden>点击场景回到漫游</span>
+        </div>
       </header>
 
       <!-- 全幅 3D 舞台与牌桌 HUD -->
       <div class="stage-wrap" id="stage-wrap">
-        <div id="scene3d-mount" class="scene3d-mount" aria-label="3D 牌桌舞台"></div>
+        <div id="scene3d-mount" class="scene3d-mount" tabindex="-1" aria-label="3D 牌桌舞台"></div>
         <div id="table-badges" class="table-badges-layer" aria-live="polite"></div>
 
         <!-- 1-8 名对手环绕 HUD -->
-        <div id="opponents" class="opponents-layer"></div>
+        <div id="opponents" class="opponents-layer" aria-label="牌桌座位"></div>
 
         <div class="phase-line">
           <span id="phase-label" class="phase-pill"></span>
@@ -247,7 +305,6 @@
             <span class="turn-countdown-label"></span>
             <span class="turn-countdown-progress" aria-hidden="true"></span>
           </div>
-          <div id="seat-pick-banner" class="seat-pick-banner" role="status" hidden>请选择一个空位入座</div>
         </div>
         <div id="board" class="board"></div>
         <div id="pot-display" class="pot" aria-label="已收筹码">0</div>
@@ -257,16 +314,29 @@
         <div id="payout-effects" class="payout-effects" aria-hidden="true"></div>
 
         <div id="waiting-cta" class="waiting-cta" hidden>
-          <button type="button" class="btn champagne big" id="btn-start">开始一手</button>
+          <button type="button" class="btn champagne big" id="btn-start">开始游戏</button>
         </div>
         <div id="rebuy-cta" class="waiting-cta rebuy-cta" hidden>
           <span id="rebuy-prompt">筹码已用完，请重新买入</span>
           <input id="rebuy-amount" type="number" min="1" step="1" inputmode="numeric" aria-label="重新买入金额" aria-describedby="rebuy-prompt">
           <button type="button" class="btn champagne" id="btn-rebuy">重新买入</button>
+          <button type="button" class="btn small ghost" id="btn-sng-decline" hidden>放弃重入</button>
         </div>
 
         <!-- 底部自己的座位 HUD -->
         <div id="my-seat" class="my-seat-layer"></div>
+
+        <section id="walk-hud" class="walk-hud" aria-label="场内走动" hidden>
+          <div class="walk-hud-main">
+            <strong id="walk-status" role="status">走到空位旁即可入座</strong>
+            <button type="button" class="btn small champagne" id="btn-walk-sit" disabled><kbd>E</kbd> 入座</button>
+          </div>
+          <div class="walk-stamina">
+            <span>体力</span>
+            <progress id="walk-stamina" aria-label="体力" value="100" max="100"></progress>
+            <span id="walk-energy-value">100</span>
+          </div>
+        </section>
 
         <button type="button" class="btn small ghost" id="btn-coach-toggle" aria-controls="coach-panel">策略推荐</button>
         <aside id="coach-panel" class="coach-panel" aria-labelledby="coach-title" hidden>
@@ -323,8 +393,20 @@
         <div id="settlement"></div>
       </div>
 
+      <div class="panel" id="sng-panel" hidden>
+        <h3>SNG 锦标赛</h3>
+        <div class="kv"><span>级别</span><span id="sng-level">—</span></div>
+        <div class="kv"><span>已用时间</span><span id="sng-elapsed">—</span></div>
+        <div class="kv"><span>本级剩余</span><span id="sng-remaining">—</span></div>
+        <div class="kv"><span>下级盲注</span><span id="sng-next-blinds">—</span></div>
+        <details id="sng-blind-table">
+          <summary>盲注结构</summary>
+          <ol id="sng-blind-levels"></ol>
+        </details>
+      </div>
+
       <div class="panel" id="ledger-panel">
-        <h3>买入与盈亏</h3>
+        <h3 id="ledger-title">买入与盈亏</h3>
         <ul id="ledger-list" role="list"></ul>
       </div>
 
@@ -382,6 +464,17 @@
       </div>
     </div>
   </div>
+
+  <dialog id="stand-up-modal" class="modal-card leave-confirm-card" aria-labelledby="stand-up-title">
+    <form method="dialog">
+      <h3 id="stand-up-title">离开座位？</h3>
+      <p id="stand-up-detail">离座后可以在房间内走动和观战。</p>
+      <div class="modal-actions">
+        <button type="submit" class="btn ghost" value="cancel" autofocus>继续在座</button>
+        <button type="submit" class="btn gold-btn" value="stand">确认离座</button>
+      </div>
+    </form>
+  </dialog>
 
   <div id="add-ai-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="add-ai-title">
     <form id="add-ai-form" class="modal-card">
@@ -470,6 +563,7 @@
   <script src="../shared/protocol.js"></script>
   <script src="clientLogic.js"></script>
   <script src="audio.js"></script>
+  <script src="gameSettings.js"></script>
   <script type="module" src="scene3d.js"></script>
   <script src="app.js"></script>
 </body>

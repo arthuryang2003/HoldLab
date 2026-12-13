@@ -2,6 +2,8 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('holdlab', {
+  setFullscreen: (enabled) => ipcRenderer.invoke('holdlab:set-fullscreen', enabled),
+  isFullscreen: () => ipcRenderer.invoke('holdlab:is-fullscreen'),
   createRoom: (opts) => ipcRenderer.invoke('holdlab:create-room', opts),
   promoteToHost: (opts) => ipcRenderer.invoke('holdlab:promote-to-host', opts),
   startHostP2p: (opts) => ipcRenderer.invoke('holdlab:start-host-p2p', opts),

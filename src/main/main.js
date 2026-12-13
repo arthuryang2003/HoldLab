@@ -174,6 +174,23 @@ async function startRoom(config, { startP2pLater = false } = {}) {
 }
 
 function registerIpc() {
+  ipcMain.handle('holdlab:is-fullscreen', () => mainWindow?.isFullScreen() ?? false);
+  ipcMain.handle('holdlab:set-fullscreen', (event, enabled) => {
+    const win = mainWindow;
+    if (event.sender !== win?.webContents || typeof enabled !== 'boolean') return false;
+    if (win.isFullScreen() === enabled) return enabled;
+    return new Promise(resolve => {
+      const change = enabled ? 'enter-full-screen' : 'leave-full-screen';
+      const finish = () => {
+        clearTimeout(timer);
+        win.removeListener(change, finish);
+        resolve(!win.isDestroyed() && win.isFullScreen());
+      };
+      const timer = setTimeout(finish, 1800);
+      win.once(change, finish);
+      win.setFullScreen(enabled);
+    });
+  });
   ipcMain.handle('holdlab:create-room', (_e, opts) => queueRoomOperation(async () => {
     const o = opts || {};
     const config = {
@@ -182,9 +199,11 @@ function registerIpc() {
       turnTimeLimitSec: normalizeTurnTimeLimit(o.turnTimeLimitSec),
       startingStack: Number(o.startingStack) || 2000,
       allowCoach: o.allowCoach !== false,
+      walkEnabled: o.walkEnabled === true,
       enableP2p: Boolean(o.enableP2p),
       p2pPeers: o.p2pPeers
     };
+    if (o.mode === 'sng') Object.assign(config, { mode: 'sng', sng: o.sng });
     if (o.maxSeats !== undefined) config.maxSeats = Number(o.maxSeats);
     if (o.aiCount !== undefined) config.aiCount = Number(o.aiCount);
     if (o.aiDifficulty !== undefined) config.aiDifficulty = o.aiDifficulty;
@@ -312,6 +331,7 @@ function runSmoke(win) {
     stopRoom().finally(() => app.exit(ok ? 0 : 1));
   };
   const wc = win.webContents;
+  wc.setBackgroundThrottling(false);
   wc.on('console-message', (...args) => {
     // Electron >= 35 passes a details object; older versions pass (event, level, message, line, sourceId).
     const e = args[0] || {};
@@ -326,23 +346,111 @@ function runSmoke(win) {
   wc.on('render-process-gone', (_e, d) => finish(false, `render-process-gone ${d && d.reason}`));
   wc.on('preload-error', (_e, p, err) => errors.push(`preload ${err && err.message}`));
   wc.on('did-fail-load', (_e, code, desc) => finish(false, `did-fail-load ${code} ${desc}`));
-  const timer = setTimeout(() => finish(false, 'timeout'), 15000);
+  const timer = setTimeout(() => finish(false, 'timeout'), 30000);
   wc.once('did-finish-load', () => {
     setTimeout(async () => {
       try {
         const res = await wc.executeJavaScript(`(async () => {
           const btn = document.getElementById('btn-ai-start');
           if (!btn) return { ok: false, detail: 'no #btn-ai-start button' };
-          const count = document.getElementById('ai-count');
-          count.value = '8';
-          count.dispatchEvent(new Event('input'));
-          btn.click();
+          const classic = !${argv.includes('--smoke-walk')};
+          const tournament = ${argv.includes('--smoke-sng')};
+          const friend = !classic || ${argv.includes('--smoke-friend')};
+          const byId = id => document.getElementById(id);
+          if (!friend) {
+            const mode = byId('ai-table-mode');
+            mode.value = tournament ? 'sng' : 'cash';
+            mode.dispatchEvent(new Event('change'));
+            if (tournament) {
+              const speed = byId('ai-sng-speed');
+              speed.value = 'custom';
+              speed.dispatchEvent(new Event('change'));
+              byId('btn-ai-sng-add-level').click();
+              byId('ai-sng-levels').lastElementChild.querySelector('.sng-bb').value = '64';
+              if (byId('create-sng-levels').children.length) return { ok: false, detail: 'shared blind inputs' };
+            }
+            const count = byId('ai-count');
+            count.value = '8';
+            count.dispatchEvent(new Event('input'));
+            btn.click();
+          } else {
+            byId('create-presentation').value = classic ? 'classic' : 'walk';
+            byId('create-enable-p2p').checked = false;
+            byId('create-max-seats').value = '2';
+            byId('btn-create').click();
+          }
+          const waitFor = async (predicate) => {
+            for (let i = 0; i < 60; i++) {
+              if (predicate()) return true;
+              await new Promise(r => setTimeout(r, 100));
+            }
+            return false;
+          };
+          const walking = () => !!document.querySelector('#walk-hud:not([hidden])');
+          if (!classic) {
+            if (!await waitFor(walking)) return { ok: false, detail: 'missing walk HUD' };
+            const key = (type, code) => window.dispatchEvent(new KeyboardEvent(type, { code }));
+            key('keydown', 'KeyW');
+            const near = await waitFor(() => !document.querySelector('#btn-walk-sit').disabled);
+            key('keyup', 'KeyW');
+            if (!near) return { ok: false, detail: 'could not approach seat' };
+            key('keydown', 'KeyE');
+            key('keyup', 'KeyE');
+          }
+          if (friend) {
+            const vacant = () => document.querySelector('.seat-empty-btn');
+            if (!await waitFor(() => !walking() && vacant())) return { ok: false, detail: 'no empty seat' };
+            vacant().click();
+            byId('add-ai-confirm').click();
+            const start = byId('btn-start');
+            if (!await waitFor(() => !byId('waiting-cta').hidden && !start.disabled)) {
+              return { ok: false, detail: 'friend room did not wait for host' };
+            }
+            await new Promise(r => setTimeout(r, 400));
+            if (!start.getClientRects().length || byId('hud-hand-badge').textContent !== '未开始' ||
+                document.querySelector('#my-seat .playing-card:not(.back)')) {
+              return { ok: false, detail: 'unexpected deal before host confirmation' };
+            }
+            start.click();
+          }
+          const hasCards = () => !walking() &&
+            document.querySelectorAll('#my-seat .playing-card:not(.back)').length === 2;
+          if (!await waitFor(hasCards)) return { ok: false, detail: 'missing private cards after seating ' + document.body.innerText.slice(0, 320) };
+          if (byId('hud-sng-badge').hidden === tournament) return { ok: false, detail: 'incorrect game mode' };
+          if (tournament && byId('sng-next-blinds').textContent !== '32 / 64') {
+            return { ok: false, detail: 'custom blind schedule missing' };
+          }
+          document.querySelector('#table-screen [data-game-settings]').click();
+          const settings = byId('game-settings-modal');
+          if (!settings.open || !settings.contains(byId('walk-controls')) || byId('walk-controls').hidden !== classic) {
+            return { ok: false, detail: 'game settings help' };
+          }
+          if (friend) {
+            const choose = (id, value) => {
+              byId(id).value = value;
+              byId(id).dispatchEvent(new Event('change', { bubbles: true }));
+            };
+            const original = byId('game-resolution').value;
+            const originalQuality = byId('game-quality').value;
+            choose('game-resolution', '720');
+            choose('game-quality', 'low');
+            const canvas = document.querySelector('#scene3d-mount canvas');
+            if (!await waitFor(() => canvas?.height === 720 && byId('game-resolution-info').textContent.includes('720'))) {
+              return { ok: false, detail: '720p resolution mismatch ' + canvas?.height };
+            }
+            choose('game-quality', 'high');
+            if (canvas.height !== 720) return { ok: false, detail: 'quality changed resolution' };
+            choose('game-quality', originalQuality);
+            choose('game-resolution', original);
+          }
+          settings.close();
+          const expected = friend ? 1 : 8;
           let ready = false;
           for (let i = 0; i < 40; i++) {
             await new Promise((r) => setTimeout(r, 150));
             const tbl = document.getElementById('table-screen');
             const opp = document.getElementById('opponents');
-            if (tbl && !tbl.classList.contains('hidden') && opp && opp.querySelectorAll('.seat-card').length === 8) {
+            if (tbl && !tbl.classList.contains('hidden') && opp && opp.querySelectorAll('.seat-card').length === expected) {
               ready = true;
               break;
             }
@@ -361,11 +469,18 @@ function runSmoke(win) {
           const has3d = !!window.HoldLab3D;
           const hasMount = !!document.getElementById('scene3d-mount');
           const text = document.body.innerText;
+          if (coachPanel && !coachPanel.hidden) coachBtn.click();
+          let stoodUp = tournament || byId('btn-stand-up').hidden;
+          if (!classic) {
+            document.querySelector('#btn-stand-up').click();
+            document.querySelector('#stand-up-modal button[value="stand"]').click();
+            stoodUp = await waitFor(walking);
+          }
           return {
-            ok: ready && has3d && hasMount && oppCount === 8 && coachOpenOk && text.includes('底池'),
+            ok: stoodUp && ready && has3d && hasMount && oppCount === expected && coachOpenOk && text.includes('底池'),
             hasBridge: !!(window.holdlab && window.holdlab.solvePostflopGto && window.holdlab.getAiConfig),
             pageErrors: (window.__holdlabErrors || []).slice(),
-            detail: { ready, has3d, hasMount, oppCount, coachOpenOk, sample: text.slice(0, 180) }
+            detail: { stoodUp, ready, has3d, hasMount, oppCount, coachOpenOk, sample: text.slice(0, 180) }
           };
         })()`);
         clearTimeout(timer);
@@ -433,6 +548,11 @@ function createWindow() {
     }
   });
   mainWindow.setMenuBarVisibility(false);
+  mainWindow.webContents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown' || input.key !== 'F11' || input.isAutoRepeat) return;
+    event.preventDefault();
+    mainWindow.setFullScreen(!mainWindow.isFullScreen());
+  });
   mainWindow.on('page-title-updated', (e) => e.preventDefault());
   if (SMOKE) runSmoke(mainWindow);
   mainWindow.loadFile(path.join(__dirname, '..', 'client', 'index.html'));

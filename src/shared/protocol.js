@@ -35,6 +35,18 @@
     RAISE: 'raise'
   });
 
+  const SEAT_ANGLE_TEMPLATES = {
+    2: [Math.PI * 0.5, -Math.PI * 0.72],
+    3: [Math.PI * 0.5, Math.PI * 0.96, Math.PI * 0.04],
+    4: [Math.PI * 0.5, Math.PI * 0.92, -Math.PI * 0.72, -Math.PI * 0.28],
+    5: [Math.PI * 0.5, Math.PI * 0.88, -Math.PI * 0.78, -Math.PI * 0.22, Math.PI * 0.12],
+    6: [Math.PI * 0.5, Math.PI * 0.82, Math.PI * 1.08, -Math.PI * 0.72, -Math.PI * 0.28, Math.PI * 0.18],
+    7: [Math.PI * 0.5, Math.PI * 0.78, Math.PI * 1.0, -Math.PI * 0.76, -Math.PI * 0.24, 0.0, Math.PI * 0.22],
+    8: [Math.PI * 0.5, Math.PI * 0.74, Math.PI * 0.94, -Math.PI * 0.86, -Math.PI * 0.66, -Math.PI * 0.34, -Math.PI * 0.14, Math.PI * 0.26],
+    9: [Math.PI * 0.5, Math.PI * 0.74, Math.PI * 0.96, -Math.PI * 0.86, -Math.PI * 0.67,
+      -Math.PI * 0.33, -Math.PI * 0.14, Math.PI * 0.04, Math.PI * 0.26]
+  };
+
   const CLIENT_MSG = Object.freeze({
     JOIN: 'join',
     START_HAND: 'start_hand',
@@ -46,8 +58,12 @@
     SET_PAUSED: 'set_paused',
     SET_TURN_TIME_LIMIT: 'set_turn_time_limit',
     REBUY: 'rebuy',
+    SNG_DECLINE: 'sng_decline',
+    SNG_RESTART: 'sng_restart',
     ADD_AI: 'add_ai',
     REMOVE_AI: 'remove_ai',
+    STAND_UP: 'stand_up',
+    WALK_INPUT: 'walk_input',
     TAKE_SEAT: 'take_seat',
     LEAVE_ROOM: 'leave_room',
     HOST_HANDOFF_ACK: 'host_handoff_ack',
@@ -55,6 +71,7 @@
   });
 
   const SERVER_MSG = Object.freeze({
+    WALK_STATE: 'walk_state',
     WELCOME: 'welcome',
     STATE: 'state',
     GIFT_EVENT: 'gift_event',
@@ -121,6 +138,49 @@
       }
     }
     return { smallBlind: DEFAULT_CONFIG.smallBlind, bigBlind: DEFAULT_CONFIG.bigBlind };
+  }
+
+  const schedules = {
+    slow: [100,120,150,200,250,300,400,500,600,800],
+    standard: [100,150,200,300,400,500,600,800]
+  };
+  const maxBB = 1000000000000;
+  function normalizeTournament(config = {}) {
+    if (config.mode !== 'sng') return { mode: 'cash' };
+    const s = config.sng || {};
+    const integer = (raw, fallback, max) => Number.isInteger(+raw) && +raw >= 1 && +raw <= max ? +raw : fallback;
+    const minutes = integer(s.minutes, 5, 60);
+    const initialBB = Math.min(maxBB, normalizeBlinds({bigBlind:s.initialBB ?? normalizeBlinds(config).bigBlind}).bigBlind);
+    const speed = ['slow','standard','fast','custom'].includes(s.speed) ? s.speed : 'standard';
+    const levels = [];
+    if (speed === 'custom') {
+      const rows = Array.isArray(s.levels) ? s.levels.slice(0,64) : [];
+      levels.push({bb:initialBB, minutes:integer(rows[0]?.minutes,minutes,60)});
+      for (const row of rows.slice(1)) {
+        const bb = integer(row?.bb,0,maxBB);
+        if (bb > levels.at(-1).bb && bb % 2 === 0) levels.push({bb,minutes:integer(row.minutes,minutes,60)});
+      }
+    }
+    return {mode:'sng', sng:{initialBB, entries:integer(s.entries,3,10), minutes, speed, levels}};
+  }
+
+  // Levels are one-based. Always scale the opening blind, never the live blind.
+  function blindLevel(config, level) {
+    const s = normalizeTournament({...config,mode:'sng'}).sng;
+    const i = Math.max(0, Math.floor(Number(level) || 1) - 1);
+    if (s.levels[i]) return s.levels[i];
+    const table = schedules[s.speed];
+    let bb = s.initialBB;
+    if (table) {
+      // Enforce a strictly increasing even BB even for a 1/2 opener.
+      for (let k=1; k<=i && bb<maxBB; k++) {
+        const target = s.initialBB * table[k % table.length] * 10 ** Math.floor(k/table.length) / 100;
+        bb = Math.max(bb+2, Math.round(target/2)*2);
+      }
+    } else {
+      bb = (s.levels.at(-1)?.bb ?? bb) * 2 ** (i - Math.max(0,s.levels.length-1));
+    }
+    return {bb:Math.min(maxBB,bb), minutes:s.minutes};
   }
 
   function normalizeTurnTimeLimit(raw) {
@@ -336,6 +396,7 @@
     PHASES,
     PHASE_LABELS,
     ACTION_TYPES,
+    SEAT_ANGLE_TEMPLATES,
     CLIENT_MSG,
     SERVER_MSG,
     GIFT_TYPES,
@@ -350,6 +411,8 @@
     AI_DIFFICULTIES,
     PLAYER_TAGS,
     normalizeBlinds,
+    normalizeTournament,
+    blindLevel,
     normalizeTurnTimeLimit,
     generateClientUid,
     parseRoomCodeTarget,

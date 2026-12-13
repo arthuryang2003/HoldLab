@@ -267,6 +267,9 @@
     aiSettingsSave: $('btn-ai-settings-save'),
     aiTest: $('btn-ai-test'),
     btnToggleSidebar: $('btn-toggle-sidebar'),
+    btnStandUp: $('btn-stand-up'),
+    standUpModal: $('stand-up-modal'),
+    standUpDetail: $('stand-up-detail'),
     btnLeave: $('btn-leave'),
     leaveConfirmModal: $('leave-confirm-modal'),
     btnLeaveCancel: $('btn-leave-cancel'),
@@ -280,7 +283,14 @@
     turnText: $('turn-text'),
     pausedStatus: $('paused-status'),
     turnCountdown: $('turn-countdown'),
-    seatPickBanner: $('seat-pick-banner'),
+    walkHud: $('walk-hud'),
+    walkControls: $('walk-controls'),
+    walkLockHint: $('walk-lock-hint'),
+    walkStatus: $('walk-status'),
+    walkStamina: $('walk-stamina'),
+    walkEnergyValue: $('walk-energy-value'),
+    walkBat: $('walk-bat'),
+    btnWalkSit: $('btn-walk-sit'),
     board: $('board'),
     pot: $('pot-display'),
     mySeat: $('my-seat'),
@@ -350,10 +360,15 @@
   const DEFAULT_COACH_CARD_OPEN = { potOdds: false, gto: false, local: false, ai: false, odds: false };
   const P2P_PEERS_KEY = 'holdlab_p2p_peers';
   const LAN_SEARCHING = '正在搜索局域网房间…';
-  const LAN_JOINING = '已发现局域网房间，正在入座…';
-  const P2P_JOINING = '直连通道已就绪，正在入座…';
+  const LAN_JOINING = '已发现局域网房间，正在进入…';
+  const P2P_JOINING = '直连通道已就绪，正在进入房间…';
   const CLIENT_UID_KEY = 'holdlab_client_uid';
   const clientUid = loadClientUid();
+  const WALK_KEYS = new Set([
+    'ShiftLeft', 'ShiftRight', 'KeyW', 'ArrowUp', 'KeyS', 'ArrowDown',
+    'KeyA', 'ArrowLeft', 'KeyD', 'ArrowRight'
+  ]);
+  const WALK_SEND_INTERVAL = 50;
   const BETTING_PHASES = new Set([
     protocol.PHASES.PREFLOP, protocol.PHASES.FLOP, protocol.PHASES.TURN, protocol.PHASES.RIVER
   ]);
@@ -372,6 +387,8 @@
     roomLookup: null,
     hostHandoff: null,
     welcome: null,
+    walkFrame: null,
+    walkKeys: new Set(),
     view: null,
     pending: false,
     betRaw: '',
@@ -462,7 +479,7 @@
 
   function displayVersion(value) {
     const version = typeof value === 'string' ? value.trim() : '';
-    return version ? `v${version.replace(/^v/i, '')}` : 'v0.34.0';
+    return version ? `v${version.replace(/^v/i, '')}` : 'v0.38.4';
   }
 
   function bindUpdateControls() {
@@ -675,8 +692,9 @@
           api.setDealer(state.dealerAvatar);
         }
         if (typeof api.syncView === 'function' && state.view) {
-          api.syncView(state.view);
+          api.syncView({ ...state.view, walkEnabled: !!state.welcome?.walk });
         }
+        syncWalkScene();
         if (typeof api.resize === 'function') {
           api.resize();
         }
@@ -695,7 +713,7 @@
     const api = window.HoldLab3D;
     if (api && typeof api.syncView === 'function') {
       try {
-        api.syncView(view);
+        api.syncView({ ...view, walkEnabled: !!state.welcome?.walk });
       } catch (err) {
         window.__holdlabErrors.push(`HoldLab3D.syncView: ${err && err.message ? err.message : err}`);
       }
@@ -992,9 +1010,10 @@
     const stageScale = Math.max(0.76, Math.min(1.5, Math.min(width / 1280, height / 720)));
     stageWrap.style.setProperty('--stage-scale', stageScale.toFixed(3));
 
+    const walking = isWalking();
     let anchors;
     try {
-      anchors = window.HoldLab3D?.getAnchors?.();
+      if (!walking) anchors = window.HoldLab3D?.getAnchors?.();
     } catch (_) {
       // An unavailable projection leaves the percentage layout usable.
     }
@@ -1007,10 +1026,15 @@
     const edge = 8;
     const phase = stageBounds(el.phaseLabel.parentElement, stage);
     const top = Math.max(edge, (phase?.bottom ?? 0) + edge);
-    el.showdownBanner.style.setProperty('--showdown-top', `${top}px`);
+    const walkBoardHeight = walking && state.view?.board?.length ? 68 : 0;
+    el.showdownBanner.style.setProperty('--showdown-top', `${top + (walking ? walkBoardHeight + 32 : 0)}px`);
     const pot = el.pot;
     const dealerPot = anchors?.dealerPot;
-    if (visibleAnchor(dealerPot)) {
+    if (walking) {
+      el.board.style.setProperty('--walk-board-top', `${top}px`);
+      pot.style.setProperty('--pot-x', '50%');
+      pot.style.setProperty('--pot-y', `${top + walkBoardHeight + 12}px`);
+    } else if (visibleAnchor(dealerPot)) {
       const rect = pot.getBoundingClientRect();
       const x = clampCenter(dealerPot.x, rect.width, edge, width - edge);
       const y = clampCenter(dealerPot.y, rect.height, edge, height - edge);
@@ -1037,8 +1061,10 @@
     const handBounds = cards ? stageBounds(cards, stage) : ownBounds;
     const actionEdge = parseFloat(getComputedStyle(stageWrap).getPropertyValue('--overlay-edge')) || edge;
     layoutStageActions(width, height, actionEdge, rightSeatBounds, handBounds, stageScale);
-    layoutWaitingCta(el.waitingCta, width, height, actionEdge, rightSeatBounds);
-    layoutWaitingCta(el.rebuyCta, width, height, actionEdge, rightSeatBounds);
+    const ctaObstacle = walking ? stageBounds(el.walkHud, stage) : rightSeatBounds;
+    layoutWaitingCta(el.waitingCta, width, height, actionEdge, ctaObstacle);
+    layoutWaitingCta(el.rebuyCta, width, height, actionEdge, ctaObstacle);
+    if (walking) return;
     const count = state.view?.config?.maxSeats || state.view?.seats?.length || 2;
     const slots = count > 0 ? Array.from(el.opponents.children) : [];
     const positions = [{ left: 50, top: 85 }, ...logic.getOpponentArcPositions(count - 1)];
@@ -1228,6 +1254,8 @@
   }
 
   function closeWs() {
+    stopWalkingInput();
+    releaseWalkPointerLock();
     stopPing();
     stopTurnCountdown();
     const ws = state.ws;
@@ -1355,11 +1383,12 @@
   }
 
   function amRoomHost(view = state.view) {
-    return Boolean(view?.seats?.[view.viewerSeat]?.isHost || state.isHost);
+    return Boolean(view?.isHost ?? (view?.seats?.[view.viewerSeat]?.isHost || state.isHost));
   }
 
   function canManageSeats(view) {
-    return amRoomHost(view) && !state.hostHandoff && betweenHands(view) && isWsOpen();
+    return amRoomHost(view) && !state.hostHandoff && betweenHands(view) && isWsOpen() &&
+      (!view?.sng || view.sng.phase === 'waiting');
   }
 
   // ------------------------------------------------------------------ rendering
@@ -1447,10 +1476,16 @@
 
     const topRow = createEl('div', 'seat-top-row');
     const stack = createEl('span', 'seat-stack', String(seat.stack));
+    let stackBB;
+    if (view.sng) {
+      const bigBlinds = (seat.stack / view.config.bigBlind).toLocaleString(undefined, { maximumFractionDigits: 1 });
+      stackBB = createEl('span', 'sng-stack-bb', `${bigBlinds} BB`);
+    }
     stack.classList.toggle('long-stack', stack.textContent.length >= 5);
     const infoCol = createEl('div', 'seat-identity');
     const stackLine = createEl('div', 'seat-stack-line');
-    stackLine.append(stack, rebuyBadge);
+    stackLine.append(stack, stackBB || rebuyBadge);
+    if (stackBB) stackLine.title = rebuyBadge.textContent;
     infoCol.append(nameLine, stackLine);
     topRow.append(portrait, infoCol);
     const statusTag = seatStatusTagInfo(seat, view);
@@ -1685,6 +1720,13 @@
     icon.textContent = muted ? '🔇' : '🔊';
     label.textContent = muted ? '静音' : '音效';
     el.btnAudioToggle.setAttribute('aria-pressed', String(muted));
+  }
+
+  function playWalkAudio(frame) {
+    if (!frame.swings?.length || document.hidden) return;
+    const self = frame.players.find(p => p.clientUid === (state.welcome?.clientUid ?? clientUid));
+    // Seated viewers listen from the table. Walkers hear their own actions at full volume.
+    logic.playSwings(frame, self, window.HoldLabAudio);
   }
 
   function playTableAudio(previous, next) {
@@ -2570,7 +2612,7 @@
 
   function renderCoachPanel(view) {
     const spotChanged = syncCoachSpot(view);
-    const disabled = coachDisabled(view);
+    const disabled = coachDisabled(view) || isWalking();
     el.btnCoachToggle.hidden = disabled || state.coachOpen;
     if (disabled) {
       if (state.coachOpen) setCoachOpen(false);
@@ -2610,7 +2652,7 @@
   }
 
   function setCoachOpen(open) {
-    const disabled = coachDisabled(state.view);
+    const disabled = coachDisabled(state.view) || isWalking();
     open = open && !disabled;
     state.coachOpen = open;
     if (open) {
@@ -3021,7 +3063,12 @@
   }
 
   function renderRebuy(view, seat, betweenHands) {
-    const visible = betweenHands && !!seat?.needsRebuy;
+    const sng = view?.sng;
+    const visible = sng ? Number.isFinite(sng.pendingMs) && sng.pendingMs > 0 : betweenHands && !!seat?.needsRebuy;
+    el.rebuyAmount.hidden = Boolean(sng);
+    $('btn-sng-decline').hidden = !sng;
+    $('btn-sng-decline').disabled = state.pending || !isWsOpen();
+    el.btnRebuy.textContent = sng ? '重入比赛' : '重新买入';
     if (visible) {
       const { startingStack, bigBlind } = view.config;
       if (el.rebuyCta.hidden) el.rebuyAmount.value = startingStack;
@@ -3034,7 +3081,74 @@
     return visible;
   }
 
+  function sngClock(ms) {
+    const seconds = Math.max(0, Math.ceil(ms / 1000));
+    return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+  }
+
+  function updateSngTimers() {
+    const view = state.view;
+    const sng = view?.sng;
+    if (!sng) return;
+    const running = sng.phase === 'running';
+    const offset = view.paused ? 0 : performance.now() - state.sngViewReceived;
+    const remaining = sngClock(sng.remainingMs - (running ? offset : 0));
+    $('sng-remaining').textContent = running && sng.nextBB ? remaining : '—';
+    $('sng-elapsed').textContent = sngClock(sng.elapsedMs + (running ? offset : 0));
+    $('hud-sng-badge').textContent = sng.phase === 'waiting' ? 'SNG 待开赛' : sng.phase === 'finished'
+      ? `冠军 · ${sng.rows.find((row) => row.rank === 1)?.nickname ?? '—'}`
+      : `SNG 第 ${sng.level} 级${sng.nextBB ? ` · ${remaining}` : ''}`;
+    if (!el.rebuyCta.hidden && Number.isFinite(sng.pendingMs)) {
+      const seconds = Math.max(0, Math.ceil((sng.pendingMs - offset) / 1000));
+      el.rebuyPrompt.textContent = `重入获 ${view.config.startingStack} 筹码 · 剩 ${seconds} 秒`;
+      el.btnRebuy.disabled = $('btn-sng-decline').disabled = view.paused || !seconds || state.pending || !isWsOpen();
+    }
+  }
+
+  function renderSng(view) {
+    const sng = view?.sng;
+    $('sng-panel').hidden = $('hud-sng-badge').hidden = !sng;
+    $('ledger-title').textContent = sng ? '比赛排名' : '买入与盈亏';
+    if (!sng) return;
+    $('sng-level').textContent = sng.phase === 'waiting' ? '等待房主开赛' : `第 ${sng.level} 级`;
+    const scheduled = protocol.blindLevel(view.config, sng.level).bb;
+    if (sng.phase === 'running' && scheduled !== view.config.bigBlind) {
+      $('sng-level').textContent += ' · 下手 ' + (scheduled / 2) + ' / ' + scheduled;
+    }
+    $('sng-next-blinds').textContent = sng.nextBB ? `${sng.nextBB / 2} / ${sng.nextBB}` : '—';
+    const levels = [];
+    for (let level = 1; level <= 64; level++) {
+      const current = protocol.blindLevel(view.config, level);
+      if (!current || current.bb === levels.at(-1)?.bb) break;
+      levels.push(current);
+    }
+    $('sng-blind-levels').replaceChildren(...levels.map(({ bb, minutes }, index) => {
+      const row = createEl('li', '', `${bb / 2} / ${bb} · ${minutes} 分钟`);
+      if (sng.level === index + 1) row.setAttribute('aria-current', 'step');
+      return row;
+    }));
+    updateSngTimers();
+  }
+
   function renderLedger(view) {
+    if (view?.sng) {
+      const ordered = [...view.sng.rows].sort((a, b) => Number(a.out) - Number(b.out) ||
+        ((a.rank ?? Infinity) - (b.rank ?? Infinity)) || b.stack - a.stack || a.seatIndex - b.seatIndex);
+      const rows = ordered.map((entry, index) => {
+        const row = createEl('li', 'ledger-row sng-ranking-row');
+        const rank = entry.rank ?? index + 1;
+        row.append(
+          createEl('span', 'sng-rank', String(rank)),
+          createEl('strong', 'ledger-name', entry.nickname + (entry.isSelf ? '（你）' : '')),
+          createEl('span', 'ledger-buy-in', `买入 ${entry.entriesUsed} / ${view.config.sng.entries}`),
+          createEl('span', 'ledger-stack', entry.rank === 1 && view.sng.phase === 'finished' ? '冠军'
+            : entry.out ? '已出局' : `筹码 ${entry.stack}`)
+        );
+        return row;
+      });
+      el.ledgerList.replaceChildren(...rows);
+      return;
+    }
     const rows = (view?.seats || []).filter(Boolean).map((seat) => {
       const count = (seat.rebuyCount || 0) + 1;
       const total = seat.totalBuyIn ?? view.config?.startingStack ?? seat.stack;
@@ -3061,14 +3175,23 @@
     clearTimeout(state.nextHandTimer);
     const view = state.view;
     const wait = nextHandWaitMs(view);
+    const eligible = (view?.seats || []).filter((seat) => seat && (seat.stack > 0 || seat.isAI));
+    const hasSeatedHuman = eligible.some((seat) => !seat.isAI && seat.connected);
+    const tournament = view?.sng;
+    const finished = tournament?.phase === 'finished';
+    const awaitingReentry = tournament?.phase === 'running' &&
+      tournament.awaitingReentry;
     const canStart = state.mode === 'online' && amRoomHost(view) && !state.hostHandoff &&
       isWsOpen() && betweenHands(view) && view?.paused !== true &&
-      (view?.seats || []).filter((seat) => seat && (seat.stack > 0 || seat.isAI)).length >= 2;
+      (finished || (!awaitingReentry && eligible.length >= 2 && (tournament || !state.welcome?.walk || hasSeatedHuman)));
     for (const button of [el.btnStart, el.btnStartSidebar]) {
       if (!button) continue;
-      button.textContent = wait > 0 ? `结算中 (${Math.ceil(wait / 1000)}s)` : view?.handId ? '下一局' : '开始一手';
+      button.textContent = wait > 0 ? `结算中 (${Math.ceil(wait / 1000)}s)` : finished ? '再来一场'
+        : awaitingReentry ? '等待重入决定'
+        : tournament?.phase === 'waiting' ? '开赛并锁定名单' : view?.handId ? '下一局' : '开始游戏';
       button.disabled = !canStart || wait > 0;
     }
+    if (isWalking() && !canStart && !tournament) el.waitingCta.hidden = true;
     if (wait > 0 && state.mode === 'online' && amRoomHost(view)) {
       state.nextHandTimer = setTimeout(updateStartButtons, wait % 1000 || 1000);
     }
@@ -3076,7 +3199,7 @@
 
   function renderSettlementAndSidebar(view, derived) {
     const blindsStr = view && view.config ? `${view.config.smallBlind} / ${view.config.bigBlind}` : '—';
-    const handStr = view && view.handId ? `第 ${view.handId} 手` : '未开始';
+    const handStr = view && view.handId && view.sng?.phase !== 'waiting' ? `第 ${view.handId} 手` : '未开始';
 
     if (el.hudBlindsBadge) el.hudBlindsBadge.textContent = `盲注 ${blindsStr}`;
     if (el.hudHandBadge) el.hudHandBadge.textContent = handStr;
@@ -3086,7 +3209,7 @@
     if (el.blindsText) el.blindsText.textContent = blindsStr;
     if (el.handText) el.handText.textContent = handStr;
     el.coachStatus.textContent = view || state.welcome
-      ? (coachDisabled(view) ? '已禁用' : '可用')
+      ? (coachDisabled(view) ? '已禁用' : isWalking() ? '入座后可用' : '可用')
       : '—';
     renderLedger(view);
 
@@ -3101,10 +3224,10 @@
     const canStartPhase = !view || betweenHands(view);
     const rebuyVisible = renderRebuy(view, derived.me, canStartPhase);
     el.waitingCta.hidden = rebuyVisible || !(amHost && canStartPhase);
+    renderSng(view);
     const hostControlsEnabled = amHost && !state.hostHandoff && isWsOpen();
-    const seatedHost = Boolean(view?.seats?.[view.viewerSeat]?.isHost);
-    el.btnPauseToggle.hidden = el.turnLimitWrap.hidden = !seatedHost;
-    el.btnPauseToggle.disabled = el.turnLimitSelect.disabled = !seatedHost || !hostControlsEnabled;
+    el.btnPauseToggle.hidden = el.turnLimitWrap.hidden = !amHost;
+    el.btnPauseToggle.disabled = el.turnLimitSelect.disabled = !hostControlsEnabled;
     el.btnPauseToggle.textContent = view?.paused ? '继续牌局' : '暂停';
     el.btnPauseToggle.classList.toggle('is-paused', view?.paused === true);
     el.turnLimitSelect.value = String(turnTimeLimit(view));
@@ -3133,12 +3256,14 @@
     const derived = logic.deriveTableState(view, {
       pending: state.pending || view?.paused === true || !isWsOpen()
     });
-    el.avatarPickerWrap.hidden = view?.viewerSeat == null;
-    el.myAvatarSelect.disabled = !derived.me || !!state.hostHandoff || !isWsOpen();
-    if (derived.me) el.myAvatarSelect.value = derived.me.avatar;
+    const avatar = derived.me?.avatar ?? (isWalking() ? state.conn?.avatar : null);
+    el.avatarPickerWrap.hidden = !derived.me && !isWalking();
+    el.myAvatarSelect.disabled = el.avatarPickerWrap.hidden || !!state.hostHandoff || !isWsOpen();
+    if (avatar) el.myAvatarSelect.value = avatar;
 
     if (el.phaseLabel) el.phaseLabel.textContent = derived.phaseLabel;
-    el.turnText.textContent = view?.allInRunout ? '全下摊牌 · 逐街发牌' : view?.paused ? '' : derived.turnText;
+    const hideTurnText = view?.paused || (isWalking() && view.phase === protocol.PHASES.WAITING);
+    el.turnText.textContent = view?.allInRunout ? '全下摊牌 · 逐街发牌' : hideTurnText ? '' : derived.turnText;
     el.pausedStatus.hidden = view?.paused !== true;
     const settled = view?.phase === protocol.PHASES.HAND_OVER && view.settlement;
     const winners = settled ? logic.describeSettlementWinners(view) : [];
@@ -3149,18 +3274,19 @@
 
     renderBoard(view, new Set(winners.flatMap((winner) => winner.bestFive)));
 
-    const choosingSeat = view?.viewerSeat === null && state.conn?.choosingSeat === true;
-    el.seatPickBanner.hidden = !choosingSeat;
-    if (choosingSeat) {
-      el.seatPickBanner.textContent = betweenHands(view)
-        ? '请选择一个空位入座' : '请选择一个空位入座 · 本手结束后可入座';
-    }
+    const choosingSeat = view?.viewerSeat === null && state.conn?.choosingSeat === true && !state.welcome?.walk &&
+      view.sng?.canSit !== false;
+    el.btnStandUp.hidden = view?.viewerSeat == null || (!view.sng && !state.welcome?.walk);
+    el.btnStandUp.textContent = view?.sng?.phase === 'running' ? '退赛离座' : '离座';
+    el.btnStandUp.disabled = !isWsOpen() || Boolean(state.hostHandoff);
+    renderWalkHud();
     if (state.addAiSeatIndex !== null &&
         (!canManageSeats(view) || view.seats[state.addAiSeatIndex] !== null)) closeAddAiModal();
 
     state.seatCountdown = null;
     const leadingEquity = Math.max(...Object.values(view?.allInEquities || {})
       .map((entry) => entry?.equityPct).filter(Number.isFinite));
+    const walkListScroll = isWalking() ? el.opponents.scrollTop : null;
     clearChildren(el.opponents);
     const count = view ? (view.config?.maxSeats || view.seats?.length || 2) : 0;
     for (let seatIndex = 0; seatIndex < count; seatIndex++) {
@@ -3175,6 +3301,7 @@
       if (revealedCards) slot.appendChild(revealedCards);
       el.opponents.appendChild(slot);
     }
+    if (walkListScroll !== null) el.opponents.scrollTop = walkListScroll;
 
     clearChildren(el.mySeat);
     if (derived.me) {
@@ -3195,6 +3322,178 @@
     sync3DView(view);
     syncStageAnchors();
     if (animatePayout) playPayoutEffects(view, awards);
+  }
+
+  function isWalking() {
+    return state.mode === 'online' && state.welcome?.walk === true && state.view?.viewerSeat === null;
+  }
+
+  function syncWalkScene() {
+    if (!state.walkFrame) return;
+    const selfUid = state.welcome?.clientUid ?? clientUid;
+    if (isWalking() && walkYaw === null) {
+      const actor = state.walkFrame.players?.find((player) => player.clientUid === selfUid);
+      if (Number.isFinite(actor?.yaw)) walkYaw = actor.yaw;
+    }
+    state.scene3d?.updateWalk?.(state.walkFrame, selfUid);
+    if (isWalking() && walkYaw !== null) state.scene3d?.setWalkYaw?.(walkYaw);
+  }
+
+  function renderWalkHud() {
+    const walking = isWalking();
+    if (!walking) {
+      stopWalkingInput();
+      walkYaw = null;
+    }
+    el.walkHud.hidden = !walking;
+    el.walkControls.hidden = !state.welcome?.walk;
+    el.stageWrap.classList.toggle('is-walking', walking);
+    syncWalkPointerLock();
+    if (!walking) return;
+    const selfUid = state.welcome?.clientUid ?? clientUid;
+    const actor = state.walkFrame?.players?.find((player) => player.clientUid === selfUid);
+    const nearSeat = state.walkFrame?.nearSeat;
+    const canSit = state.view.sng?.canSit !== false;
+    const seatAvailable = canSit && Number.isInteger(nearSeat) && state.view.seats[nearSeat] === null;
+    const stunned = actor?.stun > 0;
+    const status = !isWsOpen() ? '连接已断开' :
+      stunned ? '暂时无法行动' :
+      !canSit ? '比赛名单已锁定，可在场内观战' :
+      seatAvailable ? (betweenHands(state.view) ? `可入座 · ${nearSeat + 1} 号位` : '可入座 · 下一手开始参赛') :
+      !state.view.seats.includes(null) ? '牌桌已满，可在场内观战' : '走到空位旁即可入座';
+    if (el.walkStatus.textContent !== status) el.walkStatus.textContent = status;
+    const stamina = actor?.stamina ?? 100;
+    el.walkStamina.value = stamina;
+    el.walkStamina.parentElement.classList.toggle('is-low', stamina < 16);
+    el.walkStamina.parentElement.classList.toggle('is-running', !!actor?.running);
+    const energy = actor?.sprintExhausted ? '松开 Shift · ' + stamina : String(stamina);
+    if (el.walkEnergyValue.textContent !== energy) el.walkEnergyValue.textContent = energy;
+    const batStatus = actor?.bat ? '放下球棒' : state.walkFrame?.nearBat ? '拾取球棒' : '拾放球棒';
+    if (el.walkBat.textContent !== batStatus) el.walkBat.textContent = batStatus;
+    el.btnWalkSit.disabled = !isWsOpen() || !seatAvailable || stunned;
+  }
+
+  function canControlWalker() {
+    return isWalking() && walkYaw !== null && isWsOpen() && !state.hostHandoff && !document.hidden &&
+      !gameSettings?.open && !el.tableScreen.inert && !el.updateModal.open && !el.aiSettingsModal.open &&
+      !el.handRanksModal.open && !el.standUpModal.open &&
+      el.addAiModal.hidden && el.tagModal.hidden && el.leaveConfirmModal.hidden;
+  }
+
+  const walkStage = $('scene3d-mount');
+  let walkYaw = null;
+  let walkInputFrame = null;
+  let lastWalkSendTime = -Infinity;
+  let walkYawChanged = false;
+  let frameTurn = 0;
+  let firstLockedMove = true;
+  const gameSettings = $('game-settings-modal');
+  let walkLockPending = false;
+  let walkUnlockPending = false;
+  let walkLockNeedsClick = false;
+
+  function hasWalkPointerLock() {
+    return document.pointerLockElement === walkStage;
+  }
+
+  function releaseWalkPointerLock() {
+    if (!hasWalkPointerLock() || walkUnlockPending) return;
+    walkUnlockPending = true;
+    document.exitPointerLock();
+  }
+
+  function syncWalkPointerLock(fromClick = false) {
+    const locked = hasWalkPointerLock();
+    const canMove = canControlWalker();
+    const canLock = canMove && document.hasFocus();
+    if (!isWalking()) {
+      walkLockNeedsClick = false;
+    }
+    if (!canLock || (walkLockNeedsClick && !fromClick)) {
+      // The blur event clears pressed keys once. Passive room updates only sync the cursor.
+      if (!canMove) stopWalkingInput();
+      releaseWalkPointerLock();
+    } else if (!locked && !walkLockPending && !walkUnlockPending) {
+      walkLockNeedsClick = false;
+      walkLockPending = true;
+      try {
+        walkStage.requestPointerLock()?.catch(onWalkPointerLockError);
+      } catch (_) {
+        onWalkPointerLockError();
+      }
+    }
+    el.walkLockHint.hidden = !canLock || (locked && !walkLockNeedsClick);
+  }
+
+  function onWalkPointerLockError() {
+    walkLockPending = false;
+    walkLockNeedsClick = isWalking();
+  }
+
+  function walkKeyDirection(positiveKey, positiveArrow, negativeKey, negativeArrow) {
+    return Number(state.walkKeys.has(positiveKey) || state.walkKeys.has(positiveArrow)) -
+      Number(state.walkKeys.has(negativeKey) || state.walkKeys.has(negativeArrow));
+  }
+
+  function turnWalker(delta) {
+    if (delta === 0) return;
+    const fullTurn = 2 * Math.PI;
+    walkYaw = ((walkYaw + delta) % fullTurn + fullTurn) % fullTurn;
+    walkYawChanged = true;
+    state.scene3d?.setWalkYaw?.(walkYaw);
+  }
+
+  function sendWalkInput({ attack = false, jump = false, pickup = false } = {}) {
+    if (!isWalking() || walkYaw === null) return;
+    const forward = walkKeyDirection('KeyW', 'ArrowUp', 'KeyS', 'ArrowDown');
+    const right = walkKeyDirection('KeyD', 'ArrowRight', 'KeyA', 'ArrowLeft');
+    const magnitude = Math.max(1, Math.hypot(forward, right));
+    const sin = Math.sin(walkYaw);
+    const cos = Math.cos(walkYaw);
+    if (sendWs({
+      type: protocol.CLIENT_MSG.WALK_INPUT,
+      dx: (forward * sin - right * cos) / magnitude,
+      dz: (forward * cos + right * sin) / magnitude,
+      yaw: walkYaw, attack, jump, pickup,
+      sprint: state.walkKeys.has('ShiftLeft') || state.walkKeys.has('ShiftRight')
+    })) {
+      lastWalkSendTime = performance.now();
+      walkYawChanged = false;
+    }
+  }
+
+  function scheduleWalkInput() {
+    if (walkInputFrame === null && (state.walkKeys.size || walkYawChanged)) {
+      walkInputFrame = requestAnimationFrame(updateWalkInput);
+    }
+  }
+
+  function updateWalkInput(now) {
+    walkInputFrame = null;
+    frameTurn = 0;
+    if (!canControlWalker()) {
+      stopWalkingInput();
+      return;
+    }
+    if ((state.walkKeys.size || walkYawChanged) && now - lastWalkSendTime >= WALK_SEND_INTERVAL) {
+      sendWalkInput();
+    }
+    scheduleWalkInput();
+  }
+
+  function stopWalkingInput() {
+    const shouldSend = state.walkKeys.size > 0 || walkYawChanged;
+    state.walkKeys.clear();
+    if (walkInputFrame !== null) cancelAnimationFrame(walkInputFrame);
+    walkInputFrame = null;
+    frameTurn = 0;
+    if (shouldSend) sendWalkInput();
+    walkYawChanged = false;
+  }
+
+  function sitNearby() {
+    if (!canControlWalker() || el.btnWalkSit.disabled) return;
+    sendWs({ type: protocol.CLIENT_MSG.TAKE_SEAT, seatIndex: state.walkFrame.nearSeat });
   }
 
   function renderEmptySeat(view, seatIndex, choosingSeat) {
@@ -3403,15 +3702,17 @@
   function requestStartHand() {
     if (state.mode !== 'online' || state.view?.paused || !amRoomHost() || state.hostHandoff ||
         !isWsOpen() || !betweenHands(state.view) || nextHandWaitMs(state.view) > 0) return;
-    sendWs({ type: protocol.CLIENT_MSG.START_HAND });
+    sendWs({ type: state.view?.sng?.phase === 'finished' ? protocol.CLIENT_MSG.SNG_RESTART : protocol.CLIENT_MSG.START_HAND });
   }
 
   function submitRebuy() {
     const config = state.view?.config;
     if (!config || el.rebuyCta.hidden || state.pending || !isWsOpen()) return;
     const { bigBlind, startingStack } = config;
-    const amount = el.rebuyAmount.valueAsNumber;
-    if (!Number.isInteger(amount) || amount < bigBlind || amount > startingStack) {
+    const sng = state.view.sng;
+    const amount = sng ? startingStack : el.rebuyAmount.valueAsNumber;
+    if (sng && el.btnRebuy.disabled) return;
+    if (!sng && (!Number.isInteger(amount) || amount < bigBlind || amount > startingStack)) {
       showToast(`请输入 ${bigBlind} 到 ${startingStack} 之间的整数`);
       return;
     }
@@ -3619,6 +3920,7 @@
     function sendJoin() {
       const joinMsg = {
         type: protocol.CLIENT_MSG.JOIN,
+        walk: state.conn.walkEnabled ?? true,
         clientUid,
         nickname: state.conn.nickname,
         roomCode: state.conn.roomCode
@@ -3661,20 +3963,27 @@
           clearTimeout(joinTimeout);
           if (awaitingWelcome && !el.btnJoinCancel.hidden) setJoinStatus('');
           if (awaitingWelcome && onJoinFailure) stopP2p();
+          stopWalkingInput();
+          walkYaw = null;
+          state.walkFrame = null;
+          if (state.view?.viewerSeat !== msg.seatIndex || state.welcome?.roomId !== msg.roomId) {
+            state.view = null;
+          }
           awaitingWelcome = false;
           state.welcome = msg;
           state.isHost = !!msg.isHost;
+          state.conn.walkEnabled = !!msg.walk;
           state.conn.playerToken = msg.playerToken;
           state.conn.roomCode = msg.roomCode;
           state.conn.choosingSeat = msg.seatIndex === null && msg.choosingSeat === true;
-          if (msg.roomCode && msg.seatIndex != null && msg.playerToken) {
+          if (msg.roomCode && msg.playerToken && (msg.seatIndex != null || msg.walk)) {
             storeValue(tokenStorageKey(msg.roomCode), msg.playerToken);
           }
           setConnectionStatus(msg.reconnected ? '已重连' : '已连接', false, 'online');
           setLobbyError('');
           showScreen('table');
           if (msg.reconnected) {
-            showToast('已重新连接并恢复原座位');
+            showToast(msg.seatIndex == null ? '已重新连接房间' : '已重新连接并恢复原座位');
           }
           renderTable();
           break;
@@ -3684,11 +3993,22 @@
           playTableAudio(state.view, msg.view);
           playFoldEffects(state.view, msg.view);
           state.view = msg.view;
-          state.isHost = Boolean(state.view?.seats?.[state.view.viewerSeat]?.isHost);
+          state.sngViewReceived = performance.now();
+          state.isHost = Boolean(state.view?.isHost ?? state.view?.seats?.[state.view.viewerSeat]?.isHost);
           showScreen('table');
           renderTable();
+          if (state.conn.startPracticeSng && state.isHost && state.view.sng?.phase === 'waiting') {
+            state.conn.startPracticeSng = false;
+            requestStartHand();
+          }
           break;
         }
+        case protocol.SERVER_MSG.WALK_STATE:
+          state.walkFrame = msg;
+          playWalkAudio(msg);
+          syncWalkScene();
+          renderWalkHud();
+          break;
         case protocol.SERVER_MSG.GIFT_EVENT:
           playGiftEffect(msg);
           break;
@@ -3793,6 +4113,8 @@
     const dealerAvatar = (el.aiDealer && el.aiDealer.value) || DEALER_LIST[0].id;
     const blinds = updateBlinds(el.aiBb, el.aiBlindsHint, true);
     if (!el.formAi.reportValidity()) return;
+    const tournament = readAiTournament(blinds);
+    if (!tournament) return;
     const turnTimeLimitSec = protocol.normalizeTurnTimeLimit(el.aiTurnLimit.value);
     const startingStack = Math.floor(Number(el.aiStack ? el.aiStack.value : 2000));
 
@@ -3816,6 +4138,8 @@
         aiCount,
         aiDifficulty,
         dealerAvatar,
+        ...tournament,
+        walkEnabled: false,
         allowCoach: el.aiAllowCoach.checked,
         enableP2p: false,
         autoStart: true
@@ -3834,6 +4158,8 @@
         roomCode: info.roomCode,
         nickname,
         avatar,
+        startPracticeSng: tournament.mode === 'sng',
+        walkEnabled: false,
         hostKey: info.hostKey
       });
     } catch (err) {
@@ -3841,6 +4167,93 @@
     } finally {
       if (el.btnAiStart) el.btnAiStart.disabled = false;
     }
+  }
+
+  function bindTournamentForm(prefix, modeSelect, blindInput, addButton) {
+    const field = (name) => $(prefix + '-' + name);
+    function updateSngSetup() {
+      const sng = modeSelect.value === 'sng';
+      if (prefix === 'ai') el.btnAiStart.textContent = sng ? '开始 AI 锦标赛' : '立即与 AI 开打';
+      const custom = field('sng-speed').value === 'custom';
+      field('sng').hidden = field('sng').disabled = !sng;
+      field('sng-custom').hidden = field('sng-custom').disabled = !custom;
+      const levels = field('sng-levels');
+      if (sng && custom && !levels.children.length) addSngLevel();
+      const firstBB = levels.querySelector('.sng-bb');
+      if (firstBB) firstBB.value = protocol.normalizeBlinds({ bigBlind: blindInput.value }).bigBlind;
+    }
+
+    function addSngLevel() {
+      const levels = field('sng-levels');
+      const index = levels.children.length;
+      if (index >= 64) return;
+      const row = createEl('div', 'sng-level-row');
+      const title = createEl('strong', '', `第 ${index + 1} 级`);
+      const blindLabel = createEl('label', '', '大盲');
+      const minutesLabel = createEl('label', '', '分钟');
+      const bb = createEl('input', 'sng-bb');
+      const minutes = createEl('input', 'sng-minutes');
+      bb.type = minutes.type = 'number';
+      bb.required = minutes.required = true;
+      bb.min = bb.step = '2';
+      minutes.min = '1';
+      minutes.max = '60';
+      const previousBB = levels.lastElementChild?.querySelector('.sng-bb').valueAsNumber;
+      bb.value = index ? previousBB + Math.max(2, Math.ceil(previousBB / 4) * 2)
+        : protocol.normalizeBlinds({ bigBlind: blindInput.value }).bigBlind;
+      bb.readOnly = index === 0;
+      minutes.value = field('sng-minutes').value;
+      blindLabel.append(bb);
+      minutesLabel.append(minutes);
+      row.append(title, blindLabel, minutesLabel);
+      if (index > 0) {
+        const remove = createEl('button', 'btn small ghost sng-remove-level', '移除');
+        remove.type = 'button';
+        remove.setAttribute('aria-label', `移除第 ${index + 1} 级`);
+        remove.addEventListener('click', () => {
+          row.remove();
+          Array.from(levels.children).forEach((entry, position) => {
+            entry.firstElementChild.textContent = `第 ${position + 1} 级`;
+            entry.querySelector('.sng-remove-level')?.setAttribute('aria-label', `移除第 ${position + 1} 级`);
+          });
+          addButton.disabled = false;
+        });
+        row.append(remove);
+      }
+      levels.append(row);
+      addButton.disabled = levels.children.length >= 64;
+    }
+
+    modeSelect.addEventListener('change', updateSngSetup);
+    field('sng-speed').addEventListener('change', updateSngSetup);
+    blindInput.addEventListener('input', updateSngSetup);
+    addButton.addEventListener('click', addSngLevel);
+    updateSngSetup();
+
+    return function readTournament(blinds) {
+      const mode = modeSelect.value;
+      let sng;
+      if (mode === 'sng') {
+        const speed = field('sng-speed').value;
+        sng = {
+          entries: field('sng-entries').valueAsNumber,
+          minutes: field('sng-minutes').valueAsNumber,
+          speed
+        };
+        if (speed === 'custom') {
+          const rows = Array.from(field('sng-levels').children);
+          sng.levels = rows.map((row, index) => ({
+            bb: index ? row.querySelector('.sng-bb').valueAsNumber : blinds.bigBlind,
+            minutes: row.querySelector('.sng-minutes').valueAsNumber
+          }));
+          if (sng.levels.some(({ bb }, index) => index && (bb <= sng.levels[index - 1].bb || bb % 2))) {
+            setLobbyError('自定义盲注的大盲须为严格递增的偶数');
+            return null;
+          }
+        }
+      }
+      return { mode, sng };
+    };
   }
 
   async function handleCreateSubmit(event) {
@@ -3861,6 +4274,9 @@
       setLobbyError('初始筹码不能小于大盲');
       return;
     }
+    const tournament = readFriendTournament(blinds);
+    if (!tournament) return;
+    const { mode, sng } = tournament;
     if (!window.holdlab || typeof window.holdlab.createRoom !== 'function') {
       setLobbyError('当前环境不支持创建本地房间，请在桌面客户端中运行');
       return;
@@ -3875,6 +4291,9 @@
         startingStack,
         maxSeats,
         dealerAvatar,
+        mode,
+        sng,
+        walkEnabled: $('create-presentation').value === 'walk',
         allowCoach: el.createAllowCoach.checked,
         enableP2p,
         p2pPeers: el.createP2pPeers.value.trim(),
@@ -3894,6 +4313,7 @@
         roomCode: info.roomCode,
         nickname,
         avatar,
+        walkEnabled: $('create-presentation').value === 'walk',
         hostKey: info.hostKey
       });
     } catch (err) {
@@ -3982,6 +4402,7 @@
 
   function returnToLobby() {
     closeWs();
+    if (el.standUpModal.open) el.standUpModal.close('cancel');
     if (!el.leaveConfirmModal.hidden) setLeaveConfirmOpen(false);
     closeTagModal();
     closeAddAiModal();
@@ -3996,6 +4417,7 @@
     state.roomLookup = null;
     state.welcome = null;
     state.view = null;
+    state.walkFrame = null;
     state.pending = false;
     setRaiseOpen(false);
     setCoachOpen(false);
@@ -4013,14 +4435,14 @@
   async function leaveTable() {
     if (state.hostHandoff || state.leaving) return;
     const view = state.view;
-    const otherHumansOnline = view?.seats?.some((seat) =>
-      seat && !seat.isAI && seat.connected && seat.seatIndex !== view.viewerSeat);
+    const otherHumansOnline = typeof view?.onlineHumanCount === 'number' ? view.onlineHumanCount > 1 :
+      view?.seats?.some((seat) => seat && !seat.isAI && seat.connected && seat.seatIndex !== view.viewerSeat);
     const localRoom = Boolean(state.roomInfo);
     const sent = sendWs({ type: protocol.CLIENT_MSG.LEAVE_ROOM });
     state.leaving = true;
     state.closingIntentionally = true;
 
-    if (localRoom && amRoomHost() && !otherHumansOnline) {
+    if (localRoom && amRoomHost() && !otherHumansOnline && !state.welcome?.walk) {
       const stopped = window.holdlab?.stopRoom?.();
       returnToLobby();
       await stopped?.catch((err) => {
@@ -4087,6 +4509,85 @@
     }
   });
   el.btnLeave.addEventListener('click', () => setLeaveConfirmOpen(true));
+  // Keep the two forms independent while sharing the tournament controls.
+  const aiTournament = $('create-sng').cloneNode(true);
+  aiTournament.id = 'ai-sng';
+  for (const control of aiTournament.querySelectorAll('[id]')) {
+    control.id = control.id.replace(/^create-/, 'ai-').replace(/^btn-/, 'btn-ai-');
+  }
+  el.aiBlindsHint.after(aiTournament);
+  const readAiTournament = bindTournamentForm('ai', $('ai-table-mode'), el.aiBb, $('btn-ai-sng-add-level'));
+  const readFriendTournament = bindTournamentForm('create', $('create-mode'), el.createBb, $('btn-sng-add-level'));
+  el.btnStandUp.addEventListener('click', () => {
+    if (el.btnStandUp.disabled || el.standUpModal.open) return;
+    const me = state.view.seats[state.view.viewerSeat];
+    const withdrawing = state.view.sng?.phase === 'running';
+    $('stand-up-title').textContent = withdrawing ? '退出这场比赛？' : '离开座位？';
+    el.standUpDetail.textContent = withdrawing ? '退赛后将失去参赛资格，可以继续观战。'
+      : betweenHands(state.view) || !me?.inHand || me.folded
+      ? '离座后可在房间内走动和观战，剩余筹码将保留。'
+      : me.allIn || state.view.allInRunout
+        ? '本手已全下或正在发完公共牌。离座后仍将按本手结果结算。'
+        : '离座将自动弃牌，已投入的筹码留在底池，剩余筹码将保留。';
+    el.standUpModal.returnValue = 'cancel';
+    el.standUpModal.showModal();
+  });
+  el.standUpModal.addEventListener('close', () => {
+    if (el.standUpModal.returnValue === 'stand' && !el.btnStandUp.hidden && !el.btnStandUp.disabled) {
+      sendWs({ type: protocol.CLIENT_MSG.STAND_UP });
+    }
+  });
+  el.btnWalkSit.addEventListener('click', sitNearby);
+  document.addEventListener('pointerlockerror', onWalkPointerLockError);
+  document.addEventListener('pointerlockchange', () => {
+    const locked = hasWalkPointerLock();
+    const releasing = walkUnlockPending;
+    walkLockPending = false;
+    walkUnlockPending = false;
+    if (locked) {
+      firstLockedMove = true;
+      if (canControlWalker() && !walkLockNeedsClick) walkStage.focus({ preventScroll: true });
+    } else {
+      if (!releasing && isWalking()) walkLockNeedsClick = true;
+      stopWalkingInput();
+    }
+    syncWalkPointerLock();
+  });
+  document.addEventListener('contextmenu', event => { if (isWalking()) event.preventDefault(); });
+  document.addEventListener('mousemove', event => {
+    if (!hasWalkPointerLock() || walkLockNeedsClick || walkUnlockPending || !canControlWalker()) return;
+    const turn = logic.accumulateWalkTurn(frameTurn, event.movementX,
+      window.HoldLabSettings?.sensitivity ?? 1, firstLockedMove);
+    firstLockedMove = false;
+    turnWalker(turn - frameTurn);
+    frameTurn = turn;
+    scheduleWalkInput();
+  });
+  document.addEventListener('mousedown', event => {
+    if (!canControlWalker()) return;
+    if (event.button === 2) {
+      walkLockNeedsClick = true;
+      stopWalkingInput();
+      event.preventDefault();
+      syncWalkPointerLock();
+    } else if (event.button === 0 && hasWalkPointerLock() && !walkLockNeedsClick && !walkUnlockPending) {
+      event.preventDefault();
+      sendWalkInput({ attack: true });
+    }
+  });
+  walkStage.addEventListener('click', event => {
+    if (event.button === 0 && canControlWalker() && !hasWalkPointerLock()) syncWalkPointerLock(true);
+  });
+  window.addEventListener('holdlab-settings-open', () => {
+    if (isWalking()) walkLockNeedsClick = true;
+    syncWalkPointerLock();
+  });
+  window.addEventListener('holdlab-settings-close', () => syncWalkPointerLock());
+  const walkModalObserver = new MutationObserver(() => syncWalkPointerLock());
+  for (const element of [el.updateModal, el.aiSettingsModal, el.handRanksModal, el.standUpModal,
+    el.tableScreen, el.addAiModal, el.tagModal, el.leaveConfirmModal]) {
+    walkModalObserver.observe(element, { attributes: true, attributeFilter: ['open', 'inert', 'hidden'] });
+  }
   el.btnLeaveCancel.addEventListener('click', () => setLeaveConfirmOpen(false, true));
   el.btnLeaveConfirm.addEventListener('click', () => {
     setLeaveConfirmOpen(false);
@@ -4125,7 +4626,8 @@
     if (el.myAvatarSelect.disabled) return;
     const avatar = el.myAvatarSelect.value;
     if (!sendWs({ type: protocol.CLIENT_MSG.SET_AVATAR, avatar })) {
-      el.myAvatarSelect.value = state.view.seats[state.view.viewerSeat].avatar;
+      const previousAvatar = state.view?.seats?.[state.view.viewerSeat]?.avatar ?? state.conn?.avatar;
+      if (previousAvatar) el.myAvatarSelect.value = previousAvatar;
       return;
     }
     state.conn.avatar = avatar;
@@ -4154,6 +4656,14 @@
     sendWs({ type: protocol.CLIENT_MSG.SET_TURN_TIME_LIMIT, turnTimeLimitSec: Number(el.turnLimitSelect.value) });
   });
   el.btnRebuy.addEventListener('click', submitRebuy);
+  $('btn-sng-decline').addEventListener('click', () => {
+    const button = $('btn-sng-decline');
+    if (button.disabled || el.rebuyCta.hidden) return;
+    if (sendWs({ type: protocol.CLIENT_MSG.SNG_DECLINE })) {
+      state.pending = true;
+      updateSngTimers();
+    }
+  });
   el.rebuyAmount.addEventListener('keydown', (event) => {
     if (event.key === 'Enter') submitRebuy();
   });
@@ -4198,9 +4708,45 @@
     if (picker && !picker.element.contains(event.target) && !picker.anchor.contains(event.target)) closeGiftPicker();
   });
 
+  window.addEventListener('keydown', (event) => {
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey ||
+        !canControlWalker()) return;
+    if (event.target instanceof Element &&
+        event.target.closest('input, select, textarea, [contenteditable="true"]')) return;
+    if (WALK_KEYS.has(event.code)) {
+      event.preventDefault();
+      if (!state.walkKeys.has(event.code)) {
+        state.walkKeys.add(event.code);
+        sendWalkInput();
+        scheduleWalkInput();
+      }
+    } else if (['KeyE', 'Space', 'KeyF'].includes(event.code)) {
+      if (event.code === 'Space' && event.target instanceof Element && event.target.closest('button, a')) return;
+      event.preventDefault();
+      if (event.repeat) return;
+      if (event.code === 'KeyE') sitNearby();
+      else if (event.code === 'Space') sendWalkInput({ jump: true });
+      else sendWalkInput({ pickup: true });
+    }
+  });
+
+  window.addEventListener('keyup', (event) => {
+    if (!state.walkKeys.delete(event.code)) return;
+    event.preventDefault();
+    sendWalkInput();
+  });
+  window.addEventListener('blur', () => {
+    if (isWalking()) walkLockNeedsClick = true;
+    stopWalkingInput();
+    releaseWalkPointerLock();
+  });
+  window.addEventListener('focus', () => syncWalkPointerLock());
+  document.addEventListener('visibilitychange', () => syncWalkPointerLock());
+  setInterval(updateSngTimers, 250);
+
   window.addEventListener('keydown', (ev) => {
     if (ev.key !== 'Escape') return;
-    if (el.aiSettingsModal.open || el.handRanksModal.open) return;
+    if (gameSettings?.open || el.aiSettingsModal.open || el.handRanksModal.open) return;
     if (state.giftPicker) {
       closeGiftPicker(true);
     } else if (!el.leaveConfirmModal.hidden) {
@@ -4223,6 +4769,9 @@
     new ResizeObserver(() => {
       if (state.mode === 'online') resize3D();
     }).observe(el.stageWrap);
+    new ResizeObserver(() => {
+      if (isWalking()) requestAnimationFrame(syncStageAnchors);
+    }).observe(el.walkHud);
     // Updating the panel's clearance can resize the panel itself. Defer that
     // write until the following frame, outside the current resize delivery.
     new ResizeObserver(() => {

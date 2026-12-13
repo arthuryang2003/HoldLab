@@ -1,5 +1,6 @@
 import * as THREE from './vendor/three.module.js';
 import './audio.js';
+import { createRoomArt, createBaseballBat, limitWalkCameraBoom } from './roomArt.js';
 
 /**
  * HoldLab v0.6 — 3D Table, Animal Avatars, Anime Dealers & Animation Engine
@@ -32,9 +33,9 @@ const SUIT_META = {
 };
 
 // Balanced clockwise seat angles (in radians on XZ plane, +Z = bottom/camera, -Z = top/dealer).
-// Seat 0 in this layout is always the local viewer at bottom (+PI/2).
+// Seat 0 is fixed on the +Z side of the room.
 // Opponents fill sides and upper-sides while leaving a clean gap around -PI/2 for the anime dealer.
-const SEAT_ANGLE_TEMPLATES = {
+const SEAT_ANGLE_TEMPLATES = globalThis.HoldLabProtocol?.SEAT_ANGLE_TEMPLATES ?? {
   2: [Math.PI * 0.5, -Math.PI * 0.72],
   3: [Math.PI * 0.5, Math.PI * 0.96, Math.PI * 0.04],
   4: [Math.PI * 0.5, Math.PI * 0.92, -Math.PI * 0.72, -Math.PI * 0.28],
@@ -63,8 +64,7 @@ const BOARD_HALF_WIDTH = 2 * BOARD_SPACING + BOARD_CARD_WIDTH / 2;
 const BOARD_Y = TABLE_TOP_Y + 0.022 + Math.sin(BOARD_TILT_RAD) * (BOARD_CARD_DEPTH * 0.5);
 const DEALER_POT_POS = new THREE.Vector3(0, TABLE_TOP_Y, -TABLE_RZ * 0.59);
 const DEALER_POS = new THREE.Vector3(0, 0, -(TABLE_OUTER_RZ + 1.02));
-const DEALER_SPEECH_POS = new THREE.Vector3(0, 3.65, DEALER_POS.z);
-const DEAL_ORIGIN = new THREE.Vector3(0, 1.48, DEALER_POS.z + 1.22);
+const DEALER_ANGLE = -Math.PI / 2;
 const DEAL_DURATION = 0.24;
 const FOLD_DURATION = 0.42;
 const DEAL_STAGGER = 0.14;
@@ -94,64 +94,65 @@ function easeOutBack(t) {
 }
 
 // ------------------------------------------------------------------ procedural textures
-function createFeltTexture() {
-  return paintedTexture(1024, Math.round(1024 * TABLE_RZ / TABLE_RX), (ctx, width, height) => {
-    const cx = width / 2;
-    const cy = height / 2;
-    const grad = ctx.createRadialGradient(cx, cy, 60, cx, cy, width * 0.55);
-    grad.addColorStop(0, '#15765b');
-    grad.addColorStop(0.65, '#0e5741');
-    grad.addColorStop(1, '#073227');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, width, height);
+function paintFelt(ctx, width, height, pot = DEALER_POT_POS, potYaw = 0) {
+  const cx = width / 2;
+  const cy = height / 2;
+  const grad = ctx.createRadialGradient(cx, cy, 60, cx, cy, width * 0.55);
+  grad.addColorStop(0, '#15765b');
+  grad.addColorStop(0.65, '#0e5741');
+  grad.addColorStop(1, '#073227');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, width, height);
 
-    for (let x = 0; x < width; x += 3) {
-      ctx.fillStyle = x % 2 ? '#dbc99b0d' : '#02181422';
-      ctx.fillRect(x, 0, 1, height);
-    }
-    for (let y = 0; y < height; y += 3) {
-      ctx.fillStyle = y % 2 ? '#f8dfb019' : '#02181428';
-      ctx.fillRect(0, y, width, 1);
-    }
+  for (let x = 0; x < width; x += 3) {
+    ctx.fillStyle = x % 2 ? '#dbc99b0d' : '#02181422';
+    ctx.fillRect(x, 0, 1, height);
+  }
+  for (let y = 0; y < height; y += 3) {
+    ctx.fillStyle = y % 2 ? '#f8dfb019' : '#02181428';
+    ctx.fillRect(0, y, width, 1);
+  }
 
-    for (const [inset, color, lineWidth] of [[0, '#e6c58f9e', 2], [9, '#e6c58f52', 1]]) {
-      ctx.strokeStyle = color;
-      ctx.lineWidth = lineWidth;
-      ctx.beginPath();
-      ctx.ellipse(cx, cy, cx * 0.79 - inset, cy * 0.79 - inset, 0, 0, TAU);
-      ctx.stroke();
-    }
-
-    const potY = cy * (1 + DEALER_POT_POS.z / TABLE_RZ);
-    ctx.strokeStyle = '#e6c58f86';
-    ctx.strokeRect(cx - 114, potY - 39, 228, 78);
+  for (const [inset, color, lineWidth] of [[0, '#e6c58f9e', 2], [9, '#e6c58f52', 1]]) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = lineWidth;
     ctx.beginPath();
-    ctx.moveTo(cx - 70, potY + 22);
-    ctx.lineTo(cx + 70, potY + 22);
+    ctx.ellipse(cx, cy, cx * 0.79 - inset, cy * 0.79 - inset, 0, 0, TAU);
     ctx.stroke();
+  }
 
-    ctx.fillStyle = 'rgba(255, 240, 200, 0.11)';
-    ctx.font = '600 26px Georgia, serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText("NO LIMIT HOLD'EM", cx, cy - height * 0.02);
+  ctx.save();
+  ctx.translate(cx * (1 + pot.x / TABLE_RX), cy * (1 + pot.z / TABLE_RZ));
+  ctx.rotate(-potYaw);
+  ctx.strokeStyle = '#e6c58f86';
+  const trayHalfWidth = THREE.MathUtils.lerp(114, 78, Math.abs(Math.sin(potYaw)));
+  ctx.strokeRect(-trayHalfWidth, -39, trayHalfWidth * 2, 78);
+  ctx.beginPath();
+  ctx.moveTo(-trayHalfWidth * 0.61, 22);
+  ctx.lineTo(trayHalfWidth * 0.61, 22);
+  ctx.stroke();
+  ctx.restore();
+  ctx.fillStyle = 'rgba(255, 240, 200, 0.24)';
+  ctx.font = '600 26px Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText("NO LIMIT HOLD'EM", cx, cy - height * 0.02);
 
-    const crestY = cy + height * 0.195;
-    for (const radius of [72, 83]) {
-      ctx.beginPath();
-      ctx.ellipse(cx, crestY, radius * 1.65, radius * 0.6, 0, 0, TAU);
-      ctx.stroke();
-    }
-    ctx.fillStyle = '#e6c58fa0';
-    ctx.font = 'small-caps 22px Georgia, serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('HoldLab', cx, crestY);
-    for (let i = 0; i < 12; i++) {
-      const a = TAU * i / 12;
-      ctx.fillRect(cx + 128 * Math.cos(a) - 1.5, crestY + 46 * Math.sin(a) - 1.5, 3, 3);
-    }
-  });
+  const crestY = cy + height * 0.195;
+  for (const radius of [72, 83]) {
+    ctx.beginPath();
+    ctx.ellipse(cx, crestY, radius * 1.65, radius * 0.6, 0, 0, TAU);
+    ctx.stroke();
+  }
+  ctx.fillStyle = '#e6c58fa0';
+  ctx.font = 'small-caps 22px Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('HoldLab', cx, crestY);
+  for (let i = 0; i < 12; i++) {
+    const a = TAU * i / 12;
+    ctx.fillRect(cx + 128 * Math.cos(a) - 1.5, crestY + 46 * Math.sin(a) - 1.5, 3, 3);
+  }
 }
 
 function createCardBackTexture() {
@@ -606,44 +607,6 @@ function unlit(color, extra = {}) {
   return new THREE.MeshBasicMaterial({ color, ...extra });
 }
 
-function createStoneTexture() {
-  return paintedTexture(1024, 1024, (ctx, w, h) => {
-    const rng = randomSequence(27);
-    ctx.fillStyle = '#211719';
-    ctx.fillRect(0, 0, w, h);
-    for (let row = 0; row < 4; row++) {
-      for (let col = 0; col < 4; col++) {
-        const x = col * 256;
-        const y = row * 256;
-        ctx.save();
-        ctx.beginPath();
-        ctx.rect(x + 1, y + 1, 254, 254);
-        ctx.clip();
-        const grad = ctx.createLinearGradient(x, y, x + 256, y + 256);
-        grad.addColorStop(0, '#392827');
-        grad.addColorStop(0.45 + rng() * 0.35, '#1c161a');
-        grad.addColorStop(1, '#46302b');
-        ctx.fillStyle = grad;
-        ctx.fillRect(x, y, 256, 256);
-        for (let j = 0; j < 21; j++) {
-          const offset = rng() * 460 - 230;
-          const phase = rng() * TAU;
-          ctx.strokeStyle = j % 3 ? '#d0a48324' : '#d8b18b55';
-          ctx.lineWidth = 0.35 + rng() * 1.65;
-          ctx.beginPath();
-          for (let u = 0; u <= 256; u += 4) {
-            const v = offset + u * 0.86 + Math.sin(u * 0.027 + phase) * 21 + Math.sin(u * 0.113 + phase) * 4;
-            if (u) ctx.lineTo(x + u, y + v);
-            else ctx.moveTo(x, y + v);
-          }
-          ctx.stroke();
-        }
-        ctx.restore();
-      }
-    }
-  });
-}
-
 function createWalnutTexture() {
   return paintedTexture(1024, 256, (ctx, w, h) => {
     const rng = randomSequence(226);
@@ -715,17 +678,8 @@ function createPenthouseGlow() {
 // arc than the window to keep the towers close to their source proportions.
 const BUND_VIEW = {
   radius: 35, centerZ: 8, angleLimit: 1.20, photoAngle: 0.47,
-  waterY: -8.25, photoHeight: 8.65, shoreV: 1 - 609 / 756
+  waterY: -1.55, photoHeight: 8.65, shoreV: 1 - 609 / 756
 };
-
-const WINDOW_WALL = { arcLimit: 1.02, span: 24, centerZ: -1.30, depth: 5.55, sill: 0.12, ceiling: 6.25 };
-
-function windowPoint(angle, y, inset = 0) {
-  return new THREE.Vector3(
-    (WINDOW_WALL.span - inset) * Math.sin(angle), y,
-    WINDOW_WALL.centerZ - (WINDOW_WALL.depth - inset) * Math.cos(angle)
-  );
-}
 
 const EXTERIOR_VERTEX = `
   varying vec2 surface;
@@ -839,82 +793,14 @@ function createHuangpuWater(city, uniforms) {
         vec3 quay = bundPhoto(vec2(waterUV.x, shoreV + 0.04));
         float warmth = max(0.0, quay.r - quay.b * 0.52);
         water += vec3(0.16, 0.073, 0.025) * warmth * pow(streak, 3.0) * exp(-9.0 * depth);
-        gl_FragColor = vec4(mix(bundPhoto(vec2(surface.x, shoreV)), water, fade), 1.0);
+        vec3 river = mix(bundPhoto(vec2(surface.x, shoreV)), water, fade);
+        // Fade the near bank into the night before the water reaches the building.
+        if (depth >= 0.62) discard;
+        gl_FragColor = vec4(mix(river, vec3(0.003, 0.0052, 0.0123), smoothstep(0.42, 0.62, depth)), 1.0);
         #include <colorspace_fragment>
       }`
   });
   placeMesh(city, createBundSurface(true), material, 0, 0, 0);
-}
-
-function createRiverBoat(city, waterY, lightColor, direction, addGlow) {
-  const boat = new THREE.Group();
-  const decks = new THREE.Group();
-  boat.add(decks);
-  city.add(boat);
-  const hull = new THREE.Shape();
-  hull.moveTo(-1.02, -0.28);
-  hull.quadraticCurveTo(-1.23, -0.26, -1.23, 0);
-  hull.quadraticCurveTo(-1.23, 0.26, -1.02, 0.28);
-  hull.lineTo(0.67, 0.28);
-  hull.quadraticCurveTo(1.14, 0.25, 1.33, 0);
-  hull.quadraticCurveTo(1.14, -0.25, 0.67, -0.28);
-  hull.closePath();
-  const hullMesh = placeMesh(decks, new THREE.ExtrudeGeometry(hull, {
-    depth: 0.12, bevelEnabled: false, curveSegments: 8
-  }), unlit(0x222c3b), 0, -0.045, 0);
-  hullMesh.rotation.x = -Math.PI / 2;
-  const light = unlit(lightColor);
-  const roof = unlit(0x8291a0);
-  const cabin = unlit(0x222a34);
-  box(decks, roof, 0, 0.076, 0, 2.09, 0.027, 0.51);
-  for (const [x, y, width, depth, height, count] of [
-    [-0.18, 0.17, 1.64, 0.41, 0.14, 9],
-    [-0.29, 0.31, 1.15, 0.31, 0.095, 6]
-  ]) {
-    box(decks, cabin, x, y, 0, width, height, depth);
-    box(decks, roof, x, y + height / 2 + 0.014, 0, width + 0.08, 0.028, depth + 0.06);
-    for (const side of [-1, 1]) {
-      for (let i = 0; i < count; i++) {
-        box(decks, light, x + width * ((i + 0.5) / count - 0.5), y, side * depth / 2,
-          width * 0.77 / count, height * 0.61, 0.012);
-      }
-    }
-  }
-  addGlow(decks, -0.18, 0.19, 0.22, 0.72, lightColor, 0.21).scale.x = 1.8;
-  addGlow(decks, 1.04, 0.115, 0, 0.19, 0xffefd5, 0.8);
-  addGlow(decks, -1.02, 0.12, 0.18, 0.11, 0xff323a, 0.85);
-  addGlow(decks, -1.02, 0.12, -0.18, 0.11, 0x73ffc0, 0.85);
-
-  const wake = new THREE.BufferGeometry();
-  wake.setAttribute('position', new THREE.Float32BufferAttribute([
-    -0.95, 0, 0, -6.3, 0, 1.46, -6.3, 0, -1.46
-  ], 3));
-  wake.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0.5, 1, 1, 1, 0], 2));
-  const phase = { value: 0 };
-  const foam = new THREE.ShaderMaterial({
-    side: THREE.DoubleSide, transparent: true, depthWrite: false,
-    uniforms: { phase, tint: { value: new THREE.Color(lightColor) } },
-    vertexShader: EXTERIOR_VERTEX,
-    fragmentShader: `
-      uniform float phase;
-      uniform vec3 tint;
-      varying vec2 surface;
-      void main() {
-        float u = surface.x;
-        float v = abs(surface.y - 0.5);
-        float crest = exp(-47.0 * abs(v - u * 0.32));
-        float trail = exp(-30.0 * v - u * 2.5);
-        float ripple = 0.65 + 0.22 * sin(u * 60.0 - phase * 3.1) + 0.13 * sin(u * 91.0 + v * 24.0);
-        vec3 color = mix(vec3(0.19, 0.31, 0.44), tint, 0.28 * exp(-3.4 * u));
-        gl_FragColor = vec4(color, (crest * 0.42 + trail * 0.46)
-          * ripple * (1.0 - smoothstep(0.0, 1.0, u)));
-        #include <colorspace_fragment>
-      }`
-  });
-  placeMesh(boat, wake, foam, 0, 0, 0).renderOrder = 1;
-  boat.position.y = waterY + 0.024;
-  boat.rotation.y = direction < 0 ? Math.PI : 0;
-  return { boat, decks, phase };
 }
 
 function createBundMist(city, time) {
@@ -953,60 +839,18 @@ function createBundMist(city, time) {
   }));
 }
 
-function createBundGlass(room, time) {
-  const { arcLimit, span, depth, sill, ceiling } = WINDOW_WALL;
-  const positions = [];
-  const uvs = [];
-  const indices = [];
-  const segments = 96;
-  for (let i = 0; i <= segments; i++) {
-    const u = i / segments;
-    const angle = arcLimit * (2 * u - 1);
-    const { x, z } = windowPoint(angle, sill, -0.015);
-    positions.push(x, sill, z, x, ceiling, z);
-    uvs.push(u, 0, u, 1);
-    if (i === segments) continue;
-    const j = 2 * i;
-    indices.push(j, j + 2, j + 1, j + 1, j + 2, j + 3);
-  }
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  geometry.setIndex(indices);
-  const material = new THREE.ShaderMaterial({
-    side: THREE.DoubleSide,
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    uniforms: { time },
-    vertexShader: EXTERIOR_VERTEX,
-    fragmentShader: `
-      uniform float time;
-      varying vec2 surface;
-      varying vec3 viewRay;
-      void main() {
-        float angle = (surface.x * 2.0 - 1.0) * ${arcLimit.toFixed(2)};
-        vec3 normal = normalize(vec3(sin(angle) / ${span.toFixed(2)}, 0.0, -cos(angle) / ${depth.toFixed(2)}));
-        vec3 reflected = reflect(normalize(viewRay), normal);
-        float edge = pow(1.0 - abs(dot(normalize(viewRay), normal)), 3.0);
-        float drift = sin(time * 0.15) * 0.018;
-        float warm = exp(-9.5 * abs(reflected.x - 0.35 - drift)) * pow(surface.y, 2.4);
-        float cool = exp(-8.0 * abs(reflected.x + 0.45 + drift)) * sin(surface.y * 3.14159);
-        gl_FragColor = vec4(mix(vec3(0.23, 0.36, 0.54), vec3(0.69, 0.42, 0.22), warm),
-          (0.058 * warm + 0.027 * cool + 0.029 * edge));
-        #include <colorspace_fragment>
-      }`
-  });
-  placeMesh(room, geometry, material, 0, 0, 0).renderOrder = 3;
-}
-
 function createSkyline(room, anisotropy, addGlow) {
   const city = new THREE.Group();
+  // Move the shoreline into the distance while preserving its angular size at the window.
+  // Keeping the river below the occupied floor also clears the exposed tower facade.
+  const distanceScale = 3.8;
+  city.scale.setScalar(distanceScale);
+  city.position.set(0, 2.55 * (1 - distanceScale), -6 * (1 - distanceScale));
   room.add(city);
   const { shoreV, photoAngle, photoHeight, radius, waterY } = BUND_VIEW;
   const time = { value: 0 };
   const photoReady = { value: 0 };
-  const photo = new THREE.TextureLoader().load('./assets/bund-elevated-3d.jpg', () => {
+  const photo = new THREE.TextureLoader().load(new URL('./assets/bund-elevated-3d.jpg', import.meta.url).href, () => {
     photoReady.value = 1;
   });
   photo.colorSpace = THREE.SRGBColorSpace;
@@ -1033,6 +877,7 @@ function createSkyline(room, anisotropy, addGlow) {
         float breathing = 0.5 + 0.5 * sin(time * 0.59 + uv.x * 19.0);
         float aboveRiver = smoothstep(0.02, 0.12, surface.y);
         color *= 1.0 + aboveRiver * (0.19 * windows + 0.12 * neon * breathing);
+        color = mix(color, vec3(0.003, 0.005, 0.012), smoothstep(0.93, 1.0, surface.y));
         // Let the lowest band settle into the same sampled color as the water's outer edge.
         color = mix(bundPhoto(vec2(uv.x, shoreV)), color, smoothstep(0.0, 0.024, surface.y));
         gl_FragColor = vec4(color, 1.0);
@@ -1041,7 +886,6 @@ function createSkyline(room, anisotropy, addGlow) {
   });
   placeMesh(city, createBundSurface(false), material, 0, 0, 0);
   createHuangpuWater(city, uniforms);
-  createBundGlass(room, time);
 
   // Register the light sprites against tower coordinates in the source image.
   const beacons = [
@@ -1058,44 +902,71 @@ function createSkyline(room, anisotropy, addGlow) {
     return { halo, lamp };
   });
   const mist = createBundMist(city, time);
-  const boats = [
-    { color: 0xffce95, x: -6.4, z: -19.4, speed: 0.30, scale: 0.72 },
-    { color: 0xb0e2ff, x: 6.8, z: -15.6, speed: -0.24, scale: 0.79 },
-    { color: 0xffb6ca, x: 1.7, z: -23.0, speed: 0.20, scale: 0.51 }
-  ].map(lane => {
-    const vessel = createRiverBoat(city, waterY, lane.color, lane.speed, addGlow);
-    vessel.boat.scale.setScalar(lane.scale);
-    // Keep each route and its wake within the curved shoreline.
-    const limit = Math.sqrt(radius ** 2 - (lane.z - BUND_VIEW.centerZ) ** 2) - 2.7;
-    return { ...vessel, ...lane, limit };
-  });
-
-  return elapsed => {
+  let classicView = false;
+  return (elapsed, classic) => {
+    if (classic !== classicView) {
+      classicView = classic;
+      city.scale.setScalar(classic ? 1 : distanceScale);
+      city.position.y = classic ? -8.25 - waterY : 2.55 * (1 - distanceScale);
+      city.position.z = classic ? 0 : -6 * (1 - distanceScale);
+    }
     time.value = elapsed;
-    const drift = Math.sin(elapsed * 0.13);
-    city.position.x = 0.12 * drift;
     beacons.forEach(({ halo, lamp }, i) => {
       const flash = Math.max(0, Math.cos(elapsed * (2.1 + i * 0.2) + i * 1.8)) ** 20;
       lamp.material.opacity = photoReady.value * (0.17 + 0.77 * flash);
       halo.material.opacity = photoReady.value * (0.13 + 0.067 * flash);
     });
-    boats.forEach(({ boat, decks, phase, x, z, speed, limit }, i) => {
-      const angle = Math.asin(x / limit) + elapsed * speed / limit;
-      const turnWidth = 1.05;
-      boat.position.x = limit * Math.sin(angle) + drift * (0.13 + i * 0.04);
-      boat.position.z = z + turnWidth * (1.0 - Math.cos(angle));
-      const dx = limit * Math.cos(angle) * speed;
-      const dz = turnWidth * Math.sin(angle) * speed;
-      boat.rotation.y = Math.atan2(-dz, dx);
-      decks.position.y = 0.014 * Math.sin(elapsed * 1.49 + i);
-      decks.rotation.z = 0.013 * Math.sin(elapsed * 1.48 + i);
-      decks.rotation.x = 0.021 * Math.sin(elapsed * 1.22 + i);
-      phase.value = elapsed;
-    });
     mist.forEach(({ x, mesh }, i) => {
       mesh.position.x = x + (1.3 + i * 0.75) * Math.sin(elapsed * 0.047 + i * 1.3);
     });
   };
+}
+
+function createStoneTexture() {
+  return paintedTexture(1024, 1024, (ctx, w, h) => {
+    const rng = randomSequence(27);
+    ctx.fillStyle = '#211719';
+    ctx.fillRect(0, 0, w, h);
+    for (let row = 0; row < 4; row++) {
+      for (let col = 0; col < 4; col++) {
+        const x = col * 256;
+        const y = row * 256;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(x + 1, y + 1, 254, 254);
+        ctx.clip();
+        const grad = ctx.createLinearGradient(x, y, x + 256, y + 256);
+        grad.addColorStop(0, '#392827');
+        grad.addColorStop(0.45 + rng() * 0.35, '#1c161a');
+        grad.addColorStop(1, '#46302b');
+        ctx.fillStyle = grad;
+        ctx.fillRect(x, y, 256, 256);
+        for (let j = 0; j < 21; j++) {
+          const offset = rng() * 460 - 230;
+          const phase = rng() * TAU;
+          ctx.strokeStyle = j % 3 ? '#d0a48324' : '#d8b18b55';
+          ctx.lineWidth = 0.35 + rng() * 1.65;
+          ctx.beginPath();
+          for (let u = 0; u <= 256; u += 4) {
+            const v = offset + u * 0.86 + Math.sin(u * 0.027 + phase) * 21 + Math.sin(u * 0.113 + phase) * 4;
+            if (u) ctx.lineTo(x + u, y + v);
+            else ctx.moveTo(x, y + v);
+          }
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+    }
+  });
+}
+
+const WINDOW_WALL = { arcLimit: 1.02, span: 24, centerZ: -1.30, depth: 5.55, sill: 0.12, ceiling: 6.25 };
+
+function windowPoint(angle, y, inset = 0) {
+  return new THREE.Vector3(
+    (WINDOW_WALL.span - inset) * Math.sin(angle), y,
+    WINDOW_WALL.centerZ - (WINDOW_WALL.depth - inset) * Math.cos(angle)
+  );
 }
 
 function createCarpetTexture() {
@@ -1134,10 +1005,9 @@ function createCarpetTexture() {
   });
 }
 
-function createPenthouse(anisotropy) {
+function createClassicPenthouse() {
   const room = new THREE.Group();
   const addGlow = createPenthouseGlow();
-  const updateSkyline = createSkyline(room, anisotropy, addGlow);
   const gold = makeMat(0xcd9d60, 0.27, 0.68);
   const goldEdge = unlit(0xe0b67e);
   const stoneMap = createStoneTexture();
@@ -1372,7 +1242,7 @@ function createPenthouse(anisotropy) {
     cityBounce.position.set(x, 3.05, -7.45);
     room.add(cityBounce);
   }
-  return { room, updateSkyline };
+  return room;
 }
 
 function ellipsePath(path, rx, rz) {
@@ -1853,8 +1723,11 @@ function createAnimalModel(type, assets) {
     oval(arm, shirt, 0, -0.257, 0.095, 0.121, 0.063, 0.119);
     oval(arm, gold, side * 0.065, -0.255, 0.192, 0.017, 0.016, 0.011);
     oval(arm, type === 'fox' ? dark : fur, 0, -0.307, 0.112, 0.137, 0.097, 0.128);
-    oval(body, jacket, side * 0.213, 0.117, 0.171, 0.176, 0.117, 0.206).castShadow = true;
-    oval(body, type === 'fox' ? dark : cream, side * 0.213, 0.122, 0.344, 0.124, 0.072, 0.104);
+    const paw = new THREE.Group();
+    paw.name = 'seatedPaw';
+    body.add(paw);
+    oval(paw, jacket, side * 0.213, 0.117, 0.171, 0.176, 0.117, 0.206).castShadow = true;
+    oval(paw, type === 'fox' ? dark : cream, side * 0.213, 0.122, 0.344, 0.124, 0.072, 0.104);
     if (type === 'shark') continue;
 
     const ear = new THREE.Group();
@@ -1918,7 +1791,7 @@ function createAnimalModel(type, assets) {
 
   collectObjectResources(body, true, assets.resources);
   for (const material of faces) assets.resources.add(material).add(material.map);
-  return { body, faces };
+  return { body, faces, jacket, dark, gold };
 }
 
 function createCharacterAssets() {
@@ -1987,6 +1860,106 @@ function createAnimalAvatar(type, assets) {
     face: headGroup.getObjectByName('face'), chest: bodyPivot.getObjectByName('chest'),
     tail: bodyPivot.getObjectByName('tail'), halo, haloMat
   };
+}
+
+function createWalkAvatar(type, assets, isSelf) {
+  const avatar = createAnimalAvatar(type, assets);
+  const { root, bodyPivot } = avatar;
+  const { jacket, dark, gold } = assets.animals.get(type);
+  avatar.halo.position.set(0, 0.026, 0);
+  avatar.halo.visible = isSelf;
+  avatar.haloMat.color.setHex(0x6ae5df);
+  for (const part of [...bodyPivot.children]) {
+    if (part.name === 'seatedPaw') bodyPivot.remove(part);
+  }
+  const legs = [-1, 1].map(side => {
+    const leg = new THREE.Group();
+    leg.position.set(side * 0.177, 0.18, -0.012);
+    bodyPivot.add(leg);
+    sculptOval(leg, assets.detail, jacket, 0, -0.24, 0, 0.143, 0.37, 0.132).castShadow = true;
+    sculptOval(leg, assets.detail, dark, 0, -0.56, 0.077, 0.153, 0.103, 0.223).castShadow = true;
+    sculptOval(leg, assets.detail, gold, 0, -0.50, 0.166, 0.078, 0.017, 0.055);
+    return leg;
+  });
+  const shadow = placeMesh(root, assets.contactGeo, assets.contactMat, 0, 0.022, 0);
+  shadow.rotation.x = -Math.PI / 2;
+  shadow.scale.set(1.62, 1.30, 1);
+  const label = createWalkLabel(root, type === 'rabbit' ? 2.78 : 2.48);
+  label.sprite.scale.set(1.55, 0.37, 1);
+  return { ...avatar, legs, label, shadow, isSelf, stride: 0, pace: 0, airborneBlend: 0, walkPose: null, batMesh: null };
+}
+
+function createWalkLabel(root, y) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 384;
+  canvas.height = 92;
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  const material = new THREE.SpriteMaterial({ map, depthWrite: false, toneMapped: false });
+  const sprite = new THREE.Sprite(material);
+  sprite.position.set(0, y, 0);
+  sprite.scale.set(2.0, 0.48, 1);
+  root.add(sprite);
+  return { sprite, material, ctx: canvas.getContext('2d') };
+}
+
+const RUN_WIND_STREAKS = 8;
+
+function createRunWind() {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(RUN_WIND_STREAKS * 12), 3)
+    .setUsage(THREE.DynamicDrawUsage));
+  const uvs = [], indices = [];
+  for (let i = 0; i < RUN_WIND_STREAKS; i++) {
+    const first = i * 4;
+    uvs.push(0, 0, 0, 1, 1, 0, 1, 1);
+    indices.push(first, first + 2, first + 1, first + 1, first + 2, first + 3);
+  }
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(indices);
+  const material = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    uniforms: { strength: { value: 0 } },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float strength;
+      varying vec2 vUv;
+      void main() {
+        float alpha = smoothstep(0.0, 0.22, vUv.x) * (1.0 - vUv.x);
+        alpha *= 1.0 - abs(2.0 * vUv.y - 1.0);
+        gl_FragColor = vec4(0.72, 0.90, 1.0, strength * alpha);
+      }
+    `
+  });
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.name = 'Sprint wind';
+  mesh.frustumCulled = false;
+  mesh.visible = false;
+  return { mesh, direction: new THREE.Vector3(), strength: 0, phase: 0 };
+}
+
+function drawWalkLabel({ ctx, material }, name, accent) {
+  const { width, height } = ctx.canvas;
+  ctx.clearRect(0, 0, width, height);
+  ctx.fillStyle = '#111722ee';
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.roundRect(5, 5, width - 10, height - 10, 24);
+  ctx.fill();
+  ctx.stroke();
+  ctx.font = '600 34px "Segoe UI", "Microsoft YaHei", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#fff4df';
+  ctx.fillText(name, width / 2, height / 2, width - 38);
+  material.map.needsUpdate = true;
 }
 
 function createGiftProjectile(tomato) {
@@ -2492,7 +2465,7 @@ function seatAngleToPos(angle) {
   );
 }
 
-function fitCamera(camera, aspect) {
+function fitCamera(camera, aspect, classic = false) {
   // Use the extra width for the room instead of moving closer to the table.
   const wide = THREE.MathUtils.smoothstep(aspect, 1.5, 2.02);
   camera.fov = THREE.MathUtils.lerp(54, 48.5, wide);
@@ -2522,14 +2495,17 @@ function fitCamera(camera, aspect) {
           const edgeZ = z - side * Math.sin(yaw) + reach * Math.cos(yaw);
           include(edgeX, 0, edgeZ);
           include(edgeX, 2.65, edgeZ);
+          if (!classic && angle !== Math.PI / 2) include(edgeX, 3.65, edgeZ);
         }
       }
     }
   }
   const headY = 3.26;
   const headZ = DEALER_POS.z - 0.5;
-  include(1.25, headY, headZ);
-  include(1.25, 0, DEALER_POS.z + 0.7);
+  for (const side of [-1, 1]) {
+    include(side * 1.25, headY, headZ);
+    include(side * 1.25, 0, DEALER_POS.z + 0.7);
+  }
   distance = Math.max(distance, (upperExtent - lowerExtent) / (upperSlope + lowerSlope));
 
   const up = cos * headY - sin * headZ;
@@ -2538,7 +2514,9 @@ function fitCamera(camera, aspect) {
   const shift = THREE.MathUtils.clamp(up - dealerFraming * halfFov * (distance - depth),
     upperExtent - upperSlope * distance, lowerExtent + lowerSlope * distance);
   camera.aspect = aspect;
-  camera.position.set(0, sin * distance + cos * shift, cos * distance - sin * shift);
+  const horizontal = cos * distance - sin * shift;
+  camera.up.set(0, 1, 0);
+  camera.position.set(0, sin * distance + cos * shift, horizontal);
   camera.lookAt(0, cos * shift, -sin * shift);
   camera.updateProjectionMatrix();
 }
@@ -2616,10 +2594,14 @@ function createSceneController() {
   let container = null;
   let renderer = null;
   let scene = null;
+  let keyLight = null;
+  let drawingBufferLimit = 4096;
+  let drawingBufferSize = null;
   let camera = null;
   let rafId = null;
   let resizeObserver = null;
   let onWindowResize = null;
+  let rendererInfo = '';
   let clock = null;
 
   // Shared resources & caches
@@ -2646,6 +2628,16 @@ function createSceneController() {
   let dealerWaveTimer = 0;
   let activeToss = null;
   let updateSkyline = null;
+  let roomArt = null;
+  let roomGroup = null;
+  let tableRug = null;
+  let classicRoom = null;
+  let skylineGroup = null;
+  let dealerFill = null;
+  let deckGroup = null;
+  let dealerAngle = DEALER_ANGLE;
+  let classicView = false;
+  const roomCamera = { position: new THREE.Vector3() };
   let turnArc = null;
   let turnLight = null;
   let actingRecord = null;
@@ -2669,11 +2661,26 @@ function createSceneController() {
 
   // Dynamic entities
   const seatChairs = new Map();
+  const walkers = new Map();
+  const seatHitEnds = new Map();
+  let availableBats;
+  let activeWalker = null;
+  let followWalkCamera = false;
+  let walkYaw = null;
+  let walkingView = false;
+  const windSide = new THREE.Vector3();
+  const windEye = new THREE.Vector3();
+  const dealerSpeech = new THREE.Vector3(0, 3.65, DEALER_POS.z);
+  let nearbyChair = null;
+  const vacancyLabels = new Map();
   const seatRecords = new Map();
   const seatAngles = new Map();
   const giftFlights = new Set();
   const giftReactions = new Map();
   const boardCardMeshes = [];
+  function orientBoardCard(group) {
+    group.rotation.set(BOARD_TILT_RAD, 0, 0, 'YXZ');
+  }
   const flyingCards = [];
   const foldingCards = [];
   const flyingChips = [];
@@ -2935,12 +2942,13 @@ function createSceneController() {
       const elapsed = time - launchesAt;
       if (elapsed >= -DEAL_WINDUP && !flight.toss) {
         rec.holeCardsGroup.localToWorld(cardSlot(slot, end));
-        flight.toss = { time: launchesAt, yaw: Math.atan2(end.x, Math.max(0.55, end.z - DEAL_ORIGIN.z)) };
+        const local = dealerObj.root.worldToLocal(end.clone());
+        flight.toss = { time: launchesAt, yaw: Math.atan2(local.x, Math.max(0.55, local.z - 1.22)) };
         activeToss = flight.toss;
       }
       if (elapsed >= 0) {
         if (!mesh.visible) {
-          origin.copy(DEAL_ORIGIN);
+          origin.copy(dealerObj.root.position);
           if (dealerObj) dealerObj.rightWrist.localToWorld(origin.set(0, 0.04, 0.207));
           mesh.visible = true;
           if (flight.playsSound) window.HoldLabAudio?.playDeal?.();
@@ -2971,9 +2979,11 @@ function createSceneController() {
     kind = 'bet', delay = 0, scale = BET_CHIP_SCALE, tag, onLaunch, onLand
   } = {}) {
     const sliding = kind !== 'bet';
-    const seatPos = kind === 'payout' ? endPos : startPos;
+    const seatPos = boardGroup.worldToLocal((kind === 'payout' ? endPos : startPos).clone());
     const boardHalfDepth = BOARD_CARD_DEPTH / 2;
-    const aroundBoard = sliding && seatPos.z > BOARD_Z - boardHalfDepth - 0.33;
+    const tray = boardGroup.worldToLocal(potGroup.position.clone());
+    const traySide = tray.z < BOARD_Z ? -1 : 1;
+    const aroundBoard = sliding && (seatPos.z - BOARD_Z) * traySide < boardHalfDepth + 0.33;
     const duration = kind === 'payout' ? POT_PAYOUT_DURATION : (aroundBoard ? 0.82 : sliding ? 0.58 : 0.44);
     const stagger = sliding ? 0.037 : 0.043;
     denominations.forEach((denomIndex, i) => {
@@ -2998,12 +3008,15 @@ function createSceneController() {
       let path = null;
       if (aroundBoard) {
         // Keep sweeps and passing payouts clear of the community cards.
-        const side = seatPos.x < -0.05 ? -1 : 1;
+        const side = Math.sign(Math.abs(tray.x) > BOARD_HALF_WIDTH ? tray.x : seatPos.x) || 1;
         const outside = side * (BOARD_HALF_WIDTH + 0.48 + (i % 3) * 0.06);
-        const back = BOARD_Z - boardHalfDepth - 0.41;
-        const front = BOARD_Z + boardHalfDepth + 0.40;
-        const waypoints = [new THREE.Vector3(outside, TABLE_TOP_Y + 0.08, back)];
-        if (seatPos.z > front - 0.18) waypoints.push(new THREE.Vector3(outside, TABLE_TOP_Y + 0.08, front));
+        const near = BOARD_Z + traySide * (boardHalfDepth + 0.41);
+        const far = BOARD_Z - traySide * (boardHalfDepth + 0.40);
+        const waypoints = [new THREE.Vector3(outside, TABLE_TOP_Y + 0.08, near)];
+        if ((far - seatPos.z) * traySide > -0.18) {
+          waypoints.push(new THREE.Vector3(outside, TABLE_TOP_Y + 0.08, far));
+        }
+        for (const point of waypoints) boardGroup.localToWorld(point);
         if (kind === 'sweep') waypoints.reverse();
         path = new THREE.CatmullRomCurve3([origin, ...waypoints, target], false, 'centripetal');
       }
@@ -3067,7 +3080,7 @@ function createSceneController() {
         ? Math.max(wait, Math.max(0, chip.delay) + chip.duration - chip.elapsed) : wait, 0);
     piles.forEach((pile, index) => {
       sweepingAmount += pile.amount;
-      launchChipSweep(pile.betChipsGroup.position, DEALER_POT_POS, movingDenominations(pile.amount, 6), {
+      launchChipSweep(pile.betChipsGroup.position, potGroup.position, movingDenominations(pile.amount, 6), {
         delay: delay + index * 0.025,
         onLaunch: () => {
           if (index === 0) window.HoldLabAudio?.playChipCollect?.();
@@ -3111,7 +3124,7 @@ function createSceneController() {
     ordered.forEach(({ recipients }, batchIndex) => {
       recipients.forEach(({ rec, amount }, index) => {
         const target = rec.stackChipsGroup.getWorldPosition(new THREE.Vector3());
-        const origin = DEALER_POT_POS.clone();
+        const origin = potGroup.position.clone();
         origin.x += (index - (recipients.length - 1) / 2) * 0.17;
         origin.y += 0.12;
         launchChipArc(origin, target, movingDenominations(amount, 6), {
@@ -3240,10 +3253,11 @@ function createSceneController() {
     pos.x *= 0.72 / 0.76;
     pos.z *= 0.72 / 0.76;
     // Leave space at both ends of the community row for the larger hole cards.
+    boardGroup.worldToLocal(pos);
     if (Math.abs(pos.z - BOARD_Z) < BOARD_CARD_DEPTH && Math.abs(pos.x) > BOARD_SPACING * 2) {
       pos.x = Math.sign(pos.x) * Math.max(BOARD_HALF_WIDTH + 0.86, Math.abs(pos.x));
     }
-    return pos;
+    return boardGroup.localToWorld(pos);
   }
 
   function seatAngleToButtonPos(angle) {
@@ -3350,7 +3364,7 @@ function createSceneController() {
     const seat = rec.latestSeat;
     const count = rec.revealedCards?.length || (!seat.folded && seat.hasCards ? rec.landedCards : 0);
     const cards = Array.from({ length: count }, (_, slot) => rec.revealedCards?.[slot] ?? null);
-    const key = cards.join('|') + ':' + count + ':' + (rec.revealedCards ? rec.holeCardsGroup.rotation.y : 'normal');
+    const key = cards.join('|') + ':' + count + ':' + (rec.revealedCards ? rec.angle : 'normal');
     if (key === rec.cardKey) return;
     rec.cardKey = key;
     clearSeatHoleCards(rec);
@@ -3422,7 +3436,7 @@ function createSceneController() {
       const group = new THREE.Group();
       const x = (i - 2) * BOARD_SPACING;
       group.position.set(x, BOARD_Y, BOARD_Z);
-      group.rotation.x = BOARD_TILT_RAD;
+      orientBoardCard(group);
       const mesh = createCardMesh(code, false, boardCardGeo);
       mesh.visible = false;
       group.add(mesh);
@@ -3676,17 +3690,256 @@ function createSceneController() {
   }
 
   // ---------------------------------------------------------------- animation loop
+  function disposeWalkLabel({ material }) {
+    material.map.dispose();
+    material.dispose();
+  }
+
+  function removeWalker(uid, rec) {
+    scene.remove(rec.root);
+    if (rec.wind) {
+      scene.remove(rec.wind.mesh);
+      disposeObjects(rec.wind.mesh);
+    }
+    if (rec.batMesh) disposeObjects(rec.batMesh, true, new Set(), characterAssets.resources);
+    disposeWalkLabel(rec.label);
+    rec.haloMat.dispose();
+    walkers.delete(uid);
+  }
+
+  function updateWalk(frame, selfUid) {
+    if (!initialized) return;
+    const now = performance.now();
+    availableBats = frame?.bats;
+    seatHitEnds.clear();
+    for (const { seatIndex, hit } of frame?.seatHits ?? []) {
+      if (Number.isInteger(seatIndex) && hit > 0) seatHitEnds.set(seatIndex, now + hit);
+    }
+    activeWalker = null;
+    nearbyChair = Number.isInteger(frame?.nearSeat) ? frame.nearSeat : null;
+    const seen = new Set();
+    for (const state of frame?.players ?? []) {
+      const { clientUid, x, z, yaw } = state;
+      if (!clientUid || ![x, z, yaw].every(Number.isFinite)) continue;
+      seen.add(clientUid);
+      const type = AVATAR_TYPES.includes(state.avatar) ? state.avatar : 'bear';
+      const isSelf = clientUid === selfUid;
+      let rec = walkers.get(clientUid);
+      if (rec && (rec.type !== type || rec.isSelf !== isSelf)) {
+        removeWalker(clientUid, rec);
+        rec = null;
+      }
+      if (!rec) {
+        rec = createWalkAvatar(type, characterAssets, isSelf);
+        rec.root.position.set(x, Number.isFinite(state.y) ? state.y : 0, z);
+        rec.root.rotation.y = yaw;
+        scene.add(rec.root);
+        walkers.set(clientUid, rec);
+      }
+      if (state.nickname !== rec.walkPose?.nickname || !rec.walkPose) {
+        drawWalkLabel(rec.label, state.nickname ?? '', isSelf ? '#82e8eb' : '#e6c88e');
+      }
+      if (state.bat && !rec.batMesh) {
+        rec.batMesh = createBaseballBat();
+        rec.batMesh.position.set(0, -0.34, 0.18);
+      }
+      if (rec.batMesh) {
+        rec.batMesh.visible = Boolean(state.bat);
+        const arm = rec.arms[0];
+        if (rec.batMesh.parent !== arm) arm.add(rec.batMesh);
+      }
+      rec.attackEnd = now + (state.punch ?? 0);
+      rec.hitEnd = now + (state.hit ?? 0);
+      rec.walkPose = state;
+      if (isSelf) activeWalker = rec;
+    }
+    for (const [uid, rec] of walkers) {
+      if (!seen.has(uid)) removeWalker(uid, rec);
+    }
+  }
+
+  function updateRunWind(rec, dx, dz, spacing, dt, running) {
+    const moving = running === true && spacing > 0.008;
+    if (!rec.wind && !moving) return;
+    if (!rec.wind) {
+      rec.wind = createRunWind();
+      scene.add(rec.wind.mesh);
+    }
+    const wind = rec.wind;
+    wind.strength = THREE.MathUtils.lerp(wind.strength, Number(moving), 1 - Math.exp(-dt * 18));
+    if (moving) wind.direction.set(dx / spacing, 0, dz / spacing);
+    wind.mesh.visible = wind.strength > 0.02 && rec.root.visible;
+    if (!wind.mesh.visible) return;
+
+    wind.mesh.position.copy(rec.root.position);
+    windEye.subVectors(camera.position, wind.mesh.position);
+    windSide.crossVectors(wind.direction, windEye).normalize();
+    wind.phase = (wind.phase + dt * 2.6) % 1;
+    wind.mesh.material.uniforms.strength.value = wind.strength;
+    const corners = wind.mesh.geometry.attributes.position;
+    const { x, z } = wind.direction;
+    for (let i = 0; i < RUN_WIND_STREAKS; i++) {
+      const age = (wind.phase + i / RUN_WIND_STREAKS) % 1;
+      const lateral = (i % 2 ? 1 : -1) * (0.45 + 0.095 * (i % 3) + 0.36 * age);
+      const height = 0.35 + i % 4 * 0.30 - age * 0.19;
+      const distance = 0.32 + age * 1.8;
+      const length = 0.86 - age * 0.43;
+      const nearX = z * lateral - x * distance;
+      const nearZ = -x * lateral - z * distance;
+      for (let corner = 0; corner < 4; corner++) {
+        const tail = corner >= 2 ? length : 0;
+        const ribbonEdge = (corner % 2 ? 1 : -1) * (tail ? 0.009 : 0.048);
+        corners.setXYZ(i * 4 + corner, nearX - x * tail + windSide.x * ribbonEdge,
+          height + windSide.y * ribbonEdge, nearZ - z * tail + windSide.z * ribbonEdge);
+      }
+    }
+    corners.needsUpdate = true;
+  }
+
+  function animateWalk(dt, time, now) {
+    for (const rec of walkers.values()) {
+      rec.root.visible = !classicView && (walkingView || !rec.isSelf);
+      const { x, y, z, yaw, stun, hand, bat, airborne, running } = rec.walkPose;
+      const position = rec.root.position;
+      const roomYaw = roomGroup.rotation.y;
+      const cos = Math.cos(roomYaw);
+      const sin = Math.sin(roomYaw);
+      const ellipseBlend = 1 - THREE.MathUtils.smoothstep(Math.hypot(x / TABLE_OUTER_RX, z / TABLE_OUTER_RZ), 1.25, 1.85);
+      const xStretch = THREE.MathUtils.lerp(1, TABLE_OUTER_RX / TABLE_OUTER_RZ, ellipseBlend);
+      const zStretch = THREE.MathUtils.lerp(1, TABLE_OUTER_RZ / TABLE_OUTER_RX, ellipseBlend);
+      const dx = x * cos + z * sin * xStretch - position.x;
+      const dz = z * cos - x * sin * zStretch - position.z;
+      const spacing = Math.hypot(dx, dz);
+      const response = spacing > 3.5 ? 1 : 1 - Math.exp(-dt * 16);
+      position.x += dx * response;
+      position.z += dz * response;
+      position.y = THREE.MathUtils.lerp(position.y, Number.isFinite(y) ? y : 0, 1 - Math.exp(-dt * 26));
+      if (rec.isSelf && walkYaw !== null) {
+        rec.root.rotation.y = walkYaw;
+      } else {
+        const vx = Math.sin(yaw);
+        const vz = Math.cos(yaw);
+        const angleOffset = Math.atan2(vx * cos + vz * sin * xStretch, vz * cos - vx * sin * zStretch) - rec.root.rotation.y;
+        rec.root.rotation.y += Math.atan2(Math.sin(angleOffset), Math.cos(angleOffset)) * response;
+      }
+      rec.pace = THREE.MathUtils.lerp(rec.pace, Math.min(1, spacing * 6), response);
+      rec.stride += dt * 12 * rec.pace;
+      rec.airborneBlend = THREE.MathUtils.lerp(rec.airborneBlend, Number(!!airborne), 1 - Math.exp(-dt * 19));
+      const swing = Math.sin(rec.stride) * rec.pace * (1 - rec.airborneBlend);
+      const hit = Math.max(0, rec.hitEnd - now);
+      const recoil = clamp01(hit / 220);
+      const dazed = stun > 0;
+      const flying = airborne && hit > 0 ? recoil : 0;
+      const attackProgress = 1 - clamp01((rec.attackEnd - now) / (bat ? 440 : 200));
+      const windup = Math.max(0, 1 - Math.abs(attackProgress - (bat ? 0.22 : 0.14)) / (bat ? 0.22 : 0.14));
+      const strike = Math.max(0, 1 - Math.abs(attackProgress - (bat ? 0.55 : 0.36)) / (bat ? 0.45 : 0.34));
+      // Models face +Z. Their own left shoulder is on +X.
+      const side = !bat && hand === 'left' ? 1 : -1;
+      rec.bodyPivot.position.y = 0.51 + Math.abs(swing) * 0.044 + Math.sin(time * 2.1) * 0.012;
+      rec.bodyPivot.rotation.x = -recoil * 0.40 - flying * 0.76 + rec.pace * 0.10 - strike * 0.24;
+      rec.bodyPivot.rotation.y = side * (windup * (bat ? 1.10 : 0.42) - strike * (bat ? 1.25 : 0.80));
+      rec.bodyPivot.rotation.z = recoil * Math.sin(time * 24) * 0.19 + flying * 0.54 +
+        (dazed ? Math.sin(time * 8) * 0.16 : swing * 0.05);
+      rec.headGroup.rotation.y = dazed ? Math.sin(time * 13) * 0.18 : -swing * 0.083;
+      rec.face.material = rec.faces[dazed || hit > 0 || time % 4.2 > 4.04 ? 1 : 0];
+      rec.legs.forEach((leg, index) => {
+        const legSide = index * 2 - 1;
+        leg.rotation.x = -legSide * swing * 0.50 - rec.airborneBlend * 0.24 + flying * 0.70;
+      });
+      rec.arms.forEach((arm, index) => {
+        const armSide = index === 0 ? -1 : 1;
+        const attacking = armSide === side;
+        arm.rotation.set(
+          swing * 0.35 * armSide + (attacking ? windup * (bat ? -2.08 : 0.64) - strike * (bat ? 1.15 : 1.75) : -strike * 0.32),
+          attacking ? side * (windup * (bat ? 1.42 : 0.28) - strike * (bat ? 1.82 : 0.22)) : 0,
+          armSide * (0.25 + recoil * 0.26 + flying * 0.90 +
+            (attacking ? windup * (bat ? 0.91 : 0.45) : strike * 0.19)),
+          'YXZ'
+        );
+        arm.scale.set(1, 1 + (attacking && !bat ? strike * 0.70 : 0), 1);
+      });
+      if (rec.batMesh) rec.batMesh.rotation.set(0.46 + strike * 1.30, 0, -side * (0.97 + windup * 0.81));
+      rec.shadow.visible = !airborne && Math.abs(position.y - (y || 0)) < 0.12;
+      rec.halo.visible = hit > 0 || (rec.isSelf && rec.shadow.visible);
+      rec.haloMat.opacity = hit > 0 ? recoil : 0.65 + 0.16 * Math.sin(time * 3.4);
+      rec.haloMat.color.setHex(hit > 0 || dazed ? 0xff884a : 0x6ae5df);
+      updateRunWind(rec, dx, dz, spacing, dt, running);
+    }
+
+    const focus = walkingView ? activeWalker?.root.position : null;
+    if (focus) {
+      if (!followWalkCamera) {
+        followWalkCamera = true;
+        camera.fov = 60;
+        camera.updateProjectionMatrix();
+      }
+      // Retract along the same ray at walls. Keeping the horizontal aim along yaw avoids a side jump at corners.
+      const yaw = activeWalker.root.rotation.y;
+      const dx = Math.sin(yaw), dz = Math.cos(yaw);
+      const distance = limitWalkCameraBoom(focus.x, focus.z, -dx, -dz, 4.6);
+      // When the boom retracts past the player model, keep the view clear instead of showing its inside.
+      activeWalker.label.sprite.visible = distance >= 2.2;
+      if (distance < 1.05) activeWalker.root.visible = false;
+      const aimHeight = THREE.MathUtils.lerp(2.1, 1.35, THREE.MathUtils.smoothstep(distance, 0.20, 3.4));
+      camera.up.set(0, 1, 0);
+      camera.position.set(focus.x - dx * distance, focus.y + 2.55, focus.z - dz * distance);
+      camera.lookAt(focus.x + dx * 1.7, focus.y + aimHeight, focus.z + dz * 1.7);
+      camera.updateMatrixWorld();
+    } else if (followWalkCamera) {
+      followWalkCamera = false;
+      fitCamera(camera, camera.aspect, classicView);
+      camera.updateMatrixWorld();
+    }
+
+    // Hide foreground furniture only when it interrupts the view of the local player.
+    function obscuresSelf(pos, radius, height) {
+      if (!focus) return false;
+      const dx = camera.position.x - focus.x, dz = camera.position.z - focus.z;
+      const x = pos.x - focus.x, z = pos.z - focus.z;
+      const boomSquared = dx * dx + dz * dz;
+      if (boomSquared < 0.01) return false;
+      const t = (x * dx + z * dz) / boomSquared;
+      return t > 0 && t < 1.15 && pos.y + height > THREE.MathUtils.lerp(focus.y, camera.position.y, t) &&
+        Math.hypot(x - t * dx, z - t * dz) < radius;
+    }
+    if (dealerObj) dealerObj.root.visible = !obscuresSelf(dealerObj.root.position, 1.05, 3.4);
+    for (const [id, chair] of seatChairs) {
+      chair.visible = !obscuresSelf(chair.position, 0.95, seatRecords.has(id) ? 2.65 : 1.7);
+    }
+    for (const rec of walkers.values()) {
+      if (!rec.isSelf) rec.root.visible = !classicView && !obscuresSelf(rec.root.position, 0.8, 2.5);
+      if (rec.wind && !rec.root.visible) rec.wind.mesh.visible = false;
+    }
+    if (!classicView) {
+      roomCamera.position.copy(camera.position);
+      roomGroup.worldToLocal(roomCamera.position);
+      roomArt.update(roomCamera, availableBats, followWalkCamera);
+    }
+
+    for (const [seat, label] of vacancyLabels) {
+      label.sprite.visible = !!focus && seatChairs.get(seat)?.visible;
+      if (!focus) continue;
+      if (label.ready !== (seat === nearbyChair)) {
+        label.ready = seat === nearbyChair;
+        drawWalkLabel(label, label.ready ? 'E · 入座' : '可入座', label.ready ? '#82e8eb' : '#e6c88e');
+      }
+      label.sprite.position.y = 1.66 + (label.ready ? 0.07 * Math.sin(time * 5) : 0);
+    }
+  }
+
   function animate() {
     if (!initialized) return;
     rafId = window.requestAnimationFrame(animate);
 
     const dt = Math.min(clock.getDelta(), 0.05);
     const t = clock.elapsedTime;
-    updateSkyline(t);
+    const now = performance.now();
+    updateSkyline(t, classicView);
     animateDeal(t);
     animateFoldEffects(t);
 
     if (dealerObj) {
+      const recoil = clamp01(((seatHitEnds.get(-1) ?? now) - now) / 220);
       dealerPopTimer = Math.max(0, dealerPopTimer - dt);
       const pop = easeOutBack(1 - dealerPopTimer / 0.45);
       dealerObj.bodyGroup.scale.setScalar(0.93 + Math.min(1.025, pop) * 0.07);
@@ -3745,6 +3998,13 @@ function createSceneController() {
         rightRoll += (0.5 + Math.sin(progress * TAU * 2) * 0.25) * intensity;
       }
 
+      dealerObj.bodyGroup.position.y -= recoil * 0.18;
+      dealerObj.bodyGroup.rotation.x -= recoil * 0.32;
+      dealerObj.bodyGroup.rotation.z = recoil * Math.sin(t * 22) * 0.20;
+      dealerObj.headGroup.rotation.x -= recoil * 0.18;
+      if (recoil > 0) dealerObj.faceMaterial.map = dealerObj.faceTextures[3];
+      leftPitch -= recoil * 0.78;
+      rightPitch -= recoil * 0.78;
       const follow = 1 - Math.exp(-dt * 29);
       const wrist = dealerObj.rightWrist;
       wrist.rotation.x = THREE.MathUtils.lerp(wrist.rotation.x, wristPitch, follow);
@@ -3764,6 +4024,7 @@ function createSceneController() {
 
     for (const [seatIdx, rec] of seatRecords) {
       const { bodyPivot, chest, headGroup, ears, tail, arms, face, faces, halo, haloMat } = rec.avatarObj;
+      const recoil = clamp01(((seatHitEnds.get(seatIdx) ?? now) - now) / 220);
       const phase = seatIdx * 1.15;
       const breath = Math.sin(t * 2.45 + phase);
       const follow = 1 - Math.exp(-dt * 10);
@@ -3774,16 +4035,17 @@ function createSceneController() {
       const bounce = (1 + Math.cos(t * 13 + phase)) * 0.5;
       const acting = rec.isActing ? 1 : 0;
 
-      bodyPivot.position.y = cheer * bounce * 0.14;
+      bodyPivot.position.y = cheer * bounce * 0.14 + recoil * 0.16;
       const betLean = Math.sin(Math.PI * rec.leanTimer / 0.65) * 0.125;
-      bodyPivot.rotation.x = THREE.MathUtils.lerp(bodyPivot.rotation.x, betLean + fold * 0.14, follow);
+      bodyPivot.rotation.x = THREE.MathUtils.lerp(bodyPivot.rotation.x, betLean + fold * 0.14 - recoil * 0.46, follow);
+      bodyPivot.rotation.z = recoil * Math.sin(t * 25 + phase) * 0.25;
       chest.scale.y = 1 + (1 - fold * 0.65) * breath * 0.017;
       headGroup.position.y = THREE.MathUtils.lerp(headGroup.position.y, 1.07 + breath * 0.012 - fold * 0.104, follow);
       headGroup.rotation.x = THREE.MathUtils.lerp(headGroup.rotation.x, fold * 0.31 - acting * 0.08, follow);
       headGroup.rotation.y = Math.sin(t * 0.94 + phase) * (0.071 + cheer * 0.075);
       headGroup.rotation.z = Math.sin(t * 1.50 + phase) * 0.049 + cheer * Math.sin(t * 8) * 0.095;
       const blinking = (t + phase * 0.57) % 4.55 > 4.40 || (fold && headGroup.rotation.x > 0.22);
-      face.material = faces[blinking ? 1 : 0];
+      face.material = faces[blinking || recoil > 0 ? 1 : 0];
 
       tail.rotation.y = Math.sin(t * 2.8 + phase) * (0.095 + cheer * 0.14);
       ears.forEach((ear, index) => {
@@ -3791,11 +4053,12 @@ function createSceneController() {
       });
       arms.forEach((arm, index) => {
         const side = index * 2 - 1;
-        arm.rotation.x = THREE.MathUtils.lerp(arm.rotation.x, -cheer * (0.85 + bounce * 0.74) - acting * 0.13, follow);
-        arm.rotation.z = side * (0.25 + cheer * bounce * 0.19);
+        arm.rotation.x = THREE.MathUtils.lerp(arm.rotation.x, -cheer * (0.85 + bounce * 0.74) - acting * 0.13 - recoil * 0.65, follow);
+        arm.rotation.z = side * (0.25 + cheer * bounce * 0.19 + recoil * 0.50);
       });
 
-      haloMat.opacity = THREE.MathUtils.lerp(haloMat.opacity, acting * (0.56 + Math.sin(t * 5.5) * 0.20), follow);
+      haloMat.color.setHex(recoil > 0 ? 0xff884a : 0xffd479);
+      haloMat.opacity = THREE.MathUtils.lerp(haloMat.opacity, Math.max(recoil, acting * (0.56 + Math.sin(t * 5.5) * 0.20)), follow);
       halo.visible = haloMat.opacity > 0.012;
       halo.scale.setScalar(1 + Math.sin(t * 4.5) * 0.066);
     }
@@ -3914,7 +4177,81 @@ function createSceneController() {
       ambientMotes.position.y = Math.sin(t * 0.45) * 0.18;
     }
 
+    animateWalk(dt, t, now);
     renderer.render(scene, camera);
+  }
+
+  function resizeDrawingBuffer(width, height) {
+    const resolution = window.HoldLabSettings?.graphics?.resolution;
+    const preferredRatio = [720, 1080, 1440, 2160].includes(Number(resolution))
+      ? Number(resolution) / height
+      : window.devicePixelRatio || 1;
+    // Keep the scene's proportions and cap GPU memory on large or ultrawide displays.
+    const ratio = Math.min(preferredRatio, drawingBufferLimit / Math.max(width, height),
+      Math.sqrt(12_000_000 / (width * height)));
+    const nextWidth = Math.max(1, Math.floor(width * ratio + 1e-8));
+    const nextHeight = Math.max(1, Math.floor(height * ratio + 1e-8));
+    if (drawingBufferSize?.width === nextWidth && drawingBufferSize?.height === nextHeight) return;
+    renderer.setDrawingBufferSize(nextWidth, nextHeight, 1);
+    drawingBufferSize = { width: renderer.domElement.width, height: renderer.domElement.height };
+    window.dispatchEvent(new CustomEvent('holdlab-resolution-change', { detail: { ...drawingBufferSize } }));
+  }
+
+  function applyGraphicsSettings() {
+    if (!renderer || !scene) return;
+    const { quality, shadows } = window.HoldLabSettings?.graphics ?? {};
+    const shadowSize = quality === 'low' ? 1024 : quality === 'high' ? 4096 : 2048;
+    const anisotropy = Math.min(renderer.capabilities.getMaxAnisotropy(),
+      quality === 'low' ? 1 : quality === 'high' ? 16 : 4);
+    renderer.shadowMap.enabled = shadows !== false;
+    renderer.shadowMap.needsUpdate = true;
+    const size = Math.min(shadowSize, renderer.capabilities.maxTextureSize);
+    if (keyLight.shadow.mapSize.x !== size) {
+      keyLight.shadow.map?.dispose();
+      keyLight.shadow.map = null;
+      keyLight.shadow.mapSize.set(size, size);
+    }
+    const resources = new Set();
+    collectObjectResources(scene, true, resources);
+    for (const texture of resources) {
+      if (texture.isTexture && texture.generateMipmaps && texture.anisotropy !== anisotropy) {
+        texture.anisotropy = anisotropy;
+        texture.needsUpdate = true;
+      }
+    }
+    resize();
+  }
+
+  function readRendererInfo() {
+    const gl = renderer.getContext();
+    const debug = gl.getExtension('WEBGL_debug_renderer_info');
+    const name = gl.getParameter(debug?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER);
+    if (!name || /^WebKit WebGL$/i.test(name)) return 'WebGL · 浏览器未公开 GPU 型号';
+    const software = /swiftshader|llvmpipe|softpipe|software|basic render|warp/i.test(name);
+    return `${software ? '软件渲染' : 'GPU 渲染'} · ${name}`;
+  }
+
+  function positionDealer() {
+    const atDefault = dealerAngle === DEALER_ANGLE;
+    const pos = atDefault ? DEALER_POS : seatAngleToPos(dealerAngle);
+    const yaw = Math.atan2(-pos.x, -pos.z);
+    dealerObj.root.position.copy(pos);
+    dealerObj.root.rotation.y = yaw;
+    dealerSpeech.copy(pos).y = 3.65;
+    dealerFill.target.position.copy(pos).y = 1.83;
+    dealerFill.position.copy(pos).add(new THREE.Vector3(
+      1.6 * Math.cos(yaw) + 4.25 * Math.sin(yaw), 3.8,
+      4.25 * Math.cos(yaw) - 1.6 * Math.sin(yaw)
+    ));
+    deckGroup.position.set(Math.cos(dealerAngle) * TABLE_RX * 0.93,
+      TABLE_TOP_Y + 0.064, Math.sin(dealerAngle) * TABLE_RZ * 0.93);
+    deckGroup.rotation.y = yaw;
+    potGroup.position.set(Math.cos(dealerAngle) * TABLE_RX * 0.76, TABLE_TOP_Y,
+      Math.sin(dealerAngle) * Math.abs(DEALER_POT_POS.z));
+    potGroup.rotation.y = yaw;
+    const canvas = feltTex.image;
+    paintFelt(canvas.getContext('2d'), canvas.width, canvas.height, potGroup.position, yaw);
+    feltTex.needsUpdate = true;
   }
 
   // ---------------------------------------------------------------- public API
@@ -3944,12 +4281,15 @@ function createSceneController() {
 
     container = containerEl;
     renderer = testRenderer;
+    rendererInfo = readRendererInfo();
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 0.98;
-    renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.shadowMap.enabled = false;
+    const gl = renderer.getContext();
+    const viewportLimits = gl.getParameter(gl.MAX_VIEWPORT_DIMS);
+    drawingBufferLimit = Math.min(gl.getParameter(gl.MAX_RENDERBUFFER_SIZE), ...viewportLimits);
 
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
@@ -3965,11 +4305,10 @@ function createSceneController() {
     const h = Math.max(container.clientHeight || 540, 1);
     camera = new THREE.PerspectiveCamera(54, w / h, 0.1, 180);
     fitCamera(camera, w / h);
-    renderer.setSize(w, h, false);
 
     const hemi = new THREE.HemisphereLight(0xfff0df, 0x57404e, 1.3);
     scene.add(hemi);
-    const keyLight = new THREE.DirectionalLight(0xffefd9, 1.58);
+    keyLight = new THREE.DirectionalLight(0xffefd9, 1.58);
     keyLight.position.set(-4.5, 8.5, 6);
     keyLight.castShadow = true;
     keyLight.shadow.mapSize.set(2048, 2048);
@@ -3980,7 +4319,7 @@ function createSceneController() {
     keyLight.shadow.normalBias = 0.022;
     scene.add(keyLight);
 
-    const dealerFill = new THREE.SpotLight(0xffe5cd, 36, 12, 0.56, 0.76, 2);
+    dealerFill = new THREE.SpotLight(0xffe5cd, 36, 12, 0.56, 0.76, 2);
     dealerFill.position.set(1.6, 3.8, DEALER_POS.z + 4.25);
     dealerFill.target.position.set(0, 1.83, DEALER_POS.z);
     scene.add(dealerFill, dealerFill.target);
@@ -3989,7 +4328,7 @@ function createSceneController() {
     scene.add(blueRim);
 
     // Procedural shared textures & geometries
-    feltTex = createFeltTexture();
+    feltTex = paintedTexture(1024, Math.round(1024 * TABLE_RZ / TABLE_RX), paintFelt);
     cardBackTex = createCardBackTexture();
     starTex = createStarParticleTexture();
     dealerBtnTex = createDealerButtonTexture();
@@ -4024,11 +4363,17 @@ function createSceneController() {
     initChipMaterials();
 
     // Build table & scene layers
-    const penthouse = createPenthouse(renderer.capabilities.getMaxAnisotropy());
-    updateSkyline = penthouse.updateSkyline;
+    roomGroup = new THREE.Group();
+    skylineGroup = new THREE.Group();
+    scene.add(roomGroup, skylineGroup);
+    roomArt = createRoomArt(roomGroup);
+    // The rug shares the oval table's orientation as the room turns around it.
+    tableRug = roomGroup.getObjectByName('Woven table rug');
+    scene.attach(tableRug);
+    updateSkyline = createSkyline(skylineGroup, renderer.capabilities.getMaxAnisotropy(), createPenthouseGlow());
     turnArc = createTurnArc();
     turnLight = new THREE.PointLight(0xffb845, 0, 2.4, 2);
-    scene.add(penthouse.room, createOvalTable(feltTex), turnArc, turnLight);
+    scene.add(createOvalTable(feltTex), turnArc, turnLight);
 
     seatsGroup = new THREE.Group();
     cardsGroup = new THREE.Group();
@@ -4039,6 +4384,16 @@ function createSceneController() {
     potGroup.position.copy(DEALER_POT_POS);
     fxGroup = new THREE.Group();
     scene.add(seatsGroup, cardsGroup, boardGroup, betsGroup, stacksGroup, potGroup, fxGroup);
+
+    deckGroup = new THREE.Group();
+    const shoe = makeMat(0x2b2025, 0.44, 0.16);
+    box(deckGroup, shoe, 0, -0.038, 0, 0.63, 0.07, 0.83);
+    for (const x of [-0.291, 0.291]) box(deckGroup, shoe, x, 0.032, 0, 0.055, 0.12, 0.83);
+    const deck = createCardMesh(null, true);
+    deck.scale.set(0.74, 4.4, 0.76);
+    deck.position.y = 0.04;
+    deckGroup.add(deck);
+    scene.add(deckGroup);
 
     // Dealer button puck
     dealerButtonMesh = new THREE.Mesh(
@@ -4062,6 +4417,7 @@ function createSceneController() {
     // Responsive resize handling
     onWindowResize = () => resize();
     window.addEventListener('resize', onWindowResize);
+    window.addEventListener('holdlab-graphics-change', applyGraphicsSettings);
     if (typeof ResizeObserver !== 'undefined') {
       resizeObserver = new ResizeObserver(() => resize());
       resizeObserver.observe(container);
@@ -4069,6 +4425,7 @@ function createSceneController() {
 
     clock = new THREE.Clock();
     initialized = true;
+    applyGraphicsSettings();
     animate();
 
     return { ok: true, webgl: true };
@@ -4084,10 +4441,10 @@ function createSceneController() {
       disposeObjects(dealerObj.root);
     }
     dealerObj = createAnimeDealer(nextId, dealerFaceTextures[nextId]);
-    dealerObj.root.position.copy(DEALER_POS);
     scene.add(dealerObj.root);
+    positionDealer();
     dealerPopTimer = 0.45;
-    spawnSparkles(DEALER_POS.clone().add(new THREE.Vector3(0, 1.8, 0.3)), 14, 0xffcbe2, 2.0);
+    spawnSparkles(dealerObj.root.localToWorld(new THREE.Vector3(0, 1.8, 0.3)), 14, 0xffcbe2, 2.0);
   }
 
   function syncView(view) {
@@ -4100,20 +4457,51 @@ function createSceneController() {
     const count = THREE.MathUtils.clamp(view.config?.maxSeats || view.seats?.length || 2, 2, 9);
     const rawSeats = Array.isArray(view.seats) ? view.seats.filter(seat =>
       Number.isInteger(seat?.seatIndex) && seat.seatIndex >= 0 && seat.seatIndex < count) : [];
+    const modeChanged = classicView !== (view.walkEnabled === false);
+    classicView = view.walkEnabled === false;
+    walkingView = !classicView && view.viewerSeat == null;
+    if (!walkingView) walkYaw = null;
+    if ((!walkingView && followWalkCamera) || (modeChanged && !followWalkCamera)) {
+      followWalkCamera = false;
+      fitCamera(camera, camera.aspect, classicView);
+      camera.updateMatrixWorld();
+    }
     const viewerSeat = Number.isInteger(view.viewerSeat) && view.viewerSeat >= 0 && view.viewerSeat < count
       ? view.viewerSeat : 0;
 
-    // Order occupied seats starting from viewerSeat clockwise so viewer is always at bottom center
     const sorted = [...rawSeats].sort((a, b) => a.seatIndex - b.seatIndex);
-    const viewerPos = sorted.findIndex((s) => s.seatIndex === viewerSeat);
-    const ordered = viewerPos >= 0
-      ? [...sorted.slice(viewerPos), ...sorted.slice(0, viewerPos)]
-      : sorted;
 
     const angles = SEAT_ANGLE_TEMPLATES[count];
     seatAngles.clear();
-    for (let offset = 0; offset < count; offset++) {
-      seatAngles.set((viewerSeat + offset) % count, angles[offset]);
+    let nextDealerAngle = DEALER_ANGLE;
+    if (classicView) {
+      angles.forEach((angle, offset) => seatAngles.set((viewerSeat + offset) % count, angle));
+      roomGroup.rotation.y = 0;
+      if (!classicRoom) {
+        classicRoom = createClassicPenthouse();
+        scene.add(classicRoom);
+      }
+    } else {
+      // Rotate the occupants through the same slots, including the dealer. The oval
+      // and the community cards stay aligned with the seated camera.
+      const slotOrder = angle => (angle + 1.5 * Math.PI) % TAU;
+      const slots = [...angles, DEALER_ANGLE].sort((a, b) => slotOrder(a) - slotOrder(b));
+      const first = slots.indexOf(angles[viewerSeat]);
+      slots.forEach((angle, index) => {
+        const destination = slots[(index + slots.length - first) % slots.length];
+        if (angle === DEALER_ANGLE) nextDealerAngle = destination;
+        else seatAngles.set(angles.indexOf(angle), destination);
+      });
+      const originalSeat = seatAngleToPos(angles[viewerSeat]);
+      roomGroup.rotation.y = -Math.atan2(originalSeat.x, originalSeat.z);
+    }
+    skylineGroup.rotation.y = roomGroup.rotation.y;
+    roomGroup.visible = !classicView;
+    tableRug.visible = !classicView;
+    if (classicRoom) classicRoom.visible = classicView;
+    if (nextDealerAngle !== dealerAngle) {
+      dealerAngle = nextDealerAngle;
+      positionDealer();
     }
 
     const handChanged = prevSnapshot?.handId !== view.handId;
@@ -4123,7 +4511,7 @@ function createSceneController() {
     const waiting = view.phase === 'waiting';
     const idle = waiting || ending;
     const wasIdle = prevSnapshot && ['waiting', 'hand_over'].includes(prevSnapshot.phase);
-    const startingDeal = !idle && (wasIdle || (handChanged && view.phase === 'preflop'));
+    const startingDeal = view.phase === 'preflop' && (wasIdle || handChanged);
     const dealOrder = startingDeal ? getDealingOrder(sorted, view.sbSeat, view.buttonSeat) : [];
     const dealSeats = new Set(dealOrder.map(seat => seat.seatIndex));
     const prevBoardLen = prevSnapshot?.board.length ?? 0;
@@ -4166,7 +4554,7 @@ function createSceneController() {
       }
     }
 
-    const activeSeatIds = new Set(ordered.map(seat => seat.seatIndex));
+    const activeSeatIds = new Set(sorted.map(seat => seat.seatIndex));
     for (const [seatIndex, rec] of seatRecords) {
       if (activeSeatIds.has(seatIndex)) continue;
       clearGiftReaction(rec.avatarObj);
@@ -4198,6 +4586,22 @@ function createSceneController() {
       }
       chair.position.copy(seatAngleToPos(angle));
       chair.rotation.y = Math.atan2(-chair.position.x, -chair.position.z);
+      if (activeSeatIds.has(seatIndex)) continue;
+      if (!vacancyLabels.has(seatIndex)) {
+        const label = createWalkLabel(scene, 1.66);
+        label.sprite.scale.set(1.42, 0.34, 1);
+        label.sprite.visible = false;
+        vacancyLabels.set(seatIndex, label);
+      }
+      const label = vacancyLabels.get(seatIndex);
+      label.sprite.position.x = chair.position.x;
+      label.sprite.position.z = chair.position.z;
+    }
+    for (const [seatIndex, label] of vacancyLabels) {
+      if (seatAngles.has(seatIndex) && !activeSeatIds.has(seatIndex)) continue;
+      scene.remove(label.sprite);
+      disposeWalkLabel(label);
+      vacancyLabels.delete(seatIndex);
     }
 
     dealerButtonMesh.visible = false;
@@ -4210,7 +4614,7 @@ function createSceneController() {
       deferredShowdown = { showdownBySeat, winnerSeatSet };
     }
 
-    ordered.slice(0, count).forEach((seat) => {
+    sorted.forEach((seat) => {
       const angle = seatAngles.get(seat.seatIndex);
       const avatarType = AVATAR_TYPES.includes(seat.avatar)
         ? seat.avatar : AVATAR_TYPES[seat.seatIndex % AVATAR_TYPES.length];
@@ -4239,6 +4643,7 @@ function createSceneController() {
         rec.chair.add(rec.avatarObj.root);
 
       }
+      rec.avatarObj.root.visible = !seat.leftTable;
       if (resetHand) {
         rec.landedCards = dealSeats.has(seat.seatIndex) ? 0 : 2;
         rec.leanTimer = 0;
@@ -4249,6 +4654,7 @@ function createSceneController() {
 
       rec.angle = angle;
       rec.latestSeat = seat;
+      // Private faces belong to the personal HUD until publicly revealed.
       const showAtShowdown = showdown && !seat.folded && showdownRevealDelay <= 0;
       const showAllIn = view.allInRunout && seat.inHand && !seat.folded && !ending;
       const revealed = showAtShowdown
@@ -4324,7 +4730,7 @@ function createSceneController() {
 
     // Save snapshot for next diff
     const seatsByIdx = new Map();
-    for (const s of ordered) {
+    for (const s of sorted) {
       seatsByIdx.set(s.seatIndex, {
         totalCommitted: Number(s.totalCommitted) || 0,
         streetBet: Number(s.streetBet) || 0,
@@ -4347,8 +4753,13 @@ function createSceneController() {
     if (!initialized || !container || !renderer || !camera) return;
     const w = Math.max(container.clientWidth || 1, 1);
     const h = Math.max(container.clientHeight || 1, 1);
-    fitCamera(camera, w / h);
-    renderer.setSize(w, h, false);
+    if (followWalkCamera) {
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+    } else {
+      fitCamera(camera, w / h, classicView);
+    }
+    resizeDrawingBuffer(w, h);
   }
 
   function projectionSize() {
@@ -4450,12 +4861,18 @@ function createSceneController() {
         betVisible: betPt.visible
       };
     }
-    const potAnchor = DEALER_POT_POS.clone();
+    const potAnchor = potGroup.position.clone();
     potAnchor.y = TABLE_TOP_Y + 0.42;
-    const myEdge = new THREE.Vector3(0, TABLE_TOP_Y + 0.05, TABLE_OUTER_RZ * 0.94);
+    const localSeat = seatAngleToPos(Math.PI / 2);
+    const edgeScale = 0.94 / Math.hypot(localSeat.x / TABLE_OUTER_RX, localSeat.z / TABLE_OUTER_RZ);
+    const myEdge = new THREE.Vector3(
+      localSeat.x * edgeScale,
+      TABLE_TOP_Y + 0.05,
+      localSeat.z * edgeScale
+    );
     return {
       dealerPot: projectToContainer(potAnchor, size),
-      dealerSpeech: projectToContainer(DEALER_SPEECH_POS, size),
+      dealerSpeech: projectToContainer(dealerSpeech, size),
       myEdge: projectToContainer(myEdge, size),
       seats,
       ...size,
@@ -4476,6 +4893,7 @@ function createSceneController() {
       window.removeEventListener('resize', onWindowResize);
       onWindowResize = null;
     }
+    window.removeEventListener('holdlab-graphics-change', applyGraphicsSettings);
 
     if (scene) {
       for (const { mesh } of giftFlights) removeGiftMesh(mesh);
@@ -4515,7 +4933,19 @@ function createSceneController() {
       }
       renderer = null;
     }
+    rendererInfo = '';
 
+    walkers.clear();
+    seatHitEnds.clear();
+    availableBats = undefined;
+    vacancyLabels.clear();
+    activeWalker = null;
+    nearbyChair = null;
+    walkYaw = null;
+    followWalkCamera = walkingView = false;
+    dealerAngle = DEALER_ANGLE;
+    classicView = false;
+    roomArt = roomGroup = tableRug = classicRoom = skylineGroup = dealerFill = deckGroup = null;
     seatChairs.clear();
     seatRecords.clear();
     seatAngles.clear();
@@ -4535,7 +4965,8 @@ function createSceneController() {
     stacksGroup = null;
     seatsGroup = cardsGroup = boardGroup = betsGroup = potGroup = fxGroup = dealerButtonMesh = null;
     clock = null;
-    scene = null;
+    scene = keyLight = null;
+    drawingBufferSize = null;
     camera = null;
     container = null;
     initialized = false;
@@ -4546,10 +4977,14 @@ function createSceneController() {
     updateState: syncView,
     init,
     syncView,
+    updateWalk,
+    setWalkYaw(yaw) { walkYaw = yaw; },
     triggerFoldEffect,
     setDealer,
     resize,
     dispose,
+    getResolution() { return drawingBufferSize && { ...drawingBufferSize }; },
+    getRendererInfo() { return rendererInfo || 'WebGL 未启动'; },
     getAnchors,
     getSeatStackScreenPos,
     getSeatCharacterScreenPos,

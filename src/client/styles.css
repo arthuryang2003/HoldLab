@@ -695,7 +695,7 @@ input[type="range"] {
   z-index: 20;
 }
 
-.conn-bar :is(.btn.small, .conn-pill, .conn-ping, .hud-pill, select) {
+.conn-bar :is(.btn.small, .conn-pill, .hud-pill) {
   min-height: var(--toolbar-control-height);
   padding-block: 0;
   font-size: var(--toolbar-font-size);
@@ -704,6 +704,13 @@ input[type="range"] {
 
 .conn-bar .btn.small {
   padding-inline: 9px;
+}
+
+.walk-lock-hint {
+  display: block;
+  margin-block-start: 7px;
+  color: var(--gold-bright);
+  font-size: 12px;
 }
 
 #btn-pause-toggle.is-paused {
@@ -778,6 +785,8 @@ input[type="range"] {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
 }
 
 .hud-pill {
@@ -791,32 +800,6 @@ input[type="range"] {
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-}
-
-.dealer-toolbar-picker,
-.avatar-toolbar-picker,
-.turn-limit-picker {
-  display: inline-flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--toolbar-font-size);
-  font-weight: 700;
-  color: var(--gold-bright);
-  white-space: nowrap;
-}
-
-.dealer-toolbar-picker select,
-.avatar-toolbar-picker select,
-.turn-limit-picker select {
-  width: auto;
-  max-width: 132px;
-  padding-inline: 8px;
-  border-radius: var(--radius-pill);
-  background: #151d2b;
-  border: 1px solid var(--gold-border);
-  color: var(--ink);
-  font-weight: 700;
 }
 
 /* ==================== 3D 舞台与叠加 HUD ==================== */
@@ -1437,15 +1420,6 @@ button.seat-avatar:hover,
   border: 1px solid #f2bb62;
   background: #432e15;
   color: #ffdf9f;
-}
-
-.seat-pick-banner {
-  flex-basis: 100%;
-  color: var(--gold-bright);
-  font-size: 14px;
-  font-weight: 700;
-  text-align: center;
-  text-shadow: 0 1px 4px #17120f;
 }
 
 .turn-countdown {
@@ -3779,3 +3753,186 @@ button.seat-avatar:hover,
     transform: none;
   }
 }
+.walk-hud {
+  position: absolute;
+  inset-inline-start: 50%;
+  bottom: clamp(16px, 3vh, 32px);
+  z-index: 16;
+  width: min(304px, calc(100% - 32px));
+  transform: translateX(-50%);
+  box-sizing: border-box;
+  padding: 11px 14px 10px;
+  color: #f6f0e0;
+  background: linear-gradient(145deg, rgba(28, 33, 34, 0.96), rgba(14, 18, 21, 0.96));
+  border: 1px solid rgba(218, 184, 116, 0.43);
+  border-radius: 12px;
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.46);
+}
+
+.walk-hud[hidden] { display: none; }
+
+.is-walking .board {
+  top: var(--walk-board-top, 44px);
+  min-height: 0;
+  gap: 4px;
+  visibility: visible;
+  transform: translateX(-50%);
+  background: rgba(17, 20, 26, 0.84);
+}
+
+.is-walking .board .playing-card {
+  width: 32px;
+  height: 44px;
+  font-size: 15px;
+  border-radius: 5px;
+}
+
+.is-walking .table-badges-layer { visibility: hidden; }
+
+.is-walking .opponents-layer {
+  inset: 64px 12px 130px auto;
+  width: min(166px, 27%);
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  scrollbar-width: thin;
+  pointer-events: auto;
+}
+
+.is-walking .opponent-slot {
+  position: static;
+  width: auto;
+  transform: none;
+}
+
+.is-walking .opponent-slot .seat-card.is-opponent {
+  width: auto;
+}
+
+.is-walking .opponent-slot:empty { display: none; }
+
+.is-walking .opponent-slot .showdown-head-cards {
+  position: static;
+  padding: 4px 0;
+  transform: none;
+}
+
+.walk-hud-main,
+.walk-stamina {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.walk-hud-main {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.walk-hud-main strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.walk-stamina {
+  color: #c9c3b6;
+  font-size: 11px;
+}
+
+.sng-settings,
+.sng-custom {
+  min-inline-size: 0;
+  margin: 12px 0;
+  padding: 8px 12px 12px;
+  border: 1px solid var(--gold-border);
+  border-radius: var(--radius-md);
+}
+
+.sng-level-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) 4em;
+  align-items: end;
+  gap: 8px;
+  margin-block-end: 8px;
+}
+
+.sng-level-row strong,
+.sng-level-row button {
+  align-self: center;
+}
+
+.sng-level-row input {
+  width: 100%;
+}
+
+#sng-blind-table {
+  margin-block-start: 8px;
+  font-size: 12px;
+}
+
+#sng-blind-table summary {
+  cursor: pointer;
+}
+
+#sng-blind-levels {
+  max-height: 15em;
+  margin: 6px 0 0;
+  padding-inline-start: 2em;
+  overflow-y: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+#sng-blind-levels [aria-current] {
+  color: var(--gold-bright);
+  font-weight: 700;
+}
+
+.sng-ranking-row {
+  grid-template-columns: 2ch minmax(0, 1fr) auto auto;
+}
+
+.sng-rank,
+.sng-stack-bb {
+  color: var(--gold-bright);
+  font-variant-numeric: tabular-nums;
+}
+
+.sng-stack-bb {
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.walk-hud kbd,
+.walk-controls kbd {
+  padding: 1px 4px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  font-family: inherit;
+  font-size: 10px;
+  opacity: 0.78;
+}
+
+.walk-stamina { margin-top: 9px; }
+
+#walk-energy-value { font-variant-numeric: tabular-nums; min-width: 3ch; text-align: right; }
+.walk-stamina.is-low { color: #ffc38c; }
+.walk-stamina.is-low progress { accent-color: #f4aa6a; }
+.walk-stamina.is-running progress { accent-color: #77ded4; }
+
+.walk-stamina progress {
+  min-width: 0;
+  flex: 1;
+  height: 6px;
+  accent-color: #b5d5a3;
+}
+
+#stand-up-modal:not([open]) { display: none; }
+
+#stand-up-modal::backdrop { background: rgba(8, 10, 12, 0.7); }
+
+#stand-up-detail { color: #cec7b9; }

@@ -1,0 +1,173 @@
+#game-settings-modal {
+  box-sizing: border-box;
+  width: min(470px, calc(100% - 32px));
+  max-height: calc(100% - 32px);
+  padding: 20px clamp(16px, 4vw, 24px) 12px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--gold-border);
+  border-radius: var(--radius-lg);
+  background: linear-gradient(155deg, #202632, #10151e 62%);
+  color: var(--hud-text);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65), inset 0 1px 0 var(--gold-soft);
+  font-size: 14px;
+}
+
+#game-settings-modal::backdrop {
+  background: rgba(11, 15, 23, 0.66);
+  backdrop-filter: blur(4px);
+}
+
+.game-settings-header,
+.game-settings-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+}
+
+.game-settings-header {
+  margin-bottom: 8px;
+}
+
+.game-settings-header h2 {
+  margin: 0;
+  font-size: 22px;
+  color: var(--gold-bright);
+}
+
+.game-settings-row {
+  grid-template-columns: minmax(5.5em, 1fr) minmax(0, 1.65fr);
+  min-height: 48px;
+  border-top: 1px solid var(--gold-soft);
+}
+
+.game-settings-row input {
+  margin: 0;
+  accent-color: var(--gold-bright);
+  cursor: pointer;
+}
+
+.game-settings-row input[type="checkbox"] {
+  width: 1.15rem;
+  height: 1.15rem;
+  justify-self: end;
+}
+
+.game-settings-slider {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 5ch;
+  align-items: center;
+  gap: 8px;
+}
+
+.game-settings-slider output {
+  color: var(--gold-bright);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.game-settings-row select {
+  justify-self: end;
+  width: min(100%, 156px);
+  padding: 6px 8px;
+  border: 1px solid var(--gold-border);
+  border-radius: 6px;
+  background: var(--bg-mid);
+  color: var(--hud-text);
+  font: inherit;
+}
+
+#game-resolution-info {
+  margin: 0 0 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--hud-muted);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.game-settings-renderer {
+  padding: 10px 0;
+}
+
+#game-renderer,
+.game-settings-status {
+  color: var(--hud-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+
+.game-settings-section {
+  border-top: 1px solid var(--gold-soft);
+}
+
+.game-settings-section summary {
+  padding-block: 12px;
+  color: var(--gold-bright);
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.game-settings-section p {
+  margin: 0 0 12px;
+  color: var(--hud-muted);
+  line-height: 1.55;
+}
+
+#game-walk-help .walk-controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr));
+  gap: 8px 12px;
+  margin-block: 14px 10px;
+}
+
+#game-walk-help :is(h3, p) {
+  grid-column: 1 / -1;
+}
+
+#game-walk-help h3 {
+  margin: 0;
+  color: var(--gold-bright);
+  font-size: 14px;
+}
+
+#game-walk-help .walk-controls kbd {
+  font-size: 12px;
+}
+
+#game-hand-ranks,
+#game-table-options {
+  padding-bottom: 12px;
+}
+
+#game-table-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+#game-table-options label {
+  flex: 1 0 100%;
+  display: grid;
+  grid-template-columns: minmax(5.5em, 1fr) minmax(0, 1.65fr);
+  align-items: center;
+  gap: 12px;
+}
+
+#game-table-options select {
+  justify-self: end;
+  width: min(100%, 160px);
+  padding: 6px 8px;
+  border: 1px solid var(--gold-border);
+  border-radius: 6px;
+  background: var(--bg-mid);
+  color: var(--hud-text);
+  font: inherit;
+}
+
+#game-table-options .conn-ping {
+  min-height: 30px;
+  font-size: 12px;
+}

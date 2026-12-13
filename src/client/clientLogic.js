@@ -427,7 +427,36 @@
     return Math.min(shift, limit);
   }
 
+  // Pointer lock can deliver a cursor warp on capture or at a display boundary.
+  // Cap the total turn per frame as well, so split events cannot cause a sudden reversal.
+  function accumulateWalkTurn(turn, movementX, sensitivity, justLocked = false) {
+    if (!Number.isFinite(movementX) || Math.abs(movementX) > (justLocked ? 96 : 320)) return turn;
+    const limit = Math.PI / 8;
+    const next = turn - movementX * (0.007 / 4) * sensitivity;
+    return Math.max(-limit, Math.min(limit, next));
+  }
+
+  function playSwings(frame, listener, audio) {
+    if (!audio) return;
+    const swings = frame.swings ?? [];
+    // Reserve the first mixer slots for the local action in a busy room.
+    const ordered = swings.length > 1 && listener ? [...swings].sort((a, b) =>
+      Number(b.clientUid === listener.clientUid) - Number(a.clientUid === listener.clientUid)) : swings;
+    for (const swing of ordered) {
+      const source = frame.players.find(p => p.clientUid === swing.clientUid);
+      if (!source) continue;
+      const distance = Math.hypot(source.x - (listener?.x ?? 0), source.z - (listener?.z ?? 0));
+      const level = 1 / (1 + (distance / 8) ** 2);
+      if (swing.bat) audio.playBatSwing(level);
+      else audio.playPunch(level);
+      // Align the contact transient with the peak of the 440 ms / 200 ms animation.
+      if (swing.hit) audio.playImpact(swing.bat, level, swing.bat ? 0.242 : 0.072);
+    }
+  }
+
   return {
+    playSwings,
+    accumulateWalkTurn,
     revealShift,
     parseJoinInput,
     buildReconnectCode,
