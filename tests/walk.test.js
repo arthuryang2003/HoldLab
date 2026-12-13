@@ -40,7 +40,7 @@ test('Walking normalizes speed, blocks chairs, checks distance and occupied seat
   assert.ok(!JSON.stringify(frames.get(a)).includes('secret'));
 });
 
-test('Two walkers can trade hits, recover from knockdown, and seated players leave combat', t => {
+test('Two walkers can trade hits without knockdown immunity, and seated players leave combat', t => {
   const { walk, room, a, b, p, q, frames } = setup(t);
   const punch = ws => walk.input(ws, { dx: 0, dz: 0, punch: true });
   const tick = n => { for (let i = 0; i < n; i++) walk.step(); };
@@ -60,14 +60,18 @@ test('Two walkers can trade hits, recover from knockdown, and seated players lea
     punch(a); tick(1);
   }
   assert.equal(q.hp, 0);
-  assert.equal(q.stun, 2500);
-  punch(b); tick(50);
-  assert.equal(p.hp, 80);
-  assert.equal(q.hp, 100);
+  assert.equal(frames.get(a).players[1].stun, 0);
+  punch(b); tick(1);
+  assert.equal(p.hp, 60);
+  tick(1);
+  Object.assign(q, { x: p.x + 0.8, z: p.z });
+  punch(a); tick(1);
+  assert.equal(q.hitId, 6);
+  assert.equal(q.hit, 250);
   room.spectators.delete(b);
   walk.sync();
   punch(a); tick(1);
-  assert.equal(q.hp, 100);
+  assert.equal(q.hitId, 6);
   assert.equal(frames.get(a).players.length, 1);
 });
 
@@ -415,4 +419,80 @@ test('Swing audio is local-first, attenuated by distance and schedules contact o
   playSwings({ players }, null, audio);
   playSwings({ players, swings: [{ clientUid: 'A', bat: false, hit: true }] }, null, audio);
   assert.deepEqual(calls, [['playPunch', 1], ['playImpact', false, 1, 0.072]]);
+});
+
+test('Knockback follows the line between players even against held sprint, without rotating the victim', t => {
+  const { walk, a, b, p, q, frames } = setup(t);
+  for (const angle of [0, Math.PI / 2, Math.PI, -Math.PI / 2, Math.PI / 4]) {
+    const x = Math.sin(angle), z = Math.cos(angle);
+    Object.assign(p, { x: 7, z: 8, cooldown: 0 });
+    Object.assign(q, { x: 7 + x, z: 8 + z, y: 0, airborne: false, vy: 0,
+      knockX: 0, knockZ: 0, dx: 0, dz: 0, yaw: 0, aimYaw: null });
+    walk.input(a, { dx: 0, dz: 0, attack: true, yaw: angle + 0.2 });
+    walk.step();
+    const event = frames.get(b).players[1];
+    assert.ok(Math.cos(event.hitYaw - angle) > 0.99999);
+    assert.equal(event.hitDuration, 250);
+    assert.equal(event.hitId, q.hitId);
+    const start = { x: q.x, z: q.z };
+    walk.input(b, { dx: -x, dz: -z, yaw: 0, sprint: true });
+    walk.step();
+    assert.ok(Math.abs(q.x - start.x - x * 0.17) < 1e-6);
+    assert.ok(Math.abs(q.z - start.z - z * 0.17) < 1e-6);
+    assert.equal(q.yaw, 0);
+    assert.equal(q.running, false);
+  }
+});
+
+test('An airborne hit immediately redirects flight. Chained hits respect the ceiling and stamina', t => {
+  const { walk, a, p, q, frames } = setup(t);
+  Object.assign(p, { x: 10, z: 8, bat: walk.bats[0] });
+  Object.assign(q, { x: 11, z: 8 });
+  const strike = yaw => {
+    walk.input(a, { dx: 0, dz: 0, yaw, attack: true });
+    walk.step();
+  };
+  const advance = () => {
+    for (let n = 0; n < 4; n++) {
+      walk.step();
+      assert.ok(q.y <= 3.1);
+    }
+  };
+  strike(Math.PI / 2);
+  assert.ok(q.knockX > 0);
+  advance();
+  assert.ok(q.y > 0.8 && q.airborne);
+  Object.assign(p, { x: q.x, z: 7 });
+  strike(0);
+  assert.equal(q.hitId, 2);
+  assert.equal(q.knockX, 0);
+  assert.ok(q.knockZ > 0);
+  assert.equal(frames.get(a).players[1].hitDuration, 650);
+  for (let n = 3; n <= 6; n++) {
+    advance();
+    p.z = q.z - 1;
+    strike(0);
+    assert.equal(q.hitId, n);
+    assert.ok(q.y <= 3.1);
+  }
+  advance();
+  strike(0);
+  assert.equal(q.hitId, 6);
+  assert.equal(p.stamina, 4);
+  for (let i = 0; i < 25; i++) walk.step();
+  assert.equal(q.airborne, false);
+  assert.equal(q.y, 0);
+});
+
+test('A new punch cancels recovery as soon as contact has passed', t => {
+  const { walk, a, p, q } = setup(t);
+  Object.assign(p, { x: 10.9, z: 8 });
+  Object.assign(q, { x: 12, z: 8 });
+  for (let n = 1; n <= 8; n++) {
+    walk.input(a, { dx: 0, dz: 0, attack: true, yaw: Math.PI / 2 });
+    walk.step();
+    assert.equal(q.hitId, n);
+    walk.step();
+  }
+  assert.equal(p.stamina, 36);
 });

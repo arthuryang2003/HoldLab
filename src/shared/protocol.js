@@ -47,6 +47,11 @@
       -Math.PI * 0.33, -Math.PI * 0.14, Math.PI * 0.04, Math.PI * 0.26]
   };
 
+  const SETTLEMENT_DEFAULTS = Object.freeze({ foldMs: 3000, showdownMs: 4500 });
+  function isSettlementMs(value) {
+    return Number.isInteger(value) && value >= 1000 && value <= 30000 && value % 500 === 0;
+  }
+
   const CLIENT_MSG = Object.freeze({
     JOIN: 'join',
     START_HAND: 'start_hand',
@@ -57,6 +62,7 @@
     SET_DEALER: 'set_dealer',
     SET_PAUSED: 'set_paused',
     SET_TURN_TIME_LIMIT: 'set_turn_time_limit',
+    SET_SETTLEMENT_TIMES: 'set_settlement_times',
     REBUY: 'rebuy',
     SNG_DECLINE: 'sng_decline',
     SNG_RESTART: 'sng_restart',
@@ -397,6 +403,8 @@
     PHASE_LABELS,
     ACTION_TYPES,
     SEAT_ANGLE_TEMPLATES,
+    SETTLEMENT_DEFAULTS,
+    isSettlementMs,
     CLIENT_MSG,
     SERVER_MSG,
     GIFT_TYPES,

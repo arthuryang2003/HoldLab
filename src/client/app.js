@@ -238,6 +238,9 @@
     btnPauseToggle: $('btn-pause-toggle'),
     turnLimitWrap: $('turn-limit-wrap'),
     turnLimitSelect: $('turn-limit-select'),
+    settlementTimes: $('settlement-times'),
+    foldTime: $('settlement-fold'),
+    showdownTime: $('settlement-showdown'),
     hudHandBadge: $('hud-hand-badge'),
     hudBlindsBadge: $('hud-blinds-badge'),
     dealerPickerWrap: $('dealer-picker-wrap'),
@@ -299,7 +302,6 @@
     dealerSpeech: $('dealer-toast'),
     payoutEffects: $('payout-effects'),
     btnStart: $('btn-start'),
-    btnStartSidebar: $('btn-start-sidebar'),
     waitingCta: $('waiting-cta'),
     rebuyCta: $('rebuy-cta'),
     rebuyPrompt: $('rebuy-prompt'),
@@ -436,6 +438,7 @@
     payoutHandKey: null,
     payoutEndsAt: 0,
     nextHandTimer: null,
+    viewReceivedAt: 0,
     playerTags: loadPlayerTags(),
     tagModalSeatIndex: null,
     tagModalSelectedTag: null,
@@ -479,7 +482,7 @@
 
   function displayVersion(value) {
     const version = typeof value === 'string' ? value.trim() : '';
-    return version ? `v${version.replace(/^v/i, '')}` : 'v0.38.4';
+    return version ? `v${version.replace(/^v/i, '')}` : 'v0.38.7';
   }
 
   function bindUpdateControls() {
@@ -3078,7 +3081,6 @@
     }
     el.rebuyCta.hidden = !visible;
     el.btnRebuy.disabled = state.pending || !isWsOpen();
-    return visible;
   }
 
   function sngClock(ms) {
@@ -3091,7 +3093,7 @@
     const sng = view?.sng;
     if (!sng) return;
     const running = sng.phase === 'running';
-    const offset = view.paused ? 0 : performance.now() - state.sngViewReceived;
+    const offset = view.paused ? 0 : performance.now() - state.viewReceivedAt;
     const remaining = sngClock(sng.remainingMs - (running ? offset : 0));
     $('sng-remaining').textContent = running && sng.nextBB ? remaining : '—';
     $('sng-elapsed').textContent = sngClock(sng.elapsedMs + (running ? offset : 0));
@@ -3167,33 +3169,45 @@
   }
 
   function nextHandWaitMs(view) {
-    return view?.phase === protocol.PHASES.HAND_OVER
-      ? Math.max(0, Math.max(view.nextHandAllowedAt || 0, state.payoutEndsAt) - Date.now()) : 0;
+    if (view?.phase !== protocol.PHASES.HAND_OVER) return 0;
+    if (Number.isFinite(view.nextHandRemainingMs)) {
+      const elapsed = view.paused ? 0 : performance.now() - state.viewReceivedAt;
+      return Math.max(0, view.nextHandRemainingMs - elapsed);
+    }
+    return Math.max(0, (view.nextHandAllowedAt || 0) - Date.now());
   }
 
   function updateStartButtons() {
     clearTimeout(state.nextHandTimer);
     const view = state.view;
-    const wait = nextHandWaitMs(view);
-    const eligible = (view?.seats || []).filter((seat) => seat && (seat.stack > 0 || seat.isAI));
-    const hasSeatedHuman = eligible.some((seat) => !seat.isAI && seat.connected);
     const tournament = view?.sng;
     const finished = tournament?.phase === 'finished';
-    const awaitingReentry = tournament?.phase === 'running' &&
-      tournament.awaitingReentry;
-    const canStart = state.mode === 'online' && amRoomHost(view) && !state.hostHandoff &&
-      isWsOpen() && betweenHands(view) && view?.paused !== true &&
-      (finished || (!awaitingReentry && eligible.length >= 2 && (tournament || !state.welcome?.walk || hasSeatedHuman)));
-    for (const button of [el.btnStart, el.btnStartSidebar]) {
-      if (!button) continue;
-      button.textContent = wait > 0 ? `结算中 (${Math.ceil(wait / 1000)}s)` : finished ? '再来一场'
-        : awaitingReentry ? '等待重入决定'
-        : tournament?.phase === 'waiting' ? '开赛并锁定名单' : view?.handId ? '下一局' : '开始游戏';
-      button.disabled = !canStart || wait > 0;
+    const automatic = view?.phase === protocol.PHASES.HAND_OVER && !finished;
+    const eligible = (view?.seats || []).filter(seat =>
+      seat && (!automatic || seat.isAI || seat.connected) && (seat.stack > 0 || (seat.isAI && !tournament)));
+    const seatedHuman = eligible.some(seat => !seat.isAI && seat.connected);
+    const ready = eligible.length >= 2 && (tournament || seatedHuman || (!automatic && !state.welcome?.walk));
+    const online = state.mode === 'online' && isWsOpen() && !state.hostHandoff;
+    const wait = nextHandWaitMs(view);
+    const host = amRoomHost(view);
+    const restartWait = finished ? Math.max(wait, state.payoutEndsAt - Date.now()) : 0;
+    const manual = view?.phase === protocol.PHASES.WAITING || finished;
+
+    el.waitingCta.hidden = !manual || !host || !el.rebuyCta.hidden ||
+      (isWalking() && !ready && !tournament);
+    el.btnStart.disabled = !manual || !host || !online || view?.paused || (!finished && !ready) || restartWait > 0;
+    el.btnStart.textContent = restartWait > 0 ? '结算中' : finished ? '再来一场'
+      : tournament?.phase === 'waiting' ? '开赛并锁定名单' : '开始游戏';
+
+    if (automatic && online) {
+      el.turnText.textContent = view.paused ? ''
+        : tournament?.awaitingReentry ? '等待重入决定'
+        : !ready ? '等待玩家入座或买入'
+        : wait > 0 ? (Math.ceil(wait / 500) / 2) + ' 秒后自动发牌' : '等待发牌';
     }
-    if (isWalking() && !canStart && !tournament) el.waitingCta.hidden = true;
-    if (wait > 0 && state.mode === 'online' && amRoomHost(view)) {
-      state.nextHandTimer = setTimeout(updateStartButtons, wait % 1000 || 1000);
+    const remaining = automatic ? wait : restartWait;
+    if (online && !view?.paused && remaining > 0) {
+      state.nextHandTimer = setTimeout(updateStartButtons, Math.ceil(remaining % 500 || 500));
     }
   }
 
@@ -3221,9 +3235,7 @@
     }
 
     const amHost = state.mode === 'online' && amRoomHost(view);
-    const canStartPhase = !view || betweenHands(view);
-    const rebuyVisible = renderRebuy(view, derived.me, canStartPhase);
-    el.waitingCta.hidden = rebuyVisible || !(amHost && canStartPhase);
+    renderRebuy(view, derived.me, !view || betweenHands(view));
     renderSng(view);
     const hostControlsEnabled = amHost && !state.hostHandoff && isWsOpen();
     el.btnPauseToggle.hidden = el.turnLimitWrap.hidden = !amHost;
@@ -3231,6 +3243,11 @@
     el.btnPauseToggle.textContent = view?.paused ? '继续牌局' : '暂停';
     el.btnPauseToggle.classList.toggle('is-paused', view?.paused === true);
     el.turnLimitSelect.value = String(turnTimeLimit(view));
+    el.settlementTimes.hidden = !amHost || !view?.settlementTimes;
+    el.settlementTimes.disabled = !hostControlsEnabled;
+    if (!el.settlementTimes.hidden) {
+      renderSettlementTimes(view.settlementTimes);
+    }
     updateStartButtons();
     el.dealerPickerWrap.hidden = !amRoomHost();
     el.dealerSelect.disabled = !hostControlsEnabled;
@@ -3701,7 +3718,8 @@
 
   function requestStartHand() {
     if (state.mode !== 'online' || state.view?.paused || !amRoomHost() || state.hostHandoff ||
-        !isWsOpen() || !betweenHands(state.view) || nextHandWaitMs(state.view) > 0) return;
+        !isWsOpen() || (state.view?.phase !== protocol.PHASES.WAITING && state.view?.sng?.phase !== 'finished') ||
+        nextHandWaitMs(state.view) > 0) return;
     sendWs({ type: state.view?.sng?.phase === 'finished' ? protocol.CLIENT_MSG.SNG_RESTART : protocol.CLIENT_MSG.START_HAND });
   }
 
@@ -3993,7 +4011,7 @@
           playTableAudio(state.view, msg.view);
           playFoldEffects(state.view, msg.view);
           state.view = msg.view;
-          state.sngViewReceived = performance.now();
+          state.viewReceivedAt = performance.now();
           state.isHost = Boolean(state.view?.isHost ?? state.view?.seats?.[state.view.viewerSeat]?.isHost);
           showScreen('table');
           renderTable();
@@ -4646,10 +4664,39 @@
   }
 
   if (el.btnStart) el.btnStart.addEventListener('click', requestStartHand);
-  if (el.btnStartSidebar) el.btnStartSidebar.addEventListener('click', requestStartHand);
   el.btnPauseToggle.addEventListener('click', () => {
     if (el.btnPauseToggle.disabled) return;
     sendWs({ type: protocol.CLIENT_MSG.SET_PAUSED, paused: !state.view.paused });
+  });
+  function showSettlementSeconds(input) {
+    const text = input.value + ' 秒';
+    input.nextElementSibling.value = text;
+    input.setAttribute('aria-valuetext', text);
+  }
+
+  function renderSettlementTimes(times) {
+    for (const [input, ms] of [[el.foldTime, times.foldMs], [el.showdownTime, times.showdownMs]]) {
+      if (input.matches(':active')) continue;
+      input.value = String(ms / 1000);
+      showSettlementSeconds(input);
+    }
+  }
+
+  function applySettlementTimes(foldMs, showdownMs) {
+    if (el.settlementTimes.disabled || !amRoomHost() ||
+        !protocol.isSettlementMs(foldMs) || !protocol.isSettlementMs(showdownMs)) return;
+    sendWs({ type: protocol.CLIENT_MSG.SET_SETTLEMENT_TIMES, foldMs, showdownMs });
+  }
+
+  for (const input of [el.foldTime, el.showdownTime]) {
+    input.addEventListener('input', () => showSettlementSeconds(input));
+    input.addEventListener('change', () => {
+      applySettlementTimes(el.foldTime.valueAsNumber * 1000, el.showdownTime.valueAsNumber * 1000);
+    });
+  }
+  $('settlement-reset').addEventListener('click', () => {
+    const { foldMs, showdownMs } = protocol.SETTLEMENT_DEFAULTS;
+    applySettlementTimes(foldMs, showdownMs);
   });
   el.turnLimitSelect.addEventListener('change', () => {
     if (el.turnLimitSelect.disabled) return;

@@ -139,10 +139,18 @@ function connect(room, joinFields) {
   const send = (type, fields) => socket.emit('message', JSON.stringify({ type, ...fields }));
   send(CLIENT_MSG.JOIN, { roomCode: room.roomCode, ...joinFields });
   const latest = (type) => messages.findLast((message) => message.type === type);
-  return { send, state: () => latest(SERVER_MSG.STATE).view, latest };
+  return {
+    send,
+    state: () => latest(SERVER_MSG.STATE).view,
+    latest,
+    disconnect() {
+      socket.readyState = WebSocket.CLOSED;
+      socket.emit('close');
+    }
+  };
 }
 
-test('v0.28 room broadcasts cooldown, rejects early start and unlocks exactly at expiry', async (t) => {
+test('v0.28 room broadcasts cooldown, rejects early start and automatically deals exactly at expiry', async (t) => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 10000 });
   const room = new RoomServer({ maxSeats: 2, allowCoach: false, aiDelayMs: 0, handOverCooldownMs: 1200 });
   t.after(() => room.stop());
@@ -167,7 +175,6 @@ test('v0.28 room broadcasts cooldown, rejects early start and unlocks exactly at
 
   t.mock.timers.tick(1);
   assert.equal(spectator.state().nextHandAllowedAt, null);
-  host.send(CLIENT_MSG.START_HAND);
   assert.equal(host.state().handId, 2);
   assert.equal(host.state().phase, PHASES.PREFLOP);
   assert.equal(friend.state().nextHandAllowedAt, null);
@@ -184,8 +191,6 @@ test('v0.28 room defaults to 4500 ms at showdown and 3000 ms after a fold', asyn
   host.send(CLIENT_MSG.ACTION, { handId: 1, actionId: 'fold', actionType: FOLD });
   assert.equal(host.state().nextHandAllowedAt, 13000);
   t.mock.timers.tick(3000);
-
-  host.send(CLIENT_MSG.START_HAND);
   friend.send(CLIENT_MSG.ACTION, { handId: 2, actionId: 'call', actionType: CALL });
   host.send(CLIENT_MSG.ACTION, { handId: 2, actionId: 'bb-check', actionType: CHECK });
   for (let street = 0; street < 3; street += 1) {
@@ -199,4 +204,93 @@ test('v0.28 room defaults to 4500 ms at showdown and 3000 ms after a fold', asyn
   assert.equal(room.nextHandAllowedAt, 0);
   t.mock.timers.tick(4500);
   assert.equal(host.state().nextHandAllowedAt, 17500);
+});
+
+
+test('room settlement settings are host-controlled and apply only to later hands', t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 10000 });
+  const room = new RoomServer({ maxSeats: 2, allowCoach: false, aiDelayMs: 0 });
+  t.after(() => room.stop());
+  const host = connect(room, { hostKey: room.hostKey });
+  const guest = connect(room, { nickname: '好友' });
+  const message = CLIENT_MSG.SET_SETTLEMENT_TIMES;
+  const times = { foldMs: 1500, showdownMs: 11000 };
+  assert.deepEqual(host.state().settlementTimes, { foldMs: 3000, showdownMs: 4500 });
+  guest.send(message, times);
+  assert.equal(guest.latest(SERVER_MSG.ERROR).code, ERROR_CODES.NOT_HOST);
+  host.send(message, { foldMs: '1500', showdownMs: 11000 });
+  assert.equal(host.latest(SERVER_MSG.ERROR).code, ERROR_CODES.BAD_MESSAGE);
+  host.send(message, { foldMs: 500, showdownMs: 30500 });
+  assert.equal(host.latest(SERVER_MSG.ERROR).code, ERROR_CODES.BAD_MESSAGE);
+  host.send(message, { foldMs: 1400, showdownMs: 11000 });
+  assert.equal(host.latest(SERVER_MSG.ERROR).code, ERROR_CODES.BAD_MESSAGE);
+  assert.deepEqual(host.state().settlementTimes, { foldMs: 3000, showdownMs: 4500 });
+
+  host.send(CLIENT_MSG.START_HAND);
+  host.send(CLIENT_MSG.ACTION, { handId: 1, actionId: 'fold1', actionType: FOLD });
+  assert.equal(host.state().nextHandRemainingMs, 3000);
+  host.send(message, times);
+  assert.deepEqual(guest.state().settlementTimes, times);
+  assert.equal(guest.state().nextHandRemainingMs, 3000);
+  t.mock.timers.tick(3000);
+  assert.equal(guest.state().handId, 2);
+  guest.send(CLIENT_MSG.ACTION, { handId: 2, actionId: 'fold2', actionType: FOLD });
+  assert.equal(guest.state().nextHandRemainingMs, 1500);
+  assert.deepEqual(room.exportSnapshot().settlementTimes, times);
+});
+
+test('pausing a settlement preserves its countdown across restoration and resumes once', t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 10000 });
+  const room = new RoomServer({ maxSeats: 2, allowCoach: false, aiDelayMs: 0 });
+  t.after(() => room.stop());
+  const host = connect(room, { hostKey: room.hostKey });
+  const guest = connect(room, { nickname: '好友' });
+  host.send(CLIENT_MSG.SET_SETTLEMENT_TIMES, { foldMs: 3500, showdownMs: 4500 });
+  host.send(CLIENT_MSG.START_HAND);
+  host.send(CLIENT_MSG.ACTION, { handId: 1, actionId: 'fold', actionType: FOLD });
+  t.mock.timers.tick(1000);
+  host.send(CLIENT_MSG.SET_PAUSED, { paused: true });
+  assert.equal(guest.state().nextHandRemainingMs, 2500);
+  assert.equal(guest.state().nextHandAllowedAt, null);
+  t.mock.timers.tick(10000);
+  const snapshot = room.exportSnapshot();
+  assert.equal(snapshot.pausedHandOverMs, 2500);
+  assert.equal(room.engine.handId, 1);
+
+  const restored = new RoomServer({ snapshot });
+  t.after(() => restored.stop());
+  const nextHost = connect(restored, { hostKey: restored.hostKey });
+  const friend = connect(restored, { playerToken: snapshot.players.find(p => !p.isHost).playerToken });
+  assert.equal(friend.state().nextHandRemainingMs, 2500);
+  nextHost.send(CLIENT_MSG.SET_PAUSED, { paused: false });
+  assert.equal(friend.state().nextHandAllowedAt, 23500);
+  assert.deepEqual(friend.state().settlementTimes, { foldMs: 3500, showdownMs: 4500 });
+  t.mock.timers.tick(2499);
+  assert.equal(friend.state().handId, 1);
+  t.mock.timers.tick(1);
+  assert.equal(friend.state().handId, 2);
+  t.mock.timers.tick(5000);
+  assert.equal(friend.state().handId, 2);
+});
+
+
+test('auto deal waits for the second player to reconnect after settlement expires', t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 10000 });
+  const room = new RoomServer({ maxSeats: 2, allowCoach: false });
+  t.after(() => room.stop());
+  const host = connect(room, { hostKey: room.hostKey });
+  const guest = connect(room, { nickname: '好友' });
+  const { playerToken } = guest.latest(SERVER_MSG.WELCOME);
+  host.send(CLIENT_MSG.START_HAND);
+  host.send(CLIENT_MSG.ACTION, { handId: 1, actionId: 'fold1', actionType: FOLD });
+  guest.disconnect();
+  t.mock.timers.tick(3000);
+  assert.equal(host.state().nextHandRemainingMs, 0);
+  assert.equal(room.handOverTimer, null);
+  assert.equal(host.state().handId, 1);
+  const rejoined = connect(room, { playerToken });
+  t.mock.timers.tick(1);
+  assert.equal(host.state().handId, 2);
+  assert.equal(rejoined.state().handId, 2);
+  assert.equal(rejoined.state().seats[0].holeCards, null);
 });

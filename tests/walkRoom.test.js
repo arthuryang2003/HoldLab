@@ -72,7 +72,7 @@ test('traditional room seats the host directly and the friend can choose a chair
 });
 
 test('walk room starts from the seats, preserves the ledger, and keeps private cards off the spectator connection', async (t) => {
-  const { room, info, join } = await openRoom(t, { walkEnabled: true });
+  const { room, info, join } = await openRoom(t, { walkEnabled: true, handOverCooldownMs: 500 });
   const host = await join('WALK-HOST', { hostKey: info.hostKey, walk: false });
   assert.equal(host.welcome.walk, true);
   assert.equal(host.welcome.seatIndex, null);
@@ -148,7 +148,6 @@ test('walk room starts from the seats, preserves the ledger, and keeps private c
   assert.equal(reseated.seats[0].stack, 100);
   assert.equal(reseated.seats[0].totalBuyIn, 200);
   assert.equal(room.hostSeatReserved, false);
-  host.send(CLIENT_MSG.START_HAND);
   await host.state((view) => view.handId === 2 && view.seats[2].inHand);
   const reconnect = await join('WALK-GUEST', { playerToken: seatedGuest.playerToken, walk: false });
   assert.equal(reconnect.welcome.reconnected, true);
@@ -269,6 +268,10 @@ test('two standing clients see the same hit and a seat accepts only a nearby wal
   assert.deepEqual(a.players, b.players);
   assert.deepEqual(a.swings, [{ clientUid: 'WALK-A', bat: false, hit: true }]);
   assert.deepEqual(b.swings, a.swings);
+  const victim = a.players.find(player => player.clientUid === 'WALK-B');
+  assert.equal(victim.hitId, 1);
+  assert.equal(victim.hitDuration, 250);
+  assert.ok(Math.abs(victim.hitYaw - Math.PI / 2) < 1e-6);
   assert.equal(a.players.find(p => p.clientUid === 'WALK-B').hp, 80);
   assert.equal(a.players.find(p => p.clientUid === 'WALK-B').airborne, true);
   assert.equal(a.players.find(p => p.clientUid === 'WALK-A').hand, 'left');

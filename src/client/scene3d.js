@@ -3222,7 +3222,8 @@ function createSceneController() {
   function refreshPotChips() {
     const potAmount = Math.max(0, potTarget - sweepingAmount);
     if (potAmount === potAmountShown) return;
-    rebuildChipStacks(potGroup, potAmount, 1);
+    // Collected chips retain their size when the sweep lands, even beside the viewer.
+    rebuildChipStacks(potGroup, potAmount, BET_CHIP_SCALE);
     potAmountShown = potAmount;
   }
 
@@ -3749,7 +3750,11 @@ function createSceneController() {
         if (rec.batMesh.parent !== arm) arm.add(rec.batMesh);
       }
       rec.attackEnd = now + (state.punch ?? 0);
-      rec.hitEnd = now + (state.hit ?? 0);
+      const hitEnd = now + (state.hit ?? 0);
+      // The same hit can appear in several snapshots. A fresh hit restarts its reaction.
+      rec.hitEnd = Number.isInteger(state.hitId) && state.hitId === rec.walkPose?.hitId
+        ? Math.min(hitEnd, rec.hitEnd)
+        : hitEnd;
       rec.walkPose = state;
       if (isSelf) activeWalker = rec;
     }
@@ -3827,33 +3832,48 @@ function createSceneController() {
       rec.airborneBlend = THREE.MathUtils.lerp(rec.airborneBlend, Number(!!airborne), 1 - Math.exp(-dt * 19));
       const swing = Math.sin(rec.stride) * rec.pace * (1 - rec.airborneBlend);
       const hit = Math.max(0, rec.hitEnd - now);
-      const recoil = clamp01(hit / 220);
+      const recoil = clamp01(hit / (rec.walkPose.hitDuration || 220));
       const dazed = stun > 0;
       const flying = airborne && hit > 0 ? recoil : 0;
+      const hitYaw = rec.walkPose.hitYaw;
+      let hitSide = 0;
+      let hitForward = -1;
+      if (hit > 0 && Number.isFinite(hitYaw)) {
+        const hitX = Math.sin(hitYaw);
+        const hitZ = Math.cos(hitYaw);
+        const worldX = hitX * cos + hitZ * sin * xStretch;
+        const worldZ = hitZ * cos - hitX * sin * zStretch;
+        const localHitYaw = Math.atan2(worldX, worldZ) - rec.root.rotation.y;
+        hitSide = Math.sin(localHitYaw);
+        hitForward = Math.cos(localHitYaw);
+      }
+      const lean = recoil * 0.40 + flying * 0.76;
       const attackProgress = 1 - clamp01((rec.attackEnd - now) / (bat ? 440 : 200));
       const windup = Math.max(0, 1 - Math.abs(attackProgress - (bat ? 0.22 : 0.14)) / (bat ? 0.22 : 0.14));
       const strike = Math.max(0, 1 - Math.abs(attackProgress - (bat ? 0.55 : 0.36)) / (bat ? 0.45 : 0.34));
       // Models face +Z. Their own left shoulder is on +X.
       const side = !bat && hand === 'left' ? 1 : -1;
       rec.bodyPivot.position.y = 0.51 + Math.abs(swing) * 0.044 + Math.sin(time * 2.1) * 0.012;
-      rec.bodyPivot.rotation.x = -recoil * 0.40 - flying * 0.76 + rec.pace * 0.10 - strike * 0.24;
-      rec.bodyPivot.rotation.y = side * (windup * (bat ? 1.10 : 0.42) - strike * (bat ? 1.25 : 0.80));
-      rec.bodyPivot.rotation.z = recoil * Math.sin(time * 24) * 0.19 + flying * 0.54 +
-        (dazed ? Math.sin(time * 8) * 0.16 : swing * 0.05);
-      rec.headGroup.rotation.y = dazed ? Math.sin(time * 13) * 0.18 : -swing * 0.083;
+      rec.bodyPivot.rotation.x = hitForward * lean + (rec.pace * 0.10 - strike * 0.24) * (1 - recoil);
+      rec.bodyPivot.rotation.y = side * (windup * (bat ? 1.10 : 0.42) - strike * (bat ? 1.25 : 0.80)) * (1 - recoil);
+      rec.bodyPivot.rotation.z = -hitSide * lean + (dazed ? Math.sin(time * 8) * 0.16 : swing * 0.05);
+      rec.headGroup.rotation.y = dazed ? Math.sin(time * 13) * 0.18 : -swing * 0.083 - hitSide * recoil * 0.18;
       rec.face.material = rec.faces[dazed || hit > 0 || time % 4.2 > 4.04 ? 1 : 0];
       rec.legs.forEach((leg, index) => {
         const legSide = index * 2 - 1;
-        leg.rotation.x = -legSide * swing * 0.50 - rec.airborneBlend * 0.24 + flying * 0.70;
+        leg.rotation.x = -legSide * swing * 0.50 - rec.airborneBlend * 0.24 + hitForward * flying * 0.42;
+        leg.rotation.z = -hitSide * flying * 0.38;
       });
       rec.arms.forEach((arm, index) => {
         const armSide = index === 0 ? -1 : 1;
         const attacking = armSide === side;
+        const attackPitch = attacking ? windup * (bat ? -2.08 : 0.64) - strike * (bat ? 1.15 : 1.75) : -strike * 0.32;
+        const attackYaw = attacking ? side * (windup * (bat ? 1.42 : 0.28) - strike * (bat ? 1.82 : 0.22)) : 0;
+        const attackRoll = attacking ? windup * (bat ? 0.91 : 0.45) : strike * 0.19;
         arm.rotation.set(
-          swing * 0.35 * armSide + (attacking ? windup * (bat ? -2.08 : 0.64) - strike * (bat ? 1.15 : 1.75) : -strike * 0.32),
-          attacking ? side * (windup * (bat ? 1.42 : 0.28) - strike * (bat ? 1.82 : 0.22)) : 0,
-          armSide * (0.25 + recoil * 0.26 + flying * 0.90 +
-            (attacking ? windup * (bat ? 0.91 : 0.45) : strike * 0.19)),
+          (swing * 0.35 * armSide + attackPitch) * (1 - recoil) + hitForward * flying * 0.55,
+          attackYaw * (1 - recoil),
+          armSide * (0.25 + (recoil + flying) * 0.25 + attackRoll * (1 - recoil)) - hitSide * flying * 0.65,
           'YXZ'
         );
         arm.scale.set(1, 1 + (attacking && !bat ? strike * 0.70 : 0), 1);

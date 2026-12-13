@@ -430,6 +430,16 @@ function runSmoke(win) {
               byId(id).value = value;
               byId(id).dispatchEvent(new Event('change', { bubbles: true }));
             };
+            if (byId('settlement-times').hidden || byId('settlement-fold').value !== '3' ||
+                byId('settlement-showdown').value !== '4.5') {
+              return { ok: false, detail: 'incorrect settlement defaults' };
+            }
+            if (classic) {
+              choose('settlement-fold', '2');
+              if (!await waitFor(() => byId('settlement-fold').nextElementSibling.value === '2 秒')) {
+                return { ok: false, detail: 'room did not confirm settlement settings' };
+              }
+            }
             const original = byId('game-resolution').value;
             const originalQuality = byId('game-quality').value;
             choose('game-resolution', '720');
@@ -466,6 +476,32 @@ function runSmoke(win) {
           const coachPanel = document.getElementById('coach-panel');
           const coachOpenOk = !coachPanel || !coachPanel.hidden;
           const oppCount = (document.getElementById('opponents') || {}).children?.length || 0;
+          if (friend && classic) {
+            const fold = byId('btn-fold');
+            const countdown = () => byId('turn-text').textContent.includes('自动发牌');
+            if (!await waitFor(() => countdown() || (!fold.disabled && fold.getClientRects().length))) {
+              return { ok: false, detail: 'missing first action' };
+            }
+            if (!countdown()) fold.click();
+            if (!await waitFor(countdown) || !byId('waiting-cta').hidden) {
+              return { ok: false, detail: 'expected auto-deal countdown without next-hand button' };
+            }
+            const pause = byId('btn-pause-toggle');
+            pause.click();
+            if (!await waitFor(() => !byId('paused-status').hidden)) return { ok: false, detail: 'pause failed' };
+            byId('settlement-reset').click();
+            if (!await waitFor(() => byId('settlement-fold').value === '3')) {
+              return { ok: false, detail: 'settlement defaults not restored' };
+            }
+            await new Promise(r => setTimeout(r, 2200));
+            if (byId('hud-hand-badge').textContent !== '第 1 手') {
+              return { ok: false, detail: 'dealt while paused' };
+            }
+            pause.click();
+            if (!await waitFor(() => byId('hud-hand-badge').textContent === '第 2 手' && hasCards())) {
+              return { ok: false, detail: 'second deal missing after resume' };
+            }
+          }
           const has3d = !!window.HoldLab3D;
           const hasMount = !!document.getElementById('scene3d-mount');
           const text = document.body.innerText;

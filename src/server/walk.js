@@ -21,6 +21,8 @@ const STAMINA_RECOVERY_DELAY = 700;
 const STAMINA_RECOVERY_PER_STEP = 1;
 const GRAVITY = 0.06;
 const JUMP_SPEED = 0.45;
+// Leave headroom under the ceiling when multiple hits redirect a walker in flight.
+const MAX_FLIGHT_Y = 3.1;
 const FULL_TURN = 2 * Math.PI;
 const ATTACK_FACING_DOT = 0.5;
 const BAT_RACKS = [{ x: -9, z: 4 }, { x: 9, z: 4 }];
@@ -100,7 +102,7 @@ class WalkRoom {
         clientUid: user.clientUid, nickname: user.nickname,
         avatar: AVATARS.find(a => a.id === user.avatar)?.id || AVATARS[0].id,
         x: seat.x, y: 0, z: seat.z, yaw: Math.PI, aimYaw: null,
-        hp: 100, punch: 0, hit: 0, stun: 0, cooldown: 0,
+        hp: 100, punch: 0, hit: 0, hitDuration: 0, hitYaw: 0, hitId: 0, cooldown: 0,
         stamina: MAX_STAMINA, recoverAfter: 0, sprintExhausted: false, running: false,
         dx: 0, dz: 0, expires: 0, sprint: false, attack: false, jump: false, pickup: false,
         bat: false, hand: 'right', airborne: false, vy: 0, knockX: 0, knockZ: 0
@@ -138,7 +140,7 @@ class WalkRoom {
   }
 
   near(p) {
-    if (!p || p.stun || p.airborne || p.y > 0) return null;
+    if (!p || p.airborne || p.y > 0) return null;
     // Allow for the chair offset, both collision radii and one blocked sprint step.
     let seat = null, range = 2;
     this.seats.forEach((s, i) => {
@@ -157,7 +159,7 @@ class WalkRoom {
   }
 
   availableBat(p) {
-    if (p.bat || p.stun || p.airborne) return null;
+    if (p.bat || p.airborne) return null;
     let nearest = null;
     let range = 1.8;
     for (const bat of this.bats) {
@@ -211,8 +213,7 @@ class WalkRoom {
     p.sprint = sprint === true;
     p.aimYaw = Number.isFinite(yaw) ? (yaw % FULL_TURN + FULL_TURN) % FULL_TURN : null;
     p.expires = Date.now() + 350;
-    if (p.stun) return;
-    if ((attack === true || punch === true) && !p.cooldown) p.attack = true;
+    if ((attack === true || punch === true) && p.cooldown <= STEP) p.attack = true;
     if (jump === true && !p.airborne) p.jump = true;
     if (pickup === true) p.pickup = true;
   }
@@ -222,11 +223,13 @@ class WalkRoom {
     if (p.stamina < cost) return;
     this.spendStamina(p, cost);
     p.punch = p.bat ? 440 : 200;
-    p.cooldown = p.bat ? 750 : 300;
+    // Only protect the swing through contact. A new click may cancel the recovery.
+    p.cooldown = p.bat ? 250 : 100;
     if (!p.bat) p.hand = p.hand === 'left' ? 'right' : 'left';
     let target, range = p.bat ? 2.5 : 1.85;
     for (const q of this.actors.values()) {
-      if (p === q || q.stun || Math.abs(p.y - q.y) > 0.8) continue;
+      const inFlight = q.airborne && (q.knockX !== 0 || q.knockZ !== 0);
+      if (p === q || (!inFlight && Math.abs(p.y - q.y) > 0.8)) continue;
       const d = distance(p, q);
       if (d < range && this.canStrike(p, q, d)) { target = q; range = d; }
     }
@@ -247,16 +250,18 @@ class WalkRoom {
     // Capture the equipment now. A second hit can disarm this actor during the same tick.
     const swing = { clientUid: p.clientUid, bat: Boolean(p.bat), hit: Boolean(target) };
     if (!target) return swing;
-    const hitYaw = Math.atan2(target.x - p.x, target.z - p.z);
+    const hitYaw = range > 1e-6 ? Math.atan2(target.x - p.x, target.z - p.z) : (p.aimYaw ?? p.yaw);
     if (p.aimYaw === null) p.yaw = hitYaw;
     const hit = p.bat ? 650 : 250;
     if (seatIndex !== null) {
       this.seatHits.set(seatIndex, hit);
       return swing;
     }
-    target.hit = hit;
+    target.hit = target.hitDuration = hit;
+    target.hitYaw = hitYaw;
+    target.hitId++;
+    // Retain the legacy health field for old viewers, without disabling further hits.
     target.hp = Math.max(0, target.hp - (p.bat ? 40 : 20));
-    if (!target.hp) target.stun = 2500;
     target.airborne = true;
     target.vy = Math.max(target.vy, p.bat ? 0.42 : 0.13);
     const x = Math.sin(hitYaw), z = Math.cos(hitYaw);
@@ -300,7 +305,8 @@ class WalkRoom {
     const surface = surfaceHeight(p);
     if (!p.airborne && p.y === surface) return false;
     p.airborne = true;
-    const y = p.y + p.vy;
+    const y = Math.min(p.y + p.vy, MAX_FLIGHT_Y);
+    if (y === MAX_FLIGHT_Y) p.vy = 0;
     p.vy -= GRAVITY;
     if (p.vy <= 0 && y <= surface) {
       p.y = surface;
@@ -343,14 +349,13 @@ class WalkRoom {
         p.sprintExhausted = false;
         dirty = true;
       }
-      for (const field of ['punch', 'hit', 'stun', 'cooldown']) {
+      for (const field of ['punch', 'hit', 'cooldown']) {
         if (p[field]) {
           p[field] = Math.max(0, p[field] - STEP);
           dirty = true;
         }
       }
-      if (!p.stun && !p.hp) p.hp = 100;
-      if (p.pickup && !p.stun) {
+      if (p.pickup) {
         if (p.bat) {
           this.dropBat(p, p.airborne ? { x: 0, y: p.vy, z: 0 } : null);
           dirty = true;
@@ -364,17 +369,19 @@ class WalkRoom {
         }
       }
       p.pickup = false;
-      if (p.jump && !p.stun && !p.airborne) {
+      if (p.jump && !p.airborne) {
         p.airborne = true;
         p.vy = JUMP_SPEED;
       }
       p.jump = false;
-      if (!p.stun && now < p.expires) {
+      if (now < p.expires) {
         if (p.aimYaw !== null && p.yaw !== p.aimYaw) {
           p.yaw = p.aimYaw;
           dirty = true;
         }
-        if (p.dx || p.dz) {
+        // Movement held before the hit must not reverse the launch. Looking and
+        // attacking stay live, and movement resumes on the first grounded step.
+        if ((p.dx || p.dz) && !p.knockX && !p.knockZ) {
           const canSprint = p.sprint && !p.sprintExhausted &&
             p.stamina >= (wasRunning ? SPRINT_COST : SPRINT_RESTART_STAMINA);
           const speed = canSprint ? SPRINT_SPEED : SPEED;
@@ -396,7 +403,7 @@ class WalkRoom {
     }
     const swings = [];
     for (const p of this.actors.values()) {
-      if (p.attack && !p.stun) {
+      if (p.attack) {
         const swing = this.strike(p);
         if (swing) {
           swings.push(swing);
@@ -415,7 +422,8 @@ class WalkRoom {
   send(swings) {
     const players = Array.from(this.actors.values(), p => ({
       clientUid: p.clientUid, nickname: p.nickname, avatar: p.avatar,
-      x: p.x, y: p.y, z: p.z, yaw: p.yaw, hp: p.hp, punch: p.punch, hit: p.hit, stun: p.stun,
+      x: p.x, y: p.y, z: p.z, yaw: p.yaw, hp: p.hp, punch: p.punch, hit: p.hit, stun: 0,
+      hitYaw: p.hitYaw, hitDuration: p.hitDuration, hitId: p.hitId,
       stamina: p.stamina, running: p.running, sprintExhausted: p.sprintExhausted,
       hand: p.bat ? 'right' : p.hand, bat: Boolean(p.bat), airborne: p.airborne
     }));

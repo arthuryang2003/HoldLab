@@ -97,6 +97,27 @@
         <details class="game-settings-section">
           <summary>牌桌选项</summary>
           <div id="game-table-options"></div>
+          <fieldset id="settlement-times" hidden>
+            <legend>结算展示时间</legend>
+            <div class="game-settings-row">
+              <label for="settlement-fold">弃牌收池</label>
+              <div class="game-settings-slider">
+                <input id="settlement-fold" type="range" min="1" max="30" step="0.5">
+                <output for="settlement-fold"></output>
+              </div>
+            </div>
+            <div class="game-settings-row">
+              <label for="settlement-showdown">摊牌</label>
+              <div class="game-settings-slider">
+                <input id="settlement-showdown" type="range" min="1" max="30" step="0.5">
+                <output for="settlement-showdown"></output>
+              </div>
+            </div>
+            <div class="settlement-footer">
+              <span>全桌从下次结算起生效</span>
+              <button type="button" class="btn small ghost" id="settlement-reset">恢复默认</button>
+            </div>
+          </fieldset>
         </details>
       </div>
     </form>

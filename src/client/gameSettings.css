@@ -171,3 +171,23 @@
   min-height: 30px;
   font-size: 12px;
 }
+
+#settlement-times {
+  min-width: 0;
+  margin: 4px 0 12px;
+  padding: 4px 12px 12px;
+  border: 1px solid var(--gold-border);
+  border-radius: var(--radius-md);
+}
+#settlement-times legend { padding-inline: 6px; color: var(--gold-bright); }
+#settlement-times .game-settings-slider { grid-template-columns: minmax(0, 1fr) 7ch; }
+#settlement-times input { width: 100%; min-width: 0; }
+.settlement-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: center;
+  color: var(--hud-muted);
+  font-size: 12px;
+}

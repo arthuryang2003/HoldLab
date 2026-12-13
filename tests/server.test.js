@@ -84,7 +84,7 @@ class Client {
 
 async function setupRoom(t) {
   const { RoomServer } = require('../src/server/roomServer');
-  const room = new RoomServer({ port: 0, host: '127.0.0.1', smallBlind: 10, bigBlind: 20, startingStack: 2000, aiDelayMs: 0, deckFactory: () => fixedDeck() });
+  const room = new RoomServer({ port: 0, host: '127.0.0.1', smallBlind: 10, bigBlind: 20, startingStack: 2000, aiDelayMs: 0, handOverCooldownMs: 100, deckFactory: () => fixedDeck() });
   const info = await room.start();
   const clients = [];
   const connect = async () => {
@@ -111,7 +111,7 @@ async function setupRoom(t) {
 }
 
 async function startHand(host, friend, handId = 1) {
-  host.send({ type: 'start_hand' });
+  if (handId === 1) host.send({ type: 'start_hand' });
   const hv = await host.waitState((v) => v.handId === handId && v.phase === 'preflop', `host hand ${handId}`);
   const fv = await friend.waitState((v) => v.handId === handId && v.phase === 'preflop', `friend hand ${handId}`);
   return { hv, fv };
@@ -377,4 +377,8 @@ test('hand over by fold, then next hand', async (t) => {
   assert.equal(h2.handId, 2);
   assert.equal(f2.handId, 2);
   assert.equal(h2.buttonSeat, 1);
+  assert.equal(h2.seats[0].holeCards.length, 2);
+  assert.equal(h2.seats[1].holeCards, null);
+  assert.equal(f2.seats[0].holeCards, null);
+  assert.equal(f2.seats[1].holeCards.length, 2);
 });

@@ -202,7 +202,7 @@ test('a folded player keeps seeing their hole cards while the hand continues', a
 });
 
 test('both players can independently reveal their hole cards after a fold win', async (t) => {
-  const server = await startRoom(t, { maxSeats: 2 });
+  const server = await startRoom(t, { maxSeats: 2, handOverCooldownMs: 600 });
   const host = await connectHost(server);
   const friend = await connectFriend(server, 'A', 1);
   const observer = await server.connect({ chooseSeat: true });
@@ -258,13 +258,12 @@ test('both players can independently reveal their hole cards after a fold win', 
   }
 
   const restored = await startRoom(t, { snapshot: server.room.exportSnapshot() });
-  const restoredHost = await restored.connect({ clientUid: host.welcome.clientUid });
+  await restored.connect({ clientUid: host.welcome.clientUid });
   await restored.connect({ clientUid: friend.welcome.clientUid });
   const restoredObserver = await restored.connect({ chooseSeat: true });
   assert.equal(restoredObserver.initial.handId, handId);
   assert.deepEqual(restoredObserver.initial.seats.map((seat) => seat.holeCards), [hostCards, friendCards]);
   assert.deepEqual(restoredObserver.initial.seats.map((seat) => seat.shownCards), [true, true]);
-  restoredHost.send(CLIENT_MSG.START_HAND);
   const next = await restoredObserver.state((view) => view.phase === PHASES.PREFLOP);
   assert.notEqual(next.handId, handId);
   assert.deepEqual(next.seats.map((seat) => seat.holeCards), [null, null]);

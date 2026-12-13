@@ -81,7 +81,6 @@ test('SNG locks late seating, deals private cards, and applies a blind increase 
   assert.equal(advanced.seats[1].streetBet, 100);
   action(host, 1, 'fold');
   await host.next('state', (view) => view.phase === 'hand_over');
-  host.send('start_hand');
   const second = await host.next('state', (view) => view.handId === 2);
   assert.equal(second.config.bigBlind, 150);
   assert.equal(second.seats[0].streetBet, 150);
@@ -111,7 +110,6 @@ test('SNG reentry survives pause and reconnect, exhausts its cap, and reopens re
   const reentered = await friend.next('state', (view) => view.sng.rows[1].entriesUsed === 2);
   assert.equal(reentered.seats[1].stack, 1000);
   assert.equal(reentered.sng.pendingMs, null);
-  host.send('start_hand');
   await friend.next('state', (view) => view.handId === 2 && view.actingSeat === 1);
   action(friend, 2, 'raise', 1000);
   await host.next('state', (view) => view.handId === 2 && view.actingSeat === 0);
@@ -206,7 +204,6 @@ test('SNG AI automatically consumes the same entry cap and is restored on regist
   assert.equal(first.sng.rows[1].entriesUsed, 2);
   assert.equal(first.seats[1].stack, 1000);
 
-  host.send('start_hand');
   await host.next('state', (view) => view.handId === 2 && view.actingSeat === 0);
   action(host, 2, 'call');
   const champion = await host.next('state', (view) => view.sng.phase === 'finished');

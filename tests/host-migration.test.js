@@ -81,7 +81,7 @@ function sendAction(client, handId, actionId, actionType, targetStreetBet) {
 }
 
 async function playHand(host, clients, observer, handId) {
-  host.send(CLIENT_MSG.START_HAND);
+  if (handId === 1) host.send(CLIENT_MSG.START_HAND);
   let view = await observer.state((state) => state.handId === handId);
   while (view.phase !== PHASES.HAND_OVER) {
     const seat = view.actingSeat;
@@ -113,7 +113,7 @@ test('moves room authority after hand 1, restores both friends and the AI, then 
   let shutdownCount = 0;
   const shutdown = Promise.withResolvers();
   const old = await startRoom(t, {
-    maxSeats: 4, aiCount: 1, hostRng: () => 0.99, turnTimeLimitSec: 45,
+    maxSeats: 4, aiCount: 1, hostRng: () => 0.99, turnTimeLimitSec: 45, handOverCooldownMs: 600,
     enableP2p: true, p2pPeers: 'tcp://example.test:11010',
     onRoomEmpty: () => { shutdownCount += 1; shutdown.resolve(); }
   });
