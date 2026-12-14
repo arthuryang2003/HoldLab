@@ -1,6 +1,47 @@
 # 德州扑克好友教学桌 · 开发进度
 
-更新于 2026-12-13。项目启动说明见 [README.md](README.md)，产品需求见 [PROJECT.md](PROJECT.md)，技术架构见 [ARCHITECTURE.md](ARCHITECTURE.md)。
+更新于 2026-12-14。项目启动说明见 [README.md](README.md)，产品需求见 [PROJECT.md](PROJECT.md)，技术架构见 [ARCHITECTURE.md](ARCHITECTURE.md)。
+
+## v0.39.6 · 2026-12-14
+
+Windows 本地构建 dist/v0.39.6/HoldLab.exe 与 HoldLab-Setup.exe。217 项测试通过，本机双实例已测，双机实测待做。Chrome SwiftShader 复验 17 个视角的金额尺寸，确认底池 80 只绘制数字 80。打包内容 40 个源文件与工作区一致，相对 v0.39.5 除版本号外仅有站立标签修改。
+
+## v0.39.5 · 2026-12-14
+
+- 本地 Windows 目录 dist/v0.39.5，便携版 HoldLab.exe，安装版 HoldLab-Setup.exe。本次不推送 GitHub。
+- 本机双实例已测。新增按起始盲注缩放及连续十手快速升盲测试，验证封顶、预览和实际扣盲。首次全量运行端口回退测试遇到 EACCES，沙箱外重跑 217 项通过。双机实测待做。
+- Chrome 实测好友房与 AI 练习起始大盲 20、30 对应第 5 和第 9 级上限，核对坐下时 13px 字号，SwiftShader 验证 17 个视角及站立标签尺寸。打包后 40 个源码文件与工作区一致。独立显卡观感、安装向导待验证。
+
+## v0.39.4 · 2026-12-14
+
+- Windows 构建目录 dist/v0.39.4，便携版 HoldLab.exe，安装版 HoldLab-Setup.exe。
+- 本机双实例已测。Node 串行全量 215 项通过。三人 SNG 验证离座当手禁看、重连、下手原地恢复、拒绝过期手号与私牌隔离。双机实测待做。
+- 浏览器测试验证好友房盲注上限、调整起始大盲和增删自定义级别。开发版 SNG 冒烟核对 AI 练习第 2 级为 32 / 64。Chrome SwiftShader 验证 2、6、9 人桌共 17 个视角及 2 至 16 位金额的自适应。独立显卡实机观感和安装流程待验证。
+
+## v0.39.3 · 2026-12-14
+
+- Windows 本地构建 dist/v0.39.3/HoldLab.exe 与 HoldLab-Setup.exe，包内 40 个源文件与工作区一致。
+- 本机双实例已测。215 项测试通过，含双人等待回座、三人暂离免盲、2D/3D 换座、重连及弃牌查看隔离。并发打包时教练耗时检查曾超时，最终串行全量通过，另一次 npm test 也通过。双机实测待做。
+- 浏览器验证换座按钮、弃牌查看和手牌无阴影。Chrome SwiftShader 验证 2、6、9 人桌共 17 个视角的材质、牌影和头顶看牌。独立显卡实机光照和安装向导待验证。
+
+## v0.39.2 · 2026-12-14
+
+- Windows 入口 dist/v0.39.2/HoldLab.exe 和 HoldLab-Setup.exe。npm test 通过 212 项。打包版 win-unpacked 的 sng、walk、friend、classic 四组冒烟均通过，SNG 已加入暂离和回座步骤。
+- 本机双实例已测。2D、3D 三人 WebSocket 验证原位、扣盲、重连、私牌隔离、回座及独立退赛。另测双人离座结算后筹码 1150 与 850，总数保持 2000，回座后第三手收到两张牌。双机实测待做。
+- Chrome SwiftShader 开启阴影检查 2、6、9 人桌共 17 个视角，覆盖牌面绘制顺序、飞牌、弃牌落点和近距离看牌。独立显卡实机画面、安装向导待复验。
+
+## v0.39.1 · 2026-12-14
+
+- Windows 本地构建 dist/v0.39.1/HoldLab.exe 和 HoldLab-Setup.exe。开发版与 win-unpacked 版均通过 walk、friend、sng、classic 冒烟。包内 40 个源码文件与工作区逐一一致。
+- npm test 通过 210 项。本机双实例已测（含三人 WebSocket 房间），覆盖原座返回、重入排队、断线重连与下一手发牌。双机实测待做。
+- Chrome SwiftShader 检查 2、6、9 人桌共 17 个座位的牌面显示层、弃牌落点和看牌透明度。临时浏览器测试确认稍后买入不发送请求、重新买入只发送一次、升盲与预约提示正常。实际显卡和双机画面、安装向导待复验。
+
+## v0.39.0 · 2026-12-14
+
+- v0.38.7 已推送并发布 GitHub Release，两个附件与本地 SHA-256 一致。v0.39.0 为本地 Windows 构建，入口 dist/v0.39.0/HoldLab.exe，安装版 HoldLab-Setup.exe。
+- npm test 通过 208 项。本机双实例已测（WebSocket 客户端），覆盖近距离看牌、越界、过期请求、旁观隔离、按手升盲及封顶。双机实测待做。
+- Chrome 软件渲染验证 2、6、9 人桌共 17 个座位的牌面净空及漫游悬浮信息。模拟赛事状态检查升盲、买入用尽及冠军文案。开发版和打包后的 win-unpacked 客户端四组冒烟均通过（walk、friend、sng、classic），asar 内 40 个源文件逐一匹配。
+- 后续在两台 Windows 设备复验实战看牌、多人碰撞与 SNG 最终动画。安装向导未实装。
 
 ## v0.38.7 · 底池筹码大小
 

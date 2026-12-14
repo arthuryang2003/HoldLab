@@ -94,7 +94,7 @@ function easeOutBack(t) {
 }
 
 // ------------------------------------------------------------------ procedural textures
-function paintFelt(ctx, width, height, pot = DEALER_POT_POS, potYaw = 0) {
+function paintFelt(ctx, width, height) {
   const cx = width / 2;
   const cy = height / 2;
   const grad = ctx.createRadialGradient(cx, cy, 60, cx, cy, width * 0.55);
@@ -121,17 +121,6 @@ function paintFelt(ctx, width, height, pot = DEALER_POT_POS, potYaw = 0) {
     ctx.stroke();
   }
 
-  ctx.save();
-  ctx.translate(cx * (1 + pot.x / TABLE_RX), cy * (1 + pot.z / TABLE_RZ));
-  ctx.rotate(-potYaw);
-  ctx.strokeStyle = '#e6c58f86';
-  const trayHalfWidth = THREE.MathUtils.lerp(114, 78, Math.abs(Math.sin(potYaw)));
-  ctx.strokeRect(-trayHalfWidth, -39, trayHalfWidth * 2, 78);
-  ctx.beginPath();
-  ctx.moveTo(-trayHalfWidth * 0.61, 22);
-  ctx.lineTo(trayHalfWidth * 0.61, 22);
-  ctx.stroke();
-  ctx.restore();
   ctx.fillStyle = 'rgba(255, 240, 200, 0.24)';
   ctx.font = '600 26px Georgia, serif';
   ctx.textAlign = 'center';
@@ -1867,7 +1856,7 @@ function createWalkAvatar(type, assets, isSelf) {
   const { root, bodyPivot } = avatar;
   const { jacket, dark, gold } = assets.animals.get(type);
   avatar.halo.position.set(0, 0.026, 0);
-  avatar.halo.visible = isSelf;
+  avatar.halo.visible = false;
   avatar.haloMat.color.setHex(0x6ae5df);
   for (const part of [...bodyPivot.children]) {
     if (part.name === 'seatedPaw') bodyPivot.remove(part);
@@ -2674,6 +2663,8 @@ function createSceneController() {
   let nearbyChair = null;
   const vacancyLabels = new Map();
   const seatRecords = new Map();
+  let potLabel = null;
+  let peekCards = null;
   const seatAngles = new Map();
   const giftFlights = new Set();
   const giftReactions = new Map();
@@ -2686,6 +2677,7 @@ function createSceneController() {
   const flyingChips = [];
   const retiringBets = new Set();
   const showdownMarks = new Map();
+  const unobstructedCardMaterials = new Map();
   let showdownFrameGeo = null;
   let showdownShadeGeo = null;
   let showdownFrameMat = null;
@@ -2710,10 +2702,25 @@ function createSceneController() {
     const faceMat = code ? getCardFaceMat(code) : cardBackMat;
     const mats = [cardBackMat, faceMat, cardEdgeMat];
     const mesh = new THREE.Mesh(geometry, mats);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
     mesh.rotation.z = faceUp ? 0 : Math.PI;
     return mesh;
+  }
+
+  function setCardVisibilityLayer(mesh, alwaysVisible) {
+    const base = mesh.userData.tableCardMaterials ??= mesh.material;
+    mesh.material = alwaysVisible ? base.map(material => {
+      if (!unobstructedCardMaterials.has(material)) {
+        const visible = material.clone();
+        // Draw the seated cards after the table's effects, at full texture color.
+        visible.transparent = true;
+        visible.blending = THREE.NoBlending;
+        visible.depthTest = false;
+        visible.depthWrite = false;
+        unobstructedCardMaterials.set(material, visible);
+      }
+      return unobstructedCardMaterials.get(material);
+    }) : base;
+    mesh.renderOrder = alwaysVisible ? 4 : 0;
   }
 
   function initChipMaterials() {
@@ -2852,37 +2859,56 @@ function createSceneController() {
     foldingCards.length = 0;
   }
 
+  function dealerMuckPosition(slot, target) {
+    // The discard pile is on the felt just in front of the dealer's card shoe.
+    target.set(slot === 0 ? -0.19 : 0.19, 0.025, 0.48);
+    return deckGroup.localToWorld(target);
+  }
+
   function triggerFoldEffect(seatIndex) {
     if (!initialized) return;
     const rec = seatRecords.get(seatIndex);
     if (!rec || rec.latestSeat?.folded !== false) return;
     window.HoldLabAudio?.playFold?.();
 
-    const sources = [...rec.holeCardsGroup.children];
+    const sources = new Map(rec.holeCardsGroup.children.map((mesh, slot) => [slot, mesh]));
     for (let i = flyingCards.length - 1; i >= 0; i--) {
       const flight = flyingCards[i];
       if (flight.rec !== rec) continue;
-      if (flight.mesh.visible) sources.push(flight.mesh);
+      if (flight.mesh.visible) sources.set(flight.slot, flight.mesh);
       if (activeToss === flight.toss) activeToss = null;
       flyingCards.splice(i, 1);
       fxGroup.remove(flight.mesh);
     }
-    for (const [index, source] of sources.entries()) {
+    const cardSlots = rec.latestSeat.hasCards ? [0, 1] : [...sources.keys()];
+    for (const index of cardSlots) {
+      const source = sources.get(index) ?? createCardMesh(null, true);
       const materials = source.material.map(material => {
         const copy = material.clone();
         copy.transparent = true;
+        copy.blending = THREE.NormalBlending;
+        copy.depthTest = walkingView;
         copy.depthWrite = false;
         return copy;
       });
       const mesh = new THREE.Mesh(source.geometry, materials);
-      source.updateWorldMatrix(true, false);
-      source.matrixWorld.decompose(mesh.position, mesh.quaternion, mesh.scale);
+      mesh.renderOrder = 5;
+      if (sources.has(index)) {
+        source.updateWorldMatrix(true, false);
+        source.matrixWorld.decompose(mesh.position, mesh.quaternion, mesh.scale);
+      } else {
+        // A fast fold may reach the host before the second card's deal animation starts.
+        rec.holeCardsGroup.localToWorld(cardSlot(index, mesh.position));
+        mesh.rotation.y = rec.holeCardsGroup.rotation.y + (index === 0 ? 0.13 : -0.13);
+        mesh.scale.setScalar(0.76);
+      }
       fxGroup.add(mesh);
       foldingCards.push({
         mesh,
         origin: mesh.position.clone(),
         rotation: mesh.rotation.clone(),
-        target: new THREE.Vector3(index === 0 ? -0.19 : 0.19, TABLE_TOP_Y + 0.16, -TABLE_RZ * 0.9),
+        slot: index,
+        target: dealerMuckPosition(index, new THREE.Vector3()),
         spin: index === 0 ? 1 : -1,
         startedAt: clock.elapsedTime
       });
@@ -2899,6 +2925,7 @@ function createSceneController() {
         continue;
       }
       const travel = easeOutCubic(progress);
+      dealerMuckPosition(card.slot, card.target);
       card.mesh.position.copy(card.origin).lerp(card.target, travel);
       const lift = Math.sin(Math.PI * progress);
       card.mesh.position.y += 0.32 * lift;
@@ -2907,8 +2934,11 @@ function createSceneController() {
         card.rotation.y + card.spin * 0.9 * travel,
         card.rotation.z + card.spin * 0.24 * travel
       );
-      const opacity = 1 - clamp01((progress - 0.25) / 0.75);
-      for (const material of card.mesh.material) material.opacity = opacity;
+      const opacity = 1 - clamp01((progress - 0.68) / 0.32);
+      for (const material of card.mesh.material) {
+        material.opacity = opacity;
+        material.depthTest = walkingView;
+      }
     }
   }
 
@@ -2947,6 +2977,7 @@ function createSceneController() {
         activeToss = flight.toss;
       }
       if (elapsed >= 0) {
+        if (Boolean(mesh.renderOrder) !== !walkingView) setCardVisibilityLayer(mesh, !walkingView);
         if (!mesh.visible) {
           origin.copy(dealerObj.root.position);
           if (dealerObj) dealerObj.rightWrist.localToWorld(origin.set(0, 0.04, 0.207));
@@ -3229,7 +3260,8 @@ function createSceneController() {
 
   function seatAngleToCardPos(angle) {
     const pos = seatAngleToPos(angle);
-    pos.multiplyScalar(0.76 / Math.hypot(pos.x / TABLE_RX, pos.z / TABLE_RZ));
+    // Keep the card corners inside the felt even on the shorter axis of the oval.
+    pos.multiplyScalar(0.71 / Math.hypot(pos.x / TABLE_RX, pos.z / TABLE_RZ));
     pos.y = TABLE_TOP_Y + 0.021;
     return pos;
   }
@@ -3251,8 +3283,6 @@ function createSceneController() {
 
   function seatAngleToShowdownPos(angle) {
     const pos = seatAngleToCardPos(angle + 0.03);
-    pos.x *= 0.72 / 0.76;
-    pos.z *= 0.72 / 0.76;
     // Leave space at both ends of the community row for the larger hole cards.
     boardGroup.worldToLocal(pos);
     if (Math.abs(pos.z - BOARD_Z) < BOARD_CARD_DEPTH && Math.abs(pos.x) > BOARD_SPACING * 2) {
@@ -3330,6 +3360,7 @@ function createSceneController() {
     const overlay = placeMesh(mesh, winner ? showdownFrameGeo : showdownShadeGeo,
       winner ? showdownFrameMat : showdownShadeMat, 0, bounds.max.y + 0.004, 0);
     overlay.rotation.x = -Math.PI / 2;
+    overlay.renderOrder = 5;
     overlay.scale.set(width, depth, 1);
     if (winner && boardCard) {
       // The halo follows the tilted card but sits behind its face.
@@ -3365,17 +3396,19 @@ function createSceneController() {
     const seat = rec.latestSeat;
     const count = rec.revealedCards?.length || (!seat.folded && seat.hasCards ? rec.landedCards : 0);
     const cards = Array.from({ length: count }, (_, slot) => rec.revealedCards?.[slot] ?? null);
-    const key = cards.join('|') + ':' + count + ':' + (rec.revealedCards ? rec.angle : 'normal');
+    const key = cards.join('|') + ':' + count + ':' + (rec.revealedCards ? rec.angle : 'normal') + ':' + walkingView;
     if (key === rec.cardKey) return;
     rec.cardKey = key;
     clearSeatHoleCards(rec);
     cards.forEach((code, slot) => {
       const mesh = createCardMesh(code, true);
+      setCardVisibilityLayer(mesh, !walkingView);
       mesh.userData.cardCode = code;
       if (rec.revealedCards) {
         const yaw = rec.holeCardsGroup.rotation.y;
         const offset = slot === 0 ? -0.40 : 0.40;
-        mesh.position.set(offset * Math.cos(yaw), 0.105, offset * Math.sin(yaw));
+        const tiltClearance = Math.sin(BOARD_TILT_RAD) * 0.48 * 1.06;
+        mesh.position.set(offset * Math.cos(yaw), tiltClearance + 0.012, offset * Math.sin(yaw));
         mesh.rotation.set(BOARD_TILT_RAD, -yaw, 0, 'YXZ');
         mesh.scale.setScalar(1.06);
       } else {
@@ -3431,7 +3464,11 @@ function createSceneController() {
     let newCards = 0;
     for (let i = 0; i < cards.length; i++) {
       const code = cards[i];
-      if (boardCardMeshes[i]?.code === code) continue;
+      if (boardCardMeshes[i]?.code === code) {
+        const mesh = boardCardMeshes[i].mesh;
+        if (Boolean(mesh.renderOrder) !== !walkingView) setCardVisibilityLayer(mesh, !walkingView);
+        continue;
+      }
       if (boardCardMeshes[i]) removeBoardCard(boardCardMeshes[i]);
 
       const group = new THREE.Group();
@@ -3439,6 +3476,7 @@ function createSceneController() {
       group.position.set(x, BOARD_Y, BOARD_Z);
       orientBoardCard(group);
       const mesh = createCardMesh(code, false, boardCardGeo);
+      setCardVisibilityLayer(mesh, !walkingView);
       mesh.visible = false;
       group.add(mesh);
       const shadowPlane = placeMesh(boardGroup, boardShadowGeo, boardShadowMat, x, TABLE_TOP_Y + 0.008, BOARD_Z);
@@ -3696,6 +3734,148 @@ function createSceneController() {
     material.dispose();
   }
 
+  function updateFloatingLabel(label, text, accent) {
+    if (label.text === text) return;
+    drawWalkLabel(label, text, accent);
+    label.text = text;
+  }
+
+  function createAmountLabel(isPot = false) {
+    const label = createWalkLabel(scene, 0);
+    const height = isPot ? 0.40 : 0.36;
+    label.sprite.scale.set(height * label.ctx.canvas.width / label.ctx.canvas.height, height, 1);
+    label.sprite.center.y = 0;
+    label.sprite.visible = false;
+    // Use the seated HUD palette for the same amounts in world space.
+    const pot = document.getElementById('pot-display');
+    const style = pot && getComputedStyle(pot);
+    return {
+      ...label,
+      fill: style?.backgroundColor || 'rgba(14, 18, 28, 0.72)',
+      stroke: style?.borderTopColor || 'rgba(244, 211, 128, 0.58)',
+      ink: style?.color || '#fff6dc'
+    };
+  }
+
+  function updateAmountLabel(label, amount, chips) {
+    const { sprite, ctx, material } = label;
+    if (label.amount !== amount) {
+      const { width, height } = ctx.canvas;
+      const text = String(amount);
+      const fontSize = 54;
+      const fontFamily = '"Segoe UI", "Microsoft YaHei", sans-serif';
+      ctx.font = `700 ${fontSize}px ${fontFamily}`;
+      const measured = ctx.measureText(text).width;
+      const maxTextWidth = width - 56;
+      if (measured > maxTextWidth) {
+        ctx.font = `700 ${Math.floor(fontSize * maxTextWidth / measured)}px ${fontFamily}`;
+      }
+      const pillWidth = Math.max(96, Math.min(width - 12, ctx.measureText(text).width + 44));
+      const pillHeight = height - 14;
+      ctx.clearRect(0, 0, width, height);
+      ctx.beginPath();
+      ctx.roundRect((width - pillWidth) / 2, 7, pillWidth, pillHeight, pillHeight / 2);
+      ctx.fillStyle = label.fill;
+      ctx.strokeStyle = label.stroke;
+      ctx.lineWidth = 2.5;
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = label.ink;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, width / 2, height / 2);
+      material.map.needsUpdate = true;
+      label.amount = amount;
+    }
+    const top = chips.children.reduce((max, chip) => Math.max(max, chip.position.y), 0);
+    sprite.position.copy(chips.position);
+    sprite.position.y += top + 0.10;
+  }
+
+  function createPeekTexture(card) {
+    const face = getCardFaceMat(card).map.image;
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 352;
+    const ctx = canvas.getContext('2d');
+    // Feather the card silhouette while keeping all rank and suit marks sharp.
+    ctx.filter = 'blur(7px)';
+    ctx.beginPath();
+    ctx.roundRect(26, 29, 204, 294, 28);
+    ctx.fill();
+    ctx.filter = 'none';
+    ctx.globalCompositeOperation = 'source-in';
+    ctx.drawImage(face, 14, 17, 228, 318);
+    ctx.globalCompositeOperation = 'destination-over';
+    ctx.save();
+    ctx.translate(128, 176);
+    ctx.scale(1, 1.35);
+    const fog = ctx.createRadialGradient(0, 0, 36, 0, 0, 126);
+    fog.addColorStop(0, 'rgba(219, 236, 254, 0.45)');
+    fog.addColorStop(0.78, 'rgba(190, 220, 251, 0.24)');
+    fog.addColorStop(1, 'rgba(190, 220, 251, 0)');
+    ctx.fillStyle = fog;
+    ctx.fillRect(-128, -132, 256, 264);
+    ctx.restore();
+    const map = new THREE.CanvasTexture(canvas);
+    map.colorSpace = THREE.SRGBColorSpace;
+    return map;
+  }
+
+  function setPeekCards(seatIndex, cards) {
+    if (peekCards) {
+      scene.remove(peekCards.group);
+      for (const child of peekCards.group.children) {
+        child.material.map.dispose();
+        child.material.dispose();
+      }
+      peekCards = null;
+    }
+    if (!walkingView || !seatRecords.has(seatIndex) || cards?.length !== 2) return;
+    const group = new THREE.Group();
+    cards.forEach(card => {
+      const map = createPeekTexture(card);
+      const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+        map, depthWrite: false, toneMapped: false, transparent: true, opacity: 0
+      }));
+      sprite.scale.set(0.82, 1.13, 1);
+      group.add(sprite);
+    });
+    scene.add(group);
+    peekCards = { group, seatIndex, right: new THREE.Vector3(), startedAt: clock.elapsedTime };
+  }
+
+  function updateTableLabels(time) {
+    for (const rec of seatRecords.values()) {
+      const occupied = !rec.latestSeat.leftTable;
+      rec.nameLabel.sprite.visible = walkingView && occupied && rec.chair.visible;
+      rec.betLabel.sprite.visible = walkingView && occupied && rec.betPile.shown > 0;
+      if (rec.betLabel.sprite.visible) {
+        updateAmountLabel(rec.betLabel, rec.betPile.shown, rec.betPile.betChipsGroup);
+      }
+    }
+    potLabel.sprite.visible = walkingView && potAmountShown > 0;
+    if (potLabel.sprite.visible) {
+      updateAmountLabel(potLabel, potAmountShown, potGroup);
+    }
+    if (peekCards) {
+      const rec = seatRecords.get(peekCards.seatIndex);
+      if (!walkingView || !rec || rec.latestSeat.leftTable) {
+        setPeekCards(null, null);
+      } else {
+        peekCards.group.position.copy(rec.chair.position);
+        const appear = easeOutCubic(clamp01((time - peekCards.startedAt) / 0.45));
+        peekCards.group.position.y += 3.44 + 0.36 * appear + 0.08 * Math.sin(time * 3);
+        // Put each card in camera space so both faces remain readable as the viewer turns.
+        const right = peekCards.right.setFromMatrixColumn(camera.matrixWorld, 0);
+        peekCards.group.children.forEach((card, index) => {
+          card.position.copy(right).multiplyScalar((index === 0 ? -0.40 : 0.40) * appear);
+          card.material.opacity = appear * 0.94;
+        });
+      }
+    }
+  }
+
   function removeWalker(uid, rec) {
     scene.remove(rec.root);
     if (rec.wind) {
@@ -3812,8 +3992,18 @@ function createSceneController() {
       const ellipseBlend = 1 - THREE.MathUtils.smoothstep(Math.hypot(x / TABLE_OUTER_RX, z / TABLE_OUTER_RZ), 1.25, 1.85);
       const xStretch = THREE.MathUtils.lerp(1, TABLE_OUTER_RX / TABLE_OUTER_RZ, ellipseBlend);
       const zStretch = THREE.MathUtils.lerp(1, TABLE_OUTER_RZ / TABLE_OUTER_RX, ellipseBlend);
-      const dx = x * cos + z * sin * xStretch - position.x;
-      const dz = z * cos - x * sin * zStretch - position.z;
+      let targetX = x * cos + z * sin * xStretch;
+      let targetZ = z * cos - x * sin * zStretch;
+      // The seated projection can squeeze floor-level positions through the rail.
+      if (roomYaw !== 0 && (y ?? 0) < 1.05) {
+        const distance = Math.hypot(targetX / (TABLE_OUTER_RX + 0.45), targetZ / (TABLE_OUTER_RZ + 0.45));
+        if (distance > 0 && distance < 1) {
+          targetX /= distance;
+          targetZ /= distance;
+        }
+      }
+      const dx = targetX - position.x;
+      const dz = targetZ - position.z;
       const spacing = Math.hypot(dx, dz);
       const response = spacing > 3.5 ? 1 : 1 - Math.exp(-dt * 16);
       position.x += dx * response;
@@ -3880,9 +4070,6 @@ function createSceneController() {
       });
       if (rec.batMesh) rec.batMesh.rotation.set(0.46 + strike * 1.30, 0, -side * (0.97 + windup * 0.81));
       rec.shadow.visible = !airborne && Math.abs(position.y - (y || 0)) < 0.12;
-      rec.halo.visible = hit > 0 || (rec.isSelf && rec.shadow.visible);
-      rec.haloMat.opacity = hit > 0 ? recoil : 0.65 + 0.16 * Math.sin(time * 3.4);
-      rec.haloMat.color.setHex(hit > 0 || dazed ? 0xff884a : 0x6ae5df);
       updateRunWind(rec, dx, dz, spacing, dt, running);
     }
 
@@ -4116,7 +4303,7 @@ function createSceneController() {
         item.mesh.rotation.z = 0;
         item.mesh.position.y = 0;
         item.ringMat.opacity = 0;
-        item.shadowPlane.visible = true;
+        item.shadowPlane.visible = walkingView && window.HoldLabSettings?.graphics?.shadows !== false;
       }
     }
     animateShowdownMarks(t);
@@ -4198,6 +4385,7 @@ function createSceneController() {
     }
 
     animateWalk(dt, t, now);
+    updateTableLabels(t);
     renderer.render(scene, camera);
   }
 
@@ -4231,6 +4419,7 @@ function createSceneController() {
       keyLight.shadow.map = null;
       keyLight.shadow.mapSize.set(size, size);
     }
+    keyLight.shadow.radius = size / 448;
     const resources = new Set();
     collectObjectResources(scene, true, resources);
     for (const texture of resources) {
@@ -4269,9 +4458,6 @@ function createSceneController() {
     potGroup.position.set(Math.cos(dealerAngle) * TABLE_RX * 0.76, TABLE_TOP_Y,
       Math.sin(dealerAngle) * Math.abs(DEALER_POT_POS.z));
     potGroup.rotation.y = yaw;
-    const canvas = feltTex.image;
-    paintFelt(canvas.getContext('2d'), canvas.width, canvas.height, potGroup.position, yaw);
-    feltTex.needsUpdate = true;
   }
 
   // ---------------------------------------------------------------- public API
@@ -4305,7 +4491,7 @@ function createSceneController() {
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 0.98;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.shadowMap.enabled = false;
     const gl = renderer.getContext();
     const viewportLimits = gl.getParameter(gl.MAX_VIEWPORT_DIMS);
@@ -4326,10 +4512,11 @@ function createSceneController() {
     camera = new THREE.PerspectiveCamera(54, w / h, 0.1, 180);
     fitCamera(camera, w / h);
 
-    const hemi = new THREE.HemisphereLight(0xfff0df, 0x57404e, 1.3);
+    const hemi = new THREE.HemisphereLight(0xfff0df, 0x57404e, 1.5);
     scene.add(hemi);
-    keyLight = new THREE.DirectionalLight(0xffefd9, 1.58);
-    keyLight.position.set(-4.5, 8.5, 6);
+    // Soft overhead shadows follow the ceiling lights and stay anchored to the room.
+    keyLight = new THREE.DirectionalLight(0xffe5c9, 1.15);
+    keyLight.position.set(0, 11.5, -0.85);
     keyLight.castShadow = true;
     keyLight.shadow.mapSize.set(2048, 2048);
     Object.assign(keyLight.shadow.camera, {
@@ -4337,15 +4524,16 @@ function createSceneController() {
     });
     keyLight.shadow.camera.updateProjectionMatrix();
     keyLight.shadow.normalBias = 0.022;
+    keyLight.shadow.intensity = 0.40;
     scene.add(keyLight);
 
     dealerFill = new THREE.SpotLight(0xffe5cd, 36, 12, 0.56, 0.76, 2);
     dealerFill.position.set(1.6, 3.8, DEALER_POS.z + 4.25);
     dealerFill.target.position.set(0, 1.83, DEALER_POS.z);
     scene.add(dealerFill, dealerFill.target);
-    const blueRim = new THREE.DirectionalLight(0xa6baff, 0.72);
-    blueRim.position.set(3, 4, -8);
-    scene.add(blueRim);
+    const windowFill = new THREE.DirectionalLight(0xb3c8ff, 0.63);
+    windowFill.position.set(0, 3.4, -8);
+    scene.add(windowFill);
 
     // Procedural shared textures & geometries
     feltTex = paintedTexture(1024, Math.round(1024 * TABLE_RZ / TABLE_RX), paintFelt);
@@ -4371,14 +4559,10 @@ function createSceneController() {
     });
     boardShadowGeo = new THREE.PlaneGeometry(BOARD_CARD_WIDTH + 0.26, BOARD_CARD_DEPTH + 0.26);
     boardShadowMat = unlit(0xffffff, {
-      map: createBoardShadowTexture(), transparent: true, opacity: 0.36, depthWrite: false
+      map: createBoardShadowTexture(), transparent: true, opacity: 0.20, depthWrite: false
     });
-    cardEdgeMat = makeMat(0xf7efe2, 0.6);
-    cardBackMat = new THREE.MeshStandardMaterial({
-      map: cardBackTex,
-      roughness: 0.42,
-      metalness: 0.08
-    });
+    cardEdgeMat = unlit(0xf7efe2, { toneMapped: false });
+    cardBackMat = unlit(0xffffff, { map: cardBackTex, toneMapped: false });
     chipGeo = new THREE.CylinderGeometry(0.18, 0.18, 0.048, 20);
     initChipMaterials();
 
@@ -4402,6 +4586,7 @@ function createSceneController() {
     stacksGroup = new THREE.Group();
     potGroup = new THREE.Group();
     potGroup.position.copy(DEALER_POT_POS);
+    potLabel = createAmountLabel(true);
     fxGroup = new THREE.Group();
     scene.add(seatsGroup, cardsGroup, boardGroup, betsGroup, stacksGroup, potGroup, fxGroup);
 
@@ -4480,6 +4665,7 @@ function createSceneController() {
     const modeChanged = classicView !== (view.walkEnabled === false);
     classicView = view.walkEnabled === false;
     walkingView = !classicView && view.viewerSeat == null;
+    if (!walkingView || (prevSnapshot && prevSnapshot.handId !== view.handId)) setPeekCards(null, null);
     if (!walkingView) walkYaw = null;
     if ((!walkingView && followWalkCamera) || (modeChanged && !followWalkCamera)) {
       followWalkCamera = false;
@@ -4584,6 +4770,10 @@ function createSceneController() {
       cardsGroup.remove(rec.holeCardsGroup);
       betsGroup.remove(rec.betPile.betChipsGroup);
       stacksGroup.remove(rec.stackChipsGroup);
+      rec.chair.remove(rec.nameLabel.sprite);
+      scene.remove(rec.betLabel.sprite);
+      disposeWalkLabel(rec.nameLabel);
+      disposeWalkLabel(rec.betLabel);
       for (let i = flyingChips.length - 1; i >= 0; i--) {
         if (flyingChips[i].tag !== rec.betPile) continue;
         fxGroup.remove(flyingChips[i].mesh);
@@ -4645,8 +4835,11 @@ function createSceneController() {
         const stackChipsGroup = new THREE.Group();
         cardsGroup.add(holeCardsGroup);
         stacksGroup.add(stackChipsGroup);
+        const nameLabel = createWalkLabel(chair, 2.96);
+        const betLabel = createAmountLabel();
+        nameLabel.sprite.scale.set(1.48, 0.36, 1);
         rec = {
-          chair, holeCardsGroup, stackChipsGroup, betPile: createBetPile(),
+          chair, holeCardsGroup, stackChipsGroup, nameLabel, betLabel, betPile: createBetPile(),
           stackAmount: 0, payoutPending: 0, leanTimer: 0, celebrateTimer: 0, landedCards: 2
         };
         seatRecords.set(seat.seatIndex, rec);
@@ -4674,6 +4867,7 @@ function createSceneController() {
 
       rec.angle = angle;
       rec.latestSeat = seat;
+      updateFloatingLabel(rec.nameLabel, seat.nickname ?? '', '#e6c88e');
       // Private faces belong to the personal HUD until publicly revealed.
       const showAtShowdown = showdown && !seat.folded && showdownRevealDelay <= 0;
       const showAllIn = view.allInRunout && seat.inHand && !seat.folded && !ending;
@@ -4892,7 +5086,10 @@ function createSceneController() {
     );
     return {
       dealerPot: projectToContainer(potAnchor, size),
+      dealerMuck: projectToContainer(dealerMuckPosition(0, new THREE.Vector3()), size),
       dealerSpeech: projectToContainer(dealerSpeech, size),
+      board: boardCardMeshes.map(item => projectToContainer(item.mesh.getWorldPosition(new THREE.Vector3()), size)),
+      boardCenter: projectToContainer(boardGroup.localToWorld(new THREE.Vector3(0, BOARD_Y, BOARD_Z)), size),
       myEdge: projectToContainer(myEdge, size),
       seats,
       ...size,
@@ -4916,6 +5113,7 @@ function createSceneController() {
     window.removeEventListener('holdlab-graphics-change', applyGraphicsSettings);
 
     if (scene) {
+      setPeekCards(null, null);
       for (const { mesh } of giftFlights) removeGiftMesh(mesh);
       giftFlights.clear();
       for (const avatar of giftReactions.keys()) clearGiftReaction(avatar);
@@ -4930,6 +5128,7 @@ function createSceneController() {
         scene.environment, ...Object.values(dealerFaceTextures).flat(), ...characterAssets.resources
       ]);
       for (const material of cardFaceCache.values()) resources.add(material).add(material.map);
+      for (const material of unobstructedCardMaterials.values()) resources.add(material);
       for (const { mats } of chipMatBank) {
         for (const material of mats) {
           resources.add(material);
@@ -4939,6 +5138,7 @@ function createSceneController() {
       disposeObjects(scene, true, resources);
     }
     cardFaceCache.clear();
+    unobstructedCardMaterials.clear();
     characterAssets = null;
     feltTex = cardBackTex = starTex = dealerBtnTex = dealerFaceTextures = null;
     cardGeo = cardEdgeMat = cardBackMat = chipGeo = chipMatBank = null;
@@ -4963,6 +5163,7 @@ function createSceneController() {
     nearbyChair = null;
     walkYaw = null;
     followWalkCamera = walkingView = false;
+    potLabel = null;
     dealerAngle = DEALER_ANGLE;
     classicView = false;
     roomArt = roomGroup = tableRug = classicRoom = skylineGroup = dealerFill = deckGroup = null;
@@ -4998,6 +5199,7 @@ function createSceneController() {
     init,
     syncView,
     updateWalk,
+    setPeekCards,
     setWalkYaw(yaw) { walkYaw = yaw; },
     triggerFoldEffect,
     setDealer,

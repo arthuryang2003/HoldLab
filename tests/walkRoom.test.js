@@ -223,6 +223,43 @@ test('standing humans keep the room alive and receive host migration', async (t)
   assert.equal(rejoined.welcome.reconnected, true);
 });
 
+test('a folded walker can return to the original chair during the same hand', async (t) => {
+  const { info, join } = await openRoom(t, { walkEnabled: true });
+  const host = await join('HOST', { hostKey: info.hostKey });
+  const guest = await join('GUEST');
+  const third = await join('THIRD');
+  for (const [index, player] of [host, guest, third].entries()) {
+    await player.next(SERVER_MSG.WALK_STATE);
+    player.sendSit(index);
+    await player.next(SERVER_MSG.WELCOME, message => message.seatIndex === index);
+  }
+  host.send(CLIENT_MSG.START_HAND);
+  await host.state(view => view.actingSeat === 0);
+  host.send(CLIENT_MSG.ACTION, { handId: 1, actionType: ACTION_TYPES.CALL });
+  await host.state(view => view.actingSeat === 1 && view.seats[0].totalCommitted === 20);
+  host.send(CLIENT_MSG.STAND_UP);
+  await host.next(SERVER_MSG.WELCOME, message => message.seatIndex === null);
+  await host.next(SERVER_MSG.WALK_STATE, message => message.nearSeat === 0);
+  const visitor = await join('VISITOR');
+  await visitor.next(SERVER_MSG.WALK_STATE);
+  visitor.sendSit(0);
+  await visitor.next(SERVER_MSG.ERROR, message => message.code === ERROR_CODES.SEAT_TAKEN);
+  host.sendSit(0);
+  await host.next(SERVER_MSG.WELCOME, message => message.seatIndex === 0 && message.isHost);
+  const returned = await host.state(view => view.viewerSeat === 0);
+  assert.equal(returned.handId, 1);
+  assert.equal(returned.seats[0].leftTable, false);
+  assert.equal(returned.seats[0].folded, true);
+  assert.equal(returned.seats[0].totalCommitted, 20);
+  assert.equal(returned.legalActions, null);
+  assert.equal(returned.actingSeat, 1);
+  guest.send(CLIENT_MSG.ACTION, { handId: 1, actionType: ACTION_TYPES.FOLD });
+  const next = await host.state(view => view.handId === 2);
+  assert.equal(next.seats[0].inHand, true);
+  assert.equal(next.seats[0].folded, false);
+  assert.equal(next.seats[0].holeCards.length, 2);
+});
+
 test('standing during an all-in runout does not forfeit a showdown payout', async (t) => {
   const { room, info, join } = await openRoom(t, {
     allInRunoutDelayMs: 150,
@@ -335,4 +372,60 @@ test('both connections see the same third-person turn, forward movement, and bac
   const forward = await compare(p => p.x < initial.x);
   input(1, 0);
   await compare(p => p.x > forward.x);
+});
+test('Only a nearby standing viewer receives explicitly requested cards for the current hand', async t => {
+  const { room, info, join } = await openRoom(t, { walkEnabled: true, handOverCooldownMs: 450 });
+  const host = await join('PEEK-HOST', { hostKey: info.hostKey });
+  host.sendSit(0);
+  await host.next(SERVER_MSG.WELCOME, ({ seatIndex }) => seatIndex === 0);
+  const guest = await join('PEEK-GUEST');
+  guest.sendSit(1);
+  await guest.next(SERVER_MSG.WELCOME, ({ seatIndex }) => seatIndex === 1);
+  const third = await join('PEEK-THIRD');
+  third.sendSit(2);
+  await third.next(SERVER_MSG.WELCOME, ({ seatIndex }) => seatIndex === 2);
+  const viewer = await join('PEEK-VIEWER');
+  const observer = await join('PEEK-OBSERVER');
+  const leaked = [];
+  for (const peer of [host, guest, third, observer]) {
+    peer.ws.on('message', raw => {
+      const msg = JSON.parse(raw.toString());
+      if (msg.type === SERVER_MSG.PEEK_CARDS) leaked.push(msg);
+    });
+  }
+
+  host.send(CLIENT_MSG.START_HAND);
+  const myHand = await host.state(view => view.handId === 1 && view.phase === PHASES.PREFLOP);
+  const standingView = await viewer.state(view => view.handId === 1 && view.phase === PHASES.PREFLOP);
+  assert.equal(standingView.seats[0].holeCards, null);
+
+  const request = async handId => {
+    viewer.send(CLIENT_MSG.PEEK_CARDS, { handId, seatIndex: 0 });
+    return viewer.next(SERVER_MSG.PEEK_CARDS);
+  };
+  const actor = [...room.walk.actors.values()].find(item => item.clientUid === 'PEEK-VIEWER');
+  const chair = room.walk.seats[0];
+  Object.assign(actor, { x: chair.x, z: chair.z + 3 });
+  assert.deepEqual(await request(1), { type: SERVER_MSG.PEEK_CARDS, handId: 1, seatIndex: null, cards: null });
+  Object.assign(actor, { x: chair.x, z: chair.z + 1.75 });
+  room.walk.send();
+  const frame = await viewer.next(SERVER_MSG.WALK_STATE, msg => msg.nearPeekSeat === 0);
+  assert.equal(frame.players.every(player => !('holeCards' in player) && !('cards' in player)), true);
+  const cards = await request(1);
+  assert.deepEqual(cards, { type: SERVER_MSG.PEEK_CARDS, handId: 1, seatIndex: 0, cards: myHand.seats[0].holeCards });
+
+  host.send(CLIENT_MSG.ACTION, { handId: 1, actionType: ACTION_TYPES.FOLD });
+  const afterFold = await viewer.state(view => view.actingSeat === 1 && view.seats[0].folded);
+  assert.equal(afterFold.seats[0].holeCards, null);
+  assert.deepEqual(await request(1), cards);
+  guest.send(CLIENT_MSG.ACTION, { handId: 1, actionType: ACTION_TYPES.FOLD });
+  await viewer.state(view => view.phase === PHASES.HAND_OVER);
+  assert.deepEqual(await request(1), cards);
+  await viewer.state(view => view.handId === 2);
+  assert.deepEqual(await request(1), { type: SERVER_MSG.PEEK_CARDS, handId: 2, seatIndex: null, cards: null });
+  for (const peer of [host, guest, third, observer]) {
+    peer.send(CLIENT_MSG.PING, { ts: 42 });
+    await peer.next(SERVER_MSG.PONG, ({ ts }) => ts === 42);
+  }
+  assert.deepEqual(leaked, []);
 });

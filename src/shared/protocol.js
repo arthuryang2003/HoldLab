@@ -71,6 +71,7 @@
     STAND_UP: 'stand_up',
     WALK_INPUT: 'walk_input',
     TAKE_SEAT: 'take_seat',
+    PEEK_CARDS: 'peek_cards',
     LEAVE_ROOM: 'leave_room',
     HOST_HANDOFF_ACK: 'host_handoff_ack',
     PING: 'ping'
@@ -78,6 +79,7 @@
 
   const SERVER_MSG = Object.freeze({
     WALK_STATE: 'walk_state',
+    PEEK_CARDS: 'peek_cards',
     WELCOME: 'welcome',
     STATE: 'state',
     GIFT_EVENT: 'gift_event',
@@ -148,7 +150,9 @@
 
   const schedules = {
     slow: [100,120,150,200,250,300,400,500,600,800],
-    standard: [100,150,200,300,400,500,600,800]
+    standard: [100,150,200,300,400,500,600,800],
+    // Keep whole multiples of the opening blind, including every tenfold milestone.
+    fast: [100,200,300,500]
   };
   const maxBB = 1000000000000;
   function normalizeTournament(config = {}) {
@@ -167,13 +171,15 @@
         if (bb > levels.at(-1).bb && bb % 2 === 0) levels.push({bb,minutes:integer(row.minutes,minutes,60)});
       }
     }
-    return {mode:'sng', sng:{initialBB, entries:integer(s.entries,3,10), minutes, speed, levels}};
+    const perHand = s.perHand === true;
+    const maxLevel = integer(s.maxLevel, null, Number.MAX_SAFE_INTEGER);
+    return {mode:'sng', sng:{initialBB, entries:integer(s.entries,3,10), minutes, speed, levels, perHand, maxLevel}};
   }
 
   // Levels are one-based. Always scale the opening blind, never the live blind.
   function blindLevel(config, level) {
     const s = normalizeTournament({...config,mode:'sng'}).sng;
-    const i = Math.max(0, Math.floor(Number(level) || 1) - 1);
+    const i = Math.min(s.maxLevel ?? Infinity, Math.max(1, Math.floor(Number(level) || 1))) - 1;
     if (s.levels[i]) return s.levels[i];
     const table = schedules[s.speed];
     let bb = s.initialBB;

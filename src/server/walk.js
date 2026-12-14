@@ -4,7 +4,14 @@ const { SEAT_ANGLE_TEMPLATES, SERVER_MSG, AVATARS } = require('../shared/protoco
 
 const STEP = 50;
 const RADIUS = 0.45;
-// Wall panels project into the room. Keep the full head and the selection ring inside.
+const WALKER_DIAMETER = 0.96;
+const WALKER_HEIGHT = 1.8;
+const PEEK_RANGE = 2.2;
+const PUNCH_RANGE = 1.85;
+const BAT_RANGE = 2.5;
+const PUNCH_SWEEP_WIDTH = 0.58;
+const BAT_SWEEP_WIDTH = 1.25;
+// Wall panels project into the room. Keep the body inside.
 const WALL_INSET = 1;
 const TABLE_RX = 5.68;
 const TABLE_RZ = 4.38;
@@ -70,16 +77,28 @@ class WalkRoom {
     ));
   }
 
+  movementBlocked(p, point) {
+    if (this.blocked(point, p.y)) return true;
+    for (const other of this.actors.values()) {
+      if (p === other || Math.abs(p.y - other.y) >= WALKER_HEIGHT) continue;
+      const end = distance(point, other);
+      if (end >= WALKER_DIAMETER) continue;
+      // Permit movement out of an overlap, such as when landing on a walker.
+      if (end <= distance(p, other) + 1e-6) return true;
+    }
+    return false;
+  }
+
   move(p, dx, dz) {
     const x = clamp(p.x + dx, 13 - WALL_INSET), z = clamp(p.z + dz, 12 - WALL_INSET);
-    if (!this.blocked({ x, z }, p.y)) {
+    if (!this.movementBlocked(p, { x, z })) {
       p.x = x;
       p.z = z;
       return;
     }
     // Resolve each axis when the diagonal is blocked so players slide along obstacles.
-    if (!this.blocked({ x, z: p.z }, p.y)) p.x = x;
-    if (!this.blocked({ x: p.x, z }, p.y)) p.z = z;
+    if (!this.movementBlocked(p, { x, z: p.z })) p.x = x;
+    if (!this.movementBlocked(p, { x: p.x, z })) p.z = z;
   }
 
   sync() {
@@ -118,6 +137,16 @@ class WalkRoom {
         p.z *= spawnScale;
         p.yaw = Math.atan2(-p.x, -p.z);
       }
+      if (this.movementBlocked(p, p)) {
+        // A seat exit can coincide with a player standing behind that chair.
+        const fallback = [offset, 0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6, 7, -7, 8, -8]
+          .map(index => ({ x: index * 1.15, z: 8.4 }))
+          .find(point => !this.movementBlocked(p, point));
+        if (fallback) {
+          Object.assign(p, fallback);
+          p.yaw = Math.PI;
+        }
+      }
       this.actors.set(ws, p);
     }
     if (!this.actors.size) {
@@ -144,7 +173,12 @@ class WalkRoom {
     // Allow for the chair offset, both collision radii and one blocked sprint step.
     let seat = null, range = 2;
     this.seats.forEach((s, i) => {
-      if (this.room.players.has(i) || (i === 0 && this.room.hostSeatReserved)) return;
+      const player = this.room.players.get(i);
+      const returning = this.room.canReturnToSeat?.(p.clientUid, i) ??
+        (player?.leftTable && player.clientUid === p.clientUid && this.room.engine?.seats[i]?.leftTable);
+      if (i === 0 && this.room.hostSeatReserved) return;
+      if (!returning && (player || this.room._sngSeatsLocked?.()) &&
+          !this.room.canMoveSngSeat?.(p.clientUid, i)) return;
       const d = distance(s, p);
       if (d <= range) {
         seat = i;
@@ -156,6 +190,30 @@ class WalkRoom {
 
   canSit(ws, i) {
     return Number.isInteger(i) && this.near(this.actors.get(ws)) === i;
+  }
+
+  nearPeekSeat(ws) {
+    const viewer = this.actors.get(ws);
+    if (!viewer || viewer.airborne || viewer.y > 0) return null;
+    const spectator = this.room.spectators.get(ws);
+    if (spectator?.peekBlockedHandId != null && spectator.peekBlockedHandId === this.room.engine?.handId) return null;
+    // An older room snapshot may only have the original seat and current hand.
+    if (spectator?.peekBlockedHandId === undefined && this.room.sng?.state.phase === 'running' &&
+        this.room.engine?.seats[spectator?.lastSeatIndex]?.sittingOut &&
+        this.room.engine.seats[spectator.lastSeatIndex].inHand) return null;
+    let result = null;
+    let closest = PEEK_RANGE;
+    for (const [seatIndex, player] of this.room.players) {
+      const seat = this.seats[seatIndex];
+      const hand = this.room.engine?.seats[seatIndex];
+      if (!seat || player.leftTable || hand?.leftTable || !hand?.inHand ||
+          hand.holeCards?.length !== 2) continue;
+      const range = distance(viewer, seat);
+      if (range > closest || !this.canReach(viewer, { ...seat, y: 0 }, range, this.furniture[seatIndex])) continue;
+      result = seatIndex;
+      closest = range;
+    }
+    return result;
   }
 
   availableBat(p) {
@@ -226,7 +284,7 @@ class WalkRoom {
     // Only protect the swing through contact. A new click may cancel the recovery.
     p.cooldown = p.bat ? 250 : 100;
     if (!p.bat) p.hand = p.hand === 'left' ? 'right' : 'left';
-    let target, range = p.bat ? 2.5 : 1.85;
+    let target, range = p.bat ? BAT_RANGE : PUNCH_RANGE;
     for (const q of this.actors.values()) {
       const inFlight = q.airborne && (q.knockX !== 0 || q.knockZ !== 0);
       if (p === q || (!inFlight && Math.abs(p.y - q.y) > 0.8)) continue;
@@ -277,8 +335,14 @@ class WalkRoom {
 
   canStrike(start, end, d, targetFurniture) {
     if (start.aimYaw !== null) {
-      const forward = (end.x - start.x) * Math.sin(start.aimYaw) + (end.z - start.z) * Math.cos(start.aimYaw);
-      if (forward < d * ATTACK_FACING_DOT) return false;
+      const dx = end.x - start.x;
+      const dz = end.z - start.z;
+      const sin = Math.sin(start.aimYaw);
+      const cos = Math.cos(start.aimYaw);
+      const forward = dx * sin + dz * cos;
+      const lateral = Math.abs(dx * cos - dz * sin);
+      const sweepWidth = start.bat ? BAT_SWEEP_WIDTH : PUNCH_SWEEP_WIDTH;
+      if (forward < d * ATTACK_FACING_DOT || lateral > sweepWidth) return false;
     }
     return this.canReach(start, end, d, targetFurniture);
   }
@@ -305,7 +369,14 @@ class WalkRoom {
     const surface = surfaceHeight(p);
     if (!p.airborne && p.y === surface) return false;
     p.airborne = true;
-    const y = Math.min(p.y + p.vy, MAX_FLIGHT_Y);
+    let y = Math.min(p.y + p.vy, MAX_FLIGHT_Y);
+    if (p.vy < 0) {
+      for (const other of this.actors.values()) {
+        if (p === other || distance(p, other) >= WALKER_DIAMETER) continue;
+        const top = other.y + WALKER_HEIGHT;
+        if (p.y >= top && y < top) y = top;
+      }
+    }
     if (y === MAX_FLIGHT_Y) p.vy = 0;
     p.vy -= GRAVITY;
     if (p.vy <= 0 && y <= surface) {
@@ -434,10 +505,17 @@ class WalkRoom {
     for (const ws of sockets) {
       if (ws.bufferedAmount > 65536) continue;
       const p = this.actors.get(ws);
+      let nearSeat = this.near(p);
+      let nearPeekSeat = this.nearPeekSeat(ws);
+      // E should follow the nearest chair when the two interaction ranges overlap.
+      if (this.room.sng && nearSeat !== null && nearPeekSeat !== null) {
+        if (distance(p, this.seats[nearSeat]) <= distance(p, this.seats[nearPeekSeat])) nearPeekSeat = null;
+        else nearSeat = null;
+      }
       this.room._send(ws, {
         type: SERVER_MSG.WALK_STATE, players, bats, seatHits,
         swings: swings?.length ? swings : undefined,
-        nearSeat: this.near(p), nearBat: Boolean(p && this.canPickUp(p))
+        nearSeat, nearPeekSeat, nearBat: Boolean(p && this.canPickUp(p))
       });
     }
   }

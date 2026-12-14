@@ -2,17 +2,20 @@
 
 const { blindLevel } = require('../shared/protocol');
 
-const REENTRY_MS = 20_000;
-
 class SitAndGo {
   constructor(config, snapshot) {
     this.config = config;
     this.state = snapshot ? structuredClone(snapshot) : {
       phase: 'waiting',
       elapsedMs: 0,
+      dealtHands: 0,
       settledHandId: null,
       rows: []
     };
+    for (const row of this.state.rows) {
+      row.reentryPending ??= row.pendingUntil != null;
+      delete row.pendingUntil;
+    }
     this.resumedAt = null;
   }
 
@@ -33,13 +36,17 @@ class SitAndGo {
     return structuredClone({ ...this.state, elapsedMs: this.elapsed(now) });
   }
 
-  blinds(now) {
+  blinds(now, nextHand = false) {
     const elapsedMs = this.elapsed(now);
+    const { perHand, maxLevel } = this.config.sng;
+    const plannedLevel = perHand
+      ? Math.max(1, (this.state.dealtHands ?? 0) + Number(nextHand))
+      : Infinity;
     let level = 1;
     let current = blindLevel(this.config, level);
     let end = current.minutes * 60_000;
     let next = blindLevel(this.config, level + 1);
-    while (elapsedMs >= end && next && next.bb !== current.bb) {
+    while ((perHand ? level < plannedLevel : elapsedMs >= end) && next.bb !== current.bb) {
       level += 1;
       current = next;
       end += current.minutes * 60_000;
@@ -48,10 +55,16 @@ class SitAndGo {
     return {
       level,
       bb: current.bb,
-      remainingMs: Math.max(0, end - elapsedMs),
-      nextBB: next?.bb !== current.bb ? next?.bb ?? null : null,
+      remainingMs: perHand ? 0 : Math.max(0, end - elapsedMs),
+      nextBB: next.bb !== current.bb ? next.bb : null,
+      perHand,
+      maxLevel,
       elapsedMs
     };
+  }
+
+  handDealt() {
+    this.state.dealtHands = (this.state.dealtHands ?? 0) + 1;
   }
 
   start(players, seats, now) {
@@ -62,7 +75,8 @@ class SitAndGo {
         seatIndex, clientUid, nickname, isAI, avatar, aiDifficulty, aiPersona,
         entriesUsed: 1,
         startStack: 0,
-        pendingUntil: null,
+        reentryPending: false,
+        reentryQueued: false,
         eliminatedHandId: null,
         rank: null
       }));
@@ -70,11 +84,13 @@ class SitAndGo {
   }
 
   row(seatIndex) {
-    return this.state.rows.find((row) => row.seatIndex === seatIndex);
+    return this.state.rows.find(row => row.seatIndex === seatIndex && row.eliminatedHandId === null);
   }
 
   eliminate(row, handId, startStack) {
-    row.pendingUntil = null;
+    row.moveSeat = null;
+    row.reentryPending = false;
+    row.reentryQueued = false;
     row.eliminatedHandId = handId;
     row.startStack = startStack;
   }
@@ -83,7 +99,7 @@ class SitAndGo {
     const remaining = this.state.rows.filter((row) => row.eliminatedHandId === null);
     const eliminated = this.state.rows.filter((row) => row.eliminatedHandId !== null)
       .sort((a, b) => a.eliminatedHandId - b.eliminatedHandId || a.startStack - b.startStack);
-    const rankAsOfHand = Math.min(Infinity, ...remaining.filter((row) => row.pendingUntil !== null)
+    const rankAsOfHand = Math.min(Infinity, ...remaining.filter((row) => row.reentryPending)
       .map((row) => row.bustedHandId));
     for (let index = eliminated.length - 1; index >= 0; index -= 1) {
       const row = eliminated[index];
@@ -92,33 +108,42 @@ class SitAndGo {
         : higher?.eliminatedHandId === row.eliminatedHandId && higher.startStack === row.startStack
           ? higher.rank : this.state.rows.length - index;
     }
-    if (remaining.length <= 1 && remaining.every((row) => row.pendingUntil === null)) {
+    if (remaining.length <= 1 && remaining.every((row) => !row.reentryPending)) {
       if (remaining[0]) remaining[0].rank = 1;
       this.state.phase = 'finished';
       this.setClock(false, now);
     }
   }
 
-  view(player, seats, players, now) {
-    const { level, remainingMs, nextBB, elapsedMs } = this.blinds(now);
+  view(player, seats, players, now, moveSeats, waitingForSeats) {
+    const { level, remainingMs, nextBB, perHand, maxLevel, elapsedMs } = this.blinds(now);
     const { phase } = this.state;
     const rows = phase === 'waiting'
       ? [...players].filter((entry) => !entry.leftTable).sort((a, b) => a.seatIndex - b.seatIndex).map((entry) => ({
         ...entry, entriesUsed: 1, eliminatedHandId: null, rank: null
       })) : this.state.rows;
+    const ownRow = player && rows.find(row => row.clientUid === player.clientUid);
+    const funded = rows.filter(row => row.eliminatedHandId === null && seats[row.seatIndex]?.stack > 0);
     return {
-      phase, level, remainingMs, nextBB, elapsedMs,
-      awaitingReentry: rows.some(row => row.pendingUntil != null),
+      phase, level, remainingMs, nextBB, perHand, maxLevel, elapsedMs, waitingForSeats,
+      awaitingReentry: funded.length < 2 && rows.some(row => row.reentryPending),
       rows: rows.map(({ seatIndex, clientUid, nickname, entriesUsed, eliminatedHandId, rank }) => ({
         nickname, seatIndex, entriesUsed, rank, out: eliminatedHandId !== null,
         stack: eliminatedHandId === null ? seats[seatIndex]?.stack ?? 0 : 0,
         isSelf: Boolean(player?.clientUid && clientUid === player.clientUid)
       })),
-      pendingMs: player?.seatIndex == null || this.row(player.seatIndex)?.pendingUntil == null ? null
-        : Math.max(0, this.row(player.seatIndex).pendingUntil - elapsedMs),
+      pendingMs: null,
+      canWithdraw: phase === 'running' && ownRow?.eliminatedHandId === null,
+      returnSeat: phase === 'running' && player?.seatIndex == null &&
+        ownRow?.eliminatedHandId === null && !ownRow.reentryPending &&
+        (seats[ownRow.seatIndex]?.stack ?? 0) > 0 ? ownRow.seatIndex : null,
+      moveSeat: ownRow?.moveSeat ?? null,
+      moveSeats,
+      canReenter: Boolean(ownRow?.reentryPending && !ownRow.reentryQueued),
+      reentryQueued: Boolean(ownRow?.reentryQueued),
       canSit: phase === 'waiting'
     };
   }
 }
 
-module.exports = { SitAndGo, REENTRY_MS };
+module.exports = { SitAndGo };

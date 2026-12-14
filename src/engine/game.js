@@ -236,6 +236,23 @@ class PokerEngine {
     return true;
   }
 
+  moveSittingOutPlayer(fromSeat, toSeat) {
+    const seat = this.seats[fromSeat];
+    if (this.isHandInProgress() || !seat?.sittingOut || this.seats[toSeat] !== null) return false;
+    this.seats[fromSeat] = null;
+    Object.assign(seat, {
+      seatIndex: toSeat,
+      inHand: false,
+      holeCards: null,
+      shownCards: false,
+      streetBet: 0,
+      totalCommitted: 0,
+      allIn: false
+    });
+    this.seats[toSeat] = seat;
+    return true;
+  }
+
   removePlayer(seatIndex) {
     if (this.isHandInProgress()) throw new Error('手牌进行中，不能移除玩家');
     const player = this.seats[seatIndex];
@@ -250,16 +267,22 @@ class PokerEngine {
     return true;
   }
 
-  leavePlayer(seatIndex, { standing = false, preserveAllIn = standing } = {}) {
+  leavePlayer(seatIndex, { standing = false, preserveAllIn = standing, keepSeat = false } = {}) {
     const p = this.seats[seatIndex];
     if (!p) return { ok: false };
+    if (keepSeat) p.sittingOut = true;
     if (!this.isHandInProgress()) {
+      if (keepSeat) {
+        p.connected = false;
+        p.isHost = false;
+        return { ok: true, removed: false };
+      }
       this.removePlayer(seatIndex);
       this.log(seatIndex, `${p.nickname}${standing ? '已下座' : '离开了房间'}`);
       return { ok: true, removed: true };
     }
 
-    p.leftTable = true;
+    p.leftTable = !keepSeat;
     p.connected = false;
     p.isHost = false;
     // Committed all-in hands and an already revealed runout still settle normally.
@@ -310,7 +333,7 @@ class PokerEngine {
   }
 
   eligibleSeats() {
-    return this.seats.filter((p) => p && (p.stack > 0 || (p.isAI && this.config.mode !== 'sng')))
+    return this.seats.filter(p => p && !p.sittingOut && (p.stack > 0 || (p.isAI && this.config.mode !== 'sng')))
       .map((p) => p.seatIndex);
   }
 
@@ -375,7 +398,7 @@ class PokerEngine {
       p.totalCommitted = 0;
       p.folded = false;
       p.allIn = false;
-      p.inHand = p.stack > 0;
+      p.inHand = p.stack > 0 && !p.sittingOut;
       p.holeCards = null;
       p.shownCards = false;
       p.lastAction = null;
@@ -410,7 +433,8 @@ class PokerEngine {
       dealOrder.push(s);
     }
     for (const seat of dealOrder) {
-      this.seats[seat].holeCards = [this.deck[this.deckPos], this.deck[this.deckPos + 1]];
+      const player = this.seats[seat];
+      player.holeCards = [this.deck[this.deckPos], this.deck[this.deckPos + 1]];
       this.deckPos += 2;
     }
 

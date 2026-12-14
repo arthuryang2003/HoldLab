@@ -1749,13 +1749,6 @@ button.seat-avatar:hover,
   width: clamp(47px, 9cqw, 66px);
   height: clamp(65px, 13cqw, 92px);
   font-size: clamp(22px, 4cqw, 30px);
-  background: #fffcf4;
-  box-shadow: 0 5px 14px rgba(0, 0, 0, 0.35);
-}
-
-.seat-card.me .playing-card.back,
-.fold-muck.is-hero .playing-card.back {
-  background: repeating-linear-gradient(45deg, #512b37 0 4px, #39212d 4px 8px);
 }
 
 .seat-card.me .playing-card:first-child,
@@ -1767,11 +1760,6 @@ button.seat-avatar:hover,
 .fold-muck.is-hero .playing-card + .playing-card {
   margin-left: -8px;
   transform: translateY(-2px) rotate(5deg);
-}
-
-.seat-card.me.folded .cards {
-  filter: saturate(0.72) brightness(0.84);
-  opacity: 0.82;
 }
 
 .fold-effect {
@@ -1855,7 +1843,6 @@ button.seat-avatar:hover,
   border-radius: 9px;
   background: var(--card-paper);
   border: 1.5px solid var(--card-border);
-  box-shadow: 0 4px 10px rgba(24, 14, 38, 0.34);
   display: inline-flex;
   flex-direction: column;
   align-items: center;
@@ -1872,7 +1859,6 @@ button.seat-avatar:hover,
   height: clamp(40px, 12.6cqw, 92px);
   font-size: clamp(12px, 3cqw, 23px);
   border-radius: 10px;
-  box-shadow: 0 6px 16px rgba(18, 10, 32, 0.45);
 }
 
 .opponent-slot .playing-card {
@@ -1886,9 +1872,7 @@ button.seat-avatar:hover,
   width: 39px;
   height: 52px;
   font-size: 15px;
-  background: #fffaf0;
   border-color: #edd098;
-  box-shadow: 0 0 7px rgba(237, 208, 152, 0.38);
 }
 
 .opponent-slot .showdown-head-cards {
@@ -1935,9 +1919,7 @@ button.seat-avatar:hover,
   background:
     repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.14) 0 4px, transparent 4px 8px),
     linear-gradient(145deg, #77354a 0%, #331f2d 100%);
-  box-shadow:
-    inset 0 0 0 2.5px rgba(244, 217, 146, 0.58),
-    0 3px 8px rgba(24, 12, 38, 0.32);
+  box-shadow: inset 0 0 0 2.5px rgba(244, 217, 146, 0.58);
 }
 
 /* ==================== 本手结果与等待开局 ==================== */
@@ -3853,6 +3835,20 @@ button.seat-avatar:hover,
   border-radius: var(--radius-md);
 }
 
+.sng-preview {
+  display: block;
+  margin: 6px 0 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--gold-border);
+  border-radius: var(--radius-md);
+  background: #ffe6a30a;
+  color: var(--gold-bright);
+  font-size: 13px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
 .sng-level-row {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) 4em;
@@ -3936,3 +3932,56 @@ button.seat-avatar:hover,
 #stand-up-modal::backdrop { background: rgba(8, 10, 12, 0.7); }
 
 #stand-up-detail { color: #cec7b9; }
+
+/* 漫游时让牌面和金额随桌面移动，座位管理按需展开。 */
+.webgl-active.is-walking :is(.board, .pot),
+.is-walking:not(.show-walk-seats) .opponents-layer { display: none !important; }
+.walk-hud { width: min(394px, calc(100% - 32px)); }
+.walk-hud-main { flex-wrap: nowrap; margin-bottom: 6px; }
+.walk-hud-main .btn { flex: none; white-space: nowrap; }
+.walk-hud-main strong {
+  min-width: 0;
+  flex: 1;
+  font-size: 13px;
+  text-align: center;
+  text-wrap: balance;
+}
+#walk-seats[aria-expanded="true"] { color: #ffe1a1; border-color: #d9b66f; }
+.sng-notice {
+  position: absolute;
+  top: var(--notice-y, 47%);
+  left: var(--notice-x, 50%);
+  transform: translate(-50%, -50%);
+  z-index: 70;
+  pointer-events: none;
+  text-align: center;
+  padding: 10px 32px;
+  border-block: 1px solid #d6b76d;
+  color: #ffe7b4;
+  background: linear-gradient(90deg, transparent, #111b20f7 14% 86%, transparent);
+  font-size: clamp(16px, 2vw, 26px);
+  animation: sng-arrive .32s ease-out;
+}
+.sng-notice:not(.champion) {
+  width: max-content;
+  max-width: 90%;
+  box-sizing: border-box;
+  border-radius: 8px;
+  background: linear-gradient(105deg, #172327f7, #0e191dfc);
+  box-shadow: 0 6px 24px #0006, inset 0 0 24px #edc67b12;
+}
+.sng-notice small { display: block; color: #edc67b; font-size: 13px; letter-spacing: .15em; }
+.sng-notice.champion {
+  left: 50%;
+  top: 48%;
+  width: 90%;
+  padding: 24px 0;
+  font-size: clamp(23px, 4vw, 54px);
+  text-shadow: 0 2px 14px #ebaa405e;
+  overflow-wrap: anywhere;
+}
+.sng-notice.champion small { font-size: .46em; letter-spacing: .34em; }
+@keyframes sng-arrive {
+  from { opacity: 0; transform: translate(-50%, -35%) scale(.94); }
+}
+@media (prefers-reduced-motion: reduce) { .sng-notice { animation: none; } }

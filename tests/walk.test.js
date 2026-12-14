@@ -76,7 +76,8 @@ test('Two walkers can trade hits without knockdown immunity, and seated players 
 });
 
 test('Sprint drains stamina only while moving, recovers at the wall, and requires releasing Shift after exhaustion', t => {
-  const { walk, a, p, frames } = setup(t);
+  const { walk, a, p, q, frames } = setup(t);
+  q.x = -11;
   const step = (dx, sprint) => {
     walk.input(a, { dx, dz: 0, sprint, yaw: 0 });
     walk.step();
@@ -127,8 +128,9 @@ test('Missed swings still cost stamina and insufficient stamina prevents a swing
 });
 
 test('Space jumps over the rail and supports movement and repeated jumps on the table', t => {
-  const { walk, a, p, frames } = setup(t);
+  const { walk, a, p, q, frames } = setup(t);
   Object.assign(p, { x: 2, z: 4.65 });
+  q.x = -11;
   const step = (dx, dz, jump = false) => {
     walk.input(a, { dx, dz, jump });
     walk.step();
@@ -243,7 +245,8 @@ test('Rack blocks walking through its base, and two unarmed attacks alternate ha
 });
 
 test('Sprint increases normalized speed and expires with the directional input', t => {
-  const { walk, a, p } = setup(t);
+  const { walk, a, p, q } = setup(t);
+  q.x = -11;
   const { x, z } = p;
   walk.input(a, { dx: 200, dz: 200, sprint: true });
   walk.step();
@@ -495,4 +498,62 @@ test('A new punch cancels recovery as soon as contact has passed', t => {
     walk.step();
   }
   assert.equal(p.stamina, 36);
+});
+
+test('Walkers cannot pass through each other by sprinting or knockback', t => {
+  const { walk, p, q, a } = setup(t);
+  Object.assign(p, { x: 7, z: 8 });
+  Object.assign(q, { x: 8.03, z: 8 });
+  walk.input(a, { dx: 1, dz: 0, sprint: true, yaw: Math.PI / 2 });
+  walk.step();
+  assert.equal(p.x, 7);
+  assert.equal(p.running, false);
+  Object.assign(p, { knockX: 0.57, airborne: true, vy: 0.42 });
+  walk.step();
+  assert.equal(p.x, 7);
+  assert.ok(p.y > 0);
+  walk.move(q, 0.22, 0);
+  assert.equal(q.x, 8.25);
+});
+
+test('Peek eligibility stays private, requires two dealt cards and stops at furniture and the table', t => {
+  const { walk, room, frames, a, b, p } = setup(t);
+  const seat = walk.seats[0];
+  const deal = { inHand: true, holeCards: ['AS', 'AD'] };
+  room.players.set(0, {});
+  room.engine = { seats: [deal] };
+  Object.assign(p, { x: seat.x, z: seat.z + 1.75 });
+  walk.send();
+  assert.equal(frames.get(a).nearPeekSeat, 0);
+  assert.equal(frames.get(b).nearPeekSeat, null);
+  assert.equal(frames.get(a).nearSeat, null);
+  assert.ok(!JSON.stringify(frames.get(a)).includes('"AS"'));
+  deal.folded = true;
+  assert.equal(walk.nearPeekSeat(a), 0);
+  deal.holeCards = null;
+  assert.equal(walk.nearPeekSeat(a), null);
+  deal.holeCards = ['AS', 'AD'];
+  deal.folded = false;
+  p.z = seat.z - 1.8;
+  assert.equal(walk.nearPeekSeat(a), null);
+  p.z = seat.z + 1.75;
+  p.airborne = true;
+  assert.equal(walk.nearPeekSeat(a), null);
+  p.airborne = false;
+  deal.leftTable = true;
+  assert.equal(walk.nearPeekSeat(a), null);
+});
+
+test('A punch aimed beside the target misses while a bat can sweep that lane', t => {
+  const { walk, frames, a, p, q } = setup(t);
+  Object.assign(p, { x: 7, z: 8 });
+  Object.assign(q, { x: 7.85, z: 9.2 });
+  walk.input(a, { dx: 0, dz: 0, attack: true, yaw: 0 });
+  walk.step();
+  assert.equal(frames.get(a).swings[0].hit, false);
+  p.cooldown = 0;
+  p.bat = walk.bats[0];
+  walk.input(a, { dx: 0, dz: 0, attack: true, yaw: 0 });
+  walk.step();
+  assert.equal(frames.get(a).swings[0].hit, true);
 });

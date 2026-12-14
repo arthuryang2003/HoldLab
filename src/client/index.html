@@ -21,7 +21,7 @@
       <div class="lobby-identity">
         <span id="lobby-client-uid" title="系统自动分配，用于断线恢复进度；昵称可随时自由修改" aria-describedby="lobby-client-uid-hint">玩家 ID：—</span>
         <span id="lobby-client-uid-hint" hidden>系统自动分配，用于断线恢复进度；昵称可随时自由修改</span>
-        <span id="app-version-pill">v0.38.7</span>
+        <span id="app-version-pill">v0.39.6</span>
         <button type="button" class="btn small ghost" data-game-settings aria-haspopup="dialog">游戏设置</button>
         <button type="button" class="btn small ghost" id="btn-check-update" aria-haspopup="dialog" aria-controls="update-modal">检查更新</button>
       </div>
@@ -150,10 +150,22 @@
             <label>每人买入次数<input id="create-sng-entries" type="number" min="1" max="10" value="3" required></label>
             <label>每级分钟数<input id="create-sng-minutes" type="number" min="1" max="60" value="5" required></label>
           </div>
+          <div class="row">
+            <label>升盲方式<select id="create-sng-clock">
+              <option value="time">按时间</option>
+              <option value="hand">每手升一级（测试）</option>
+            </select></label>
+            <label>升盲上限<select id="create-sng-cap">
+              <option value="none">不限级别</option>
+              <option value="limit">指定最高级别</option>
+            </select></label>
+          </div>
+          <label hidden>最高级别<input id="create-sng-max" type="number" min="1" max="64" value="10" required disabled></label>
+          <output id="create-sng-preview" class="sng-preview" aria-live="polite" hidden></output>
           <label>升盲速度<select id="create-sng-speed">
             <option value="slow">慢速</option>
             <option value="standard" selected>标准</option>
-            <option value="fast">快速</option>
+            <option value="fast">快速（整倍升盲）</option>
             <option value="custom">自定义</option>
           </select></label>
           <fieldset id="create-sng-custom" class="sng-custom" hidden disabled>
@@ -226,7 +238,7 @@
   </dialog>
 
   <!-- ==================== 牌桌界面 ==================== -->
-  <section id="table-screen" class="screen hidden">
+  <section id="table-screen" class="screen hidden sidebar-collapsed">
     <div class="table-main">
       <!-- 顶部工具栏 -->
       <header id="conn-bar" class="conn-bar">
@@ -242,7 +254,6 @@
 
         <span class="spacer"></span>
 
-        <button type="button" class="btn small ghost" id="btn-pause-toggle" hidden>暂停</button>
         <label id="turn-limit-wrap" class="turn-limit-picker" for="turn-limit-select" hidden>
           <span>行动时限</span>
           <select id="turn-limit-select">
@@ -262,12 +273,14 @@
           <select id="my-avatar-select"></select>
         </label>
 
+        <button type="button" class="btn small ghost" id="btn-pause-toggle" hidden>暂停</button>
         <button type="button" class="btn small ghost" data-game-settings aria-haspopup="dialog">游戏设置</button>
         <button type="button" class="btn small ghost" id="btn-audio-toggle" aria-label="静音" aria-pressed="false">
           <span aria-hidden="true">🔊</span><span>音效</span>
         </button>
         <button type="button" class="btn small ghost" id="btn-hand-ranks" aria-haspopup="dialog" aria-controls="hand-ranks-modal">牌力说明</button>
         <button type="button" class="btn small ghost" id="btn-toggle-sidebar" title="展开/收起房间信息与行动记录">牌局面板</button>
+        <button type="button" class="btn small champagne" id="btn-return-seat" hidden>回到原座</button>
         <button type="button" class="btn small ghost" id="btn-stand-up" aria-haspopup="dialog" hidden>离座</button>
         <button type="button" class="btn small ghost" id="btn-leave">返回大厅</button>
         <div id="walk-controls" class="walk-controls" hidden>
@@ -300,6 +313,7 @@
         <div class="phase-line">
           <span id="phase-label" class="phase-pill"></span>
           <span id="turn-text" class="turn-text"></span>
+          <span id="sng-eliminated" class="paused-status" hidden>买入次数已用完</span>
           <span id="paused-status" class="paused-status" role="status" hidden>牌局已暂停</span>
           <div id="turn-countdown" class="turn-countdown" hidden>
             <span class="turn-countdown-label"></span>
@@ -309,6 +323,7 @@
         <div id="board" class="board"></div>
         <div id="pot-display" class="pot" aria-label="已收筹码">0</div>
 
+        <div id="sng-notice" class="sng-notice" role="status" hidden></div>
         <div id="showdown-banner" class="showdown-banner" role="status" aria-label="本手结果" hidden></div>
         <div id="dealer-toast" class="dealer-speech" hidden></div>
         <div id="payout-effects" class="payout-effects" aria-hidden="true"></div>
@@ -320,7 +335,9 @@
           <span id="rebuy-prompt">筹码已用完，请重新买入</span>
           <input id="rebuy-amount" type="number" min="1" step="1" inputmode="numeric" aria-label="重新买入金额" aria-describedby="rebuy-prompt">
           <button type="button" class="btn champagne" id="btn-rebuy">重新买入</button>
-          <button type="button" class="btn small ghost" id="btn-sng-decline" hidden>放弃重入</button>
+          <button type="button" class="btn small ghost" id="btn-sng-later" hidden>稍后买入</button>
+          <button type="button" class="btn small ghost" id="btn-sng-decline" hidden>退出本场</button>
+          <button type="button" class="btn small ghost" id="btn-sng-resume" hidden>重新买入</button>
         </div>
 
         <!-- 底部自己的座位 HUD -->
@@ -328,8 +345,9 @@
 
         <section id="walk-hud" class="walk-hud" aria-label="场内走动" hidden>
           <div class="walk-hud-main">
+            <button type="button" id="walk-seats" class="btn small ghost" aria-expanded="false" aria-controls="opponents">座位</button>
             <strong id="walk-status" role="status">走到空位旁即可入座</strong>
-            <button type="button" class="btn small champagne" id="btn-walk-sit" disabled><kbd>E</kbd> 入座</button>
+            <button type="button" class="btn small champagne" id="btn-walk-sit" disabled><kbd>E</kbd> <span id="walk-interaction">入座</span></button>
           </div>
           <div class="walk-stamina">
             <span>体力</span>
@@ -403,6 +421,7 @@
           <summary>盲注结构</summary>
           <ol id="sng-blind-levels"></ol>
         </details>
+        <button type="button" class="btn small ghost" id="btn-sng-withdraw" aria-haspopup="dialog" hidden>退出本场比赛</button>
       </div>
 
       <div class="panel" id="ledger-panel">

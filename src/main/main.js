@@ -366,7 +366,17 @@ function runSmoke(win) {
               speed.value = 'custom';
               speed.dispatchEvent(new Event('change'));
               byId('btn-ai-sng-add-level').click();
-              byId('ai-sng-levels').lastElementChild.querySelector('.sng-bb').value = '64';
+              byId('ai-sng-cap').value = 'limit';
+              byId('ai-sng-cap').dispatchEvent(new Event('change'));
+              byId('ai-sng-max').value = '2';
+              byId('ai-sng-max').dispatchEvent(new Event('input'));
+              const customBlind = byId('ai-sng-levels').lastElementChild.querySelector('.sng-bb');
+              customBlind.value = '64';
+              customBlind.dispatchEvent(new Event('input', { bubbles: true }));
+              const preview = byId('ai-sng-preview');
+              if (preview.hidden || !preview.textContent.includes('小盲 32 / 大盲 64')) {
+                return { ok: false, detail: 'incorrect final blind preview' };
+              }
               if (byId('create-sng-levels').children.length) return { ok: false, detail: 'shared blind inputs' };
             }
             const count = byId('ai-count');
@@ -506,8 +516,16 @@ function runSmoke(win) {
           const hasMount = !!document.getElementById('scene3d-mount');
           const text = document.body.innerText;
           if (coachPanel && !coachPanel.hidden) coachBtn.click();
-          let stoodUp = tournament || byId('btn-stand-up').hidden;
-          if (!classic) {
+          let stoodUp = byId('btn-stand-up').hidden;
+          if (tournament) {
+            byId('btn-stand-up').click();
+            document.querySelector('#stand-up-modal button[value="stand"]').click();
+            if (!await waitFor(() => !byId('btn-return-seat').hidden && !walking())) {
+              return { ok: false, detail: 'SNG did not retain my seat' };
+            }
+            byId('btn-return-seat').click();
+            stoodUp = await waitFor(() => !byId('btn-stand-up').hidden && byId('btn-return-seat').hidden);
+          } else if (!classic) {
             document.querySelector('#btn-stand-up').click();
             document.querySelector('#stand-up-modal button[value="stand"]').click();
             stoodUp = await waitFor(walking);

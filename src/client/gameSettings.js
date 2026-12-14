@@ -134,7 +134,7 @@
   walkHeading.textContent = '3D 漫游';
   walkControls.prepend(walkHeading);
   const walkHint = document.createElement('p');
-  walkHint.textContent = '右键释放鼠标，左键点击场景恢复漫游。冲刺、挥拳和挥棒会消耗体力，停下后自动恢复。耗尽后松开 Shift，恢复到 15 点即可再次冲刺。';
+  walkHint.textContent = '走近玩家按 E 可看本手底牌，弃牌后也可查看。再按 E 或离开即可收起。SNG 离座当手不能看牌，下一手起可走近查看。右键释放鼠标，左键点击场景恢复漫游。冲刺、挥拳和挥棒会消耗体力，停下后自动恢复。耗尽后松开 Shift，恢复到 15 点即可再次冲刺。';
   walkControls.append(walkHint);
   dialog.querySelector('#game-walk-help').append(walkControls);
   document.getElementById('walk-hud').append(document.getElementById('walk-lock-hint'));
@@ -145,9 +145,7 @@
     'avatar-picker-wrap',
     'dealer-picker-wrap',
     'turn-limit-wrap',
-    'btn-pause-toggle',
     'btn-audio-toggle',
-    'conn-ping',
   ]) roomOptions.append(document.getElementById(id));
 
   const volume = dialog.querySelector('#game-volume');

@@ -482,7 +482,7 @@
 
   function displayVersion(value) {
     const version = typeof value === 'string' ? value.trim() : '';
-    return version ? `v${version.replace(/^v/i, '')}` : 'v0.38.7';
+    return version ? `v${version.replace(/^v/i, '')}` : 'v0.39.6';
   }
 
   function bindUpdateControls() {
@@ -621,6 +621,16 @@
 
   function showScreen(screen) {
     const isTable = screen === 'table';
+    if (!isTable) {
+      el.tableScreen.classList.add('sidebar-collapsed');
+      el.btnToggleSidebar.setAttribute('aria-expanded', 'false');
+      el.sidebar.inert = true;
+      clearPeek();
+      buyInLater = false;
+      resetTournamentNotice();
+      el.stageWrap.classList.remove('show-walk-seats');
+      $('walk-seats').setAttribute('aria-expanded', 'false');
+    }
     if (!isTable) {
       if (el.handRanksModal.open) el.handRanksModal.close();
       closeGiftPicker();
@@ -1026,10 +1036,16 @@
     if (anchors?.webgl !== true) anchors = null;
 
     const stage = stageWrap.getBoundingClientRect();
+    const notice = $('sng-notice');
+    if (!notice.hidden && !notice.classList.contains('champion')) {
+      const center = anchors?.boardCenter;
+      notice.style.setProperty('--notice-x', visibleAnchor(center) ? center.x + 'px' : '50%');
+      notice.style.setProperty('--notice-y', visibleAnchor(center) ? center.y + 'px' : '47%');
+    }
     const edge = 8;
     const phase = stageBounds(el.phaseLabel.parentElement, stage);
     const top = Math.max(edge, (phase?.bottom ?? 0) + edge);
-    const walkBoardHeight = walking && state.view?.board?.length ? 68 : 0;
+    const walkBoardHeight = walking && !webgl && state.view?.board?.length ? 68 : 0;
     el.showdownBanner.style.setProperty('--showdown-top', `${top + (walking ? walkBoardHeight + 32 : 0)}px`);
     const pot = el.pot;
     const dealerPot = anchors?.dealerPot;
@@ -1681,7 +1697,8 @@
       effect.style.top = `${y}px`;
       effect.style.setProperty('--muck-x', `${(stage.width / 2 - x) * 0.45}px`);
       effect.style.setProperty('--muck-y', `${(stage.height * 0.48 - y) * 0.45}px`);
-      if (existingCards || before.hasCards) {
+      // The scene already animates both cards into the dealer's tray.
+      if (!state.scene3dWebgl && (existingCards || before.hasCards)) {
         const muck = createEl('div', isHero ? 'cards fold-muck is-hero' : 'cards fold-muck');
         if (existingCards) {
           for (const card of existingCards.children) muck.appendChild(card.cloneNode(true));
@@ -3065,14 +3082,23 @@
     }, duration);
   }
 
+  let buyInLater = false;
   function renderRebuy(view, seat, betweenHands) {
     const sng = view?.sng;
-    const visible = sng ? Number.isFinite(sng.pendingMs) && sng.pendingMs > 0 : betweenHands && !!seat?.needsRebuy;
+    const available = !!sng?.canReenter && !sng.reentryQueued;
+    if (!available) buyInLater = false;
+    const visible = sng ? available : betweenHands && !!seat?.needsRebuy;
     el.rebuyAmount.hidden = Boolean(sng);
-    $('btn-sng-decline').hidden = !sng;
-    $('btn-sng-decline').disabled = state.pending || !isWsOpen();
-    el.btnRebuy.textContent = sng ? '重入比赛' : '重新买入';
-    if (visible) {
+    el.rebuyPrompt.hidden = el.btnRebuy.hidden = buyInLater;
+    $('btn-sng-resume').hidden = !buyInLater;
+    $('btn-sng-later').hidden = $('btn-sng-decline').hidden = !available || buyInLater;
+    el.btnRebuy.textContent = sng ? '买入参赛' : '重新买入';
+    if (available) {
+      const count = view.config.sng.entries - sng.rows.find(row => row.isSelf).entriesUsed;
+      el.rebuyPrompt.textContent = '剩余 ' + count + ' 次 · 每次 ' + view.config.startingStack + ' 筹码';
+      $('btn-sng-resume').textContent = '重新买入 · 剩 ' + count + ' 次';
+    }
+    if (visible && !sng) {
       const { startingStack, bigBlind } = view.config;
       if (el.rebuyCta.hidden) el.rebuyAmount.value = startingStack;
       el.rebuyAmount.min = bigBlind;
@@ -3093,21 +3119,60 @@
     const sng = view?.sng;
     if (!sng) return;
     const running = sng.phase === 'running';
-    const offset = view.paused ? 0 : performance.now() - state.viewReceivedAt;
-    const remaining = sngClock(sng.remainingMs - (running ? offset : 0));
-    $('sng-remaining').textContent = running && sng.nextBB ? remaining : '—';
+    const offset = view.paused || sng.waitingForSeats ? 0 : performance.now() - state.viewReceivedAt;
+    const remaining = !sng.nextBB ? '已封顶' : sng.perHand ? '每手升盲' : sngClock(sng.remainingMs - (running ? offset : 0));
+    $('sng-remaining').textContent = running ? remaining : '—';
     $('sng-elapsed').textContent = sngClock(sng.elapsedMs + (running ? offset : 0));
     $('hud-sng-badge').textContent = sng.phase === 'waiting' ? 'SNG 待开赛' : sng.phase === 'finished'
       ? `冠军 · ${sng.rows.find((row) => row.rank === 1)?.nickname ?? '—'}`
-      : `SNG 第 ${sng.level} 级${sng.nextBB ? ` · ${remaining}` : ''}`;
-    if (!el.rebuyCta.hidden && Number.isFinite(sng.pendingMs)) {
-      const seconds = Math.max(0, Math.ceil((sng.pendingMs - offset) / 1000));
-      el.rebuyPrompt.textContent = `重入获 ${view.config.startingStack} 筹码 · 剩 ${seconds} 秒`;
-      el.btnRebuy.disabled = $('btn-sng-decline').disabled = view.paused || !seconds || state.pending || !isWsOpen();
+      : `SNG 第 ${sng.level} 级 · ${remaining}`;
+    if (!el.rebuyCta.hidden && sng.canReenter) {
+      el.btnRebuy.disabled = $('btn-sng-decline').disabled = view.paused || state.pending || !isWsOpen();
     }
   }
 
+  let previousTournament = null;
+  let noticeTimer;
+  function usedAllEntries(view) {
+    const row = view?.sng?.rows.find((entry) => entry.isSelf);
+    return row?.out === true && row.entriesUsed >= view.config.sng.entries;
+  }
+
+  function resetTournamentNotice() {
+    previousTournament = null;
+    clearTimeout(noticeTimer);
+    $('sng-notice').hidden = true;
+  }
+
+  function updateTournamentNotice(view) {
+    const sng = view?.sng;
+    const status = $('sng-eliminated');
+    const moving = Number.isInteger(sng?.moveSeat);
+    status.hidden = !usedAllEntries(view) && !sng?.reentryQueued && !moving;
+    status.textContent = moving ? '结算后换到 ' + (sng.moveSeat + 1) + ' 号位' :
+      sng?.reentryQueued ? '已预约买入 · 下一手参赛' : '买入次数已用完';
+    if (!sng || sng.phase === 'waiting') return resetTournamentNotice();
+    const previous = previousTournament;
+    previousTournament = sng;
+    const winner = sng.phase === 'finished' && sng.rows.find((row) => row.rank === 1);
+    const banner = $('sng-notice');
+    if (winner && previous?.phase !== 'finished') {
+      banner.classList.add('champion');
+      banner.replaceChildren(createEl('small', '', 'SNG 冠军'),
+        createEl('strong', '', '恭喜 ' + winner.nickname + ' 获得胜利！'));
+    } else if (sng.phase === 'running' && previous && sng.level > previous.level) {
+      const bb = protocol.blindLevel(view.config, sng.level).bb;
+      banner.classList.remove('champion');
+      banner.replaceChildren(createEl('small', '', '升盲 · 第 ' + sng.level + ' 级'),
+        createEl('strong', '', (bb / 2) + ' / ' + bb + (view.config.bigBlind === bb ? '' : ' · 下一手生效')));
+    } else return;
+    clearTimeout(noticeTimer);
+    banner.hidden = false;
+    noticeTimer = setTimeout(() => { banner.hidden = true; }, winner ? 6500 : 2600);
+  }
+
   function renderSng(view) {
+    updateTournamentNotice(view);
     const sng = view?.sng;
     $('sng-panel').hidden = $('hud-sng-badge').hidden = !sng;
     $('ledger-title').textContent = sng ? '比赛排名' : '买入与盈亏';
@@ -3125,7 +3190,7 @@
       levels.push(current);
     }
     $('sng-blind-levels').replaceChildren(...levels.map(({ bb, minutes }, index) => {
-      const row = createEl('li', '', `${bb / 2} / ${bb} · ${minutes} 分钟`);
+      const row = createEl('li', '', `${bb / 2} / ${bb} · ${sng.perHand ? '每手' : minutes + ' 分钟'}`);
       if (sng.level === index + 1) row.setAttribute('aria-current', 'step');
       return row;
     }));
@@ -3200,7 +3265,7 @@
       : tournament?.phase === 'waiting' ? '开赛并锁定名单' : '开始游戏';
 
     if (automatic && online) {
-      el.turnText.textContent = view.paused ? ''
+      el.turnText.textContent = view.paused || tournament?.waitingForSeats ? ''
         : tournament?.awaitingReentry ? '等待重入决定'
         : !ready ? '等待玩家入座或买入'
         : wait > 0 ? (Math.ceil(wait / 500) / 2) + ' 秒后自动发牌' : '等待发牌';
@@ -3281,7 +3346,8 @@
     if (el.phaseLabel) el.phaseLabel.textContent = derived.phaseLabel;
     const hideTurnText = view?.paused || (isWalking() && view.phase === protocol.PHASES.WAITING);
     el.turnText.textContent = view?.allInRunout ? '全下摊牌 · 逐街发牌' : hideTurnText ? '' : derived.turnText;
-    el.pausedStatus.hidden = view?.paused !== true;
+    el.pausedStatus.hidden = !view?.paused && !view?.sng?.waitingForSeats;
+    el.pausedStatus.textContent = view?.paused ? '牌局已暂停' : '比赛暂停 · 等待玩家回座';
     const settled = view?.phase === protocol.PHASES.HAND_OVER && view.settlement;
     const winners = settled ? logic.describeSettlementWinners(view) : [];
     const winningCardsBySeat = new Map(winners.map(({ seatIndex, bestFive }) => [seatIndex, new Set(bestFive)]));
@@ -3293,9 +3359,16 @@
 
     const choosingSeat = view?.viewerSeat === null && state.conn?.choosingSeat === true && !state.welcome?.walk &&
       view.sng?.canSit !== false;
-    el.btnStandUp.hidden = view?.viewerSeat == null || (!view.sng && !state.welcome?.walk);
-    el.btnStandUp.textContent = view?.sng?.phase === 'running' ? '退赛离座' : '离座';
-    el.btnStandUp.disabled = !isWsOpen() || Boolean(state.hostHandoff);
+    const sng = view?.sng;
+    const canReturn = view?.viewerSeat === null && Number.isInteger(sng?.returnSeat);
+    const unavailable = !isWsOpen() || Boolean(state.hostHandoff);
+    el.btnStandUp.hidden = view?.viewerSeat == null || !!sng?.reentryQueued ||
+      (!state.welcome?.walk && (sng?.phase !== 'running' || sng.canReenter));
+    el.btnStandUp.disabled = unavailable;
+    $('btn-return-seat').hidden = !canReturn || !!state.welcome?.walk;
+    $('btn-return-seat').disabled = unavailable;
+    $('btn-sng-withdraw').hidden = !sng?.canWithdraw;
+    $('btn-sng-withdraw').disabled = unavailable || !!view?.paused || state.pending;
     renderWalkHud();
     if (state.addAiSeatIndex !== null &&
         (!canManageSeats(view) || view.seats[state.addAiSeatIndex] !== null)) closeAddAiModal();
@@ -3359,6 +3432,7 @@
   function renderWalkHud() {
     const walking = isWalking();
     if (!walking) {
+      clearPeek();
       stopWalkingInput();
       walkYaw = null;
     }
@@ -3371,11 +3445,30 @@
     const actor = state.walkFrame?.players?.find((player) => player.clientUid === selfUid);
     const nearSeat = state.walkFrame?.nearSeat;
     const canSit = state.view.sng?.canSit !== false;
-    const seatAvailable = canSit && Number.isInteger(nearSeat) && state.view.seats[nearSeat] === null;
+    // nearSeat is private to this walker and can include their own reserved chair.
+    const reserved = state.view.sng?.returnSeat;
+    const returning = Number.isInteger(nearSeat) && (reserved === nearSeat ||
+      (canSit && state.view.seats[nearSeat]?.leftTable));
+    const moving = state.view.sng?.moveSeats?.includes(nearSeat);
+    const pendingMove = state.view.sng?.moveSeat;
+    const seatAvailable = returning || moving || (canSit && Number.isInteger(nearSeat) && state.view.seats[nearSeat] === null);
+    const peek = peekTarget();
+    if (peekRequest && (peekRequest.seatIndex !== peek || peekRequest.handId !== state.view.handId)) clearPeek();
+    const canPeek = peek !== null;
+    const watching = canPeek && peekRequest?.visible;
+    const exhausted = usedAllEntries(state.view);
     const stunned = actor?.stun > 0;
     const status = !isWsOpen() ? '连接已断开' :
       stunned ? '暂时无法行动' :
-      !canSit ? '比赛名单已锁定，可在场内观战' :
+      canPeek ? state.view.seats[peek].nickname + ' · ' + (watching ? '正在看牌' : '可看牌') :
+      exhausted ? '买入次数已用完 · 观战中' :
+      state.view.sng?.reentryQueued ? '买入已预约 · 下一手参赛' :
+      state.view.sng?.canReenter ? '观战中 · 可随时买入' :
+      returning ? '原座位 · 下一手参赛' :
+      moving ? (nearSeat === pendingMove ? '已选' : '可换到') + ' ' + (nearSeat + 1) + ' 号位 · 结算后入座' :
+      Number.isInteger(pendingMove) ? '已选 ' + (pendingMove + 1) + ' 号位 · 等待结算' :
+      Number.isInteger(reserved) ? '回 ' + (reserved + 1) + ' 号位' + (state.view.sng.moveSeats?.length ? ' 或走近空座换座' : ' · 下一手参赛') :
+      !canSit ? '比赛已开赛 · 观战中' :
       seatAvailable ? (betweenHands(state.view) ? `可入座 · ${nearSeat + 1} 号位` : '可入座 · 下一手开始参赛') :
       !state.view.seats.includes(null) ? '牌桌已满，可在场内观战' : '走到空位旁即可入座';
     if (el.walkStatus.textContent !== status) el.walkStatus.textContent = status;
@@ -3387,7 +3480,10 @@
     if (el.walkEnergyValue.textContent !== energy) el.walkEnergyValue.textContent = energy;
     const batStatus = actor?.bat ? '放下球棒' : state.walkFrame?.nearBat ? '拾取球棒' : '拾放球棒';
     if (el.walkBat.textContent !== batStatus) el.walkBat.textContent = batStatus;
-    el.btnWalkSit.disabled = !isWsOpen() || !seatAvailable || stunned;
+    const action = canPeek ? (watching ? '收起' : '看牌') : returning ? '回座' : moving ? '换座' : '入座';
+    if ($('walk-interaction').textContent !== action) $('walk-interaction').textContent = action;
+    el.btnWalkSit.hidden = (!seatAvailable && !canPeek) || (moving && nearSeat === pendingMove);
+    el.btnWalkSit.disabled = !isWsOpen() || el.btnWalkSit.hidden || stunned;
   }
 
   function canControlWalker() {
@@ -3508,20 +3604,53 @@
     walkYawChanged = false;
   }
 
+  $('walk-seats').addEventListener('click', () => {
+    const expanded = el.stageWrap.classList.toggle('show-walk-seats');
+    $('walk-seats').setAttribute('aria-expanded', String(expanded));
+  });
+
+  let peekRequest = null;
+  function clearPeek() {
+    if (peekRequest) state.scene3d?.setPeekCards?.(null, null);
+    peekRequest = null;
+  }
+
+  function peekTarget() {
+    if (state.view?.seats?.[state.walkFrame?.nearSeat]?.leftTable) return null;
+    const index = state.walkFrame?.nearPeekSeat;
+    const seat = state.view?.seats?.[index];
+    return isWalking() && Number.isInteger(index) && seat?.inHand && !seat.leftTable ? index : null;
+  }
+
   function sitNearby() {
     if (!canControlWalker() || el.btnWalkSit.disabled) return;
+    const seatIndex = peekTarget();
+    if (seatIndex !== null) {
+      if (peekRequest) {
+        clearPeek();
+        renderWalkHud();
+      } else {
+        const handId = state.view.handId;
+        peekRequest = { seatIndex, handId, visible: false };
+        if (!sendWs({ type: protocol.CLIENT_MSG.PEEK_CARDS, seatIndex, handId })) clearPeek();
+      }
+      return;
+    }
     sendWs({ type: protocol.CLIENT_MSG.TAKE_SEAT, seatIndex: state.walkFrame.nearSeat });
   }
 
   function renderEmptySeat(view, seatIndex, choosingSeat) {
-    if (choosingSeat ? !betweenHands(view) || !isWsOpen() : !canManageSeats(view)) return null;
-    const label = choosingSeat ? '+ 入座' : '+';
-    const button = createEl('button', choosingSeat ? 'seat-empty-btn is-seat-pick' : 'seat-empty-btn', label);
+    const moving = !state.welcome?.walk && view.sng?.moveSeats?.includes(seatIndex);
+    const selected = moving && view.sng.moveSeat === seatIndex;
+    if (!moving && (choosingSeat ? !betweenHands(view) || !isWsOpen() : !canManageSeats(view))) return null;
+    const label = moving ? (selected ? '已选' : '换座') : choosingSeat ? '+ 入座' : '+';
+    const button = createEl('button', choosingSeat || moving ? 'seat-empty-btn is-seat-pick' : 'seat-empty-btn', label);
+    button.disabled = !!selected || !isWsOpen();
     button.type = 'button';
-    const action = choosingSeat ? '入座' : '点击添加 AI';
+    const action = moving ? (selected ? '等待结算后入座' : '结算后换到此座位') : choosingSeat ? '入座' : '点击添加 AI';
     button.title = action;
     button.setAttribute('aria-label', `座位 ${seatIndex + 1} ${action}`);
-    if (choosingSeat) {
+    if (choosingSeat || moving) {
       button.addEventListener('click', () => sendWs({ type: protocol.CLIENT_MSG.TAKE_SEAT, seatIndex }));
     } else {
       button.addEventListener('click', () => openAddAiModal(seatIndex));
@@ -3725,7 +3854,7 @@
 
   function submitRebuy() {
     const config = state.view?.config;
-    if (!config || el.rebuyCta.hidden || state.pending || !isWsOpen()) return;
+    if (!config || el.rebuyCta.hidden || el.btnRebuy.hidden || state.pending || !isWsOpen()) return;
     const { bigBlind, startingStack } = config;
     const sng = state.view.sng;
     const amount = sng ? startingStack : el.rebuyAmount.valueAsNumber;
@@ -3983,6 +4112,7 @@
           if (awaitingWelcome && onJoinFailure) stopP2p();
           stopWalkingInput();
           walkYaw = null;
+          clearPeek();
           state.walkFrame = null;
           if (state.view?.viewerSeat !== msg.seatIndex || state.welcome?.roomId !== msg.roomId) {
             state.view = null;
@@ -4021,6 +4151,17 @@
           }
           break;
         }
+        case protocol.SERVER_MSG.PEEK_CARDS:
+          if (!peekRequest || msg.handId !== peekRequest.handId || msg.handId !== state.view?.handId) break;
+          if (peekTarget() !== msg.seatIndex || msg.seatIndex !== peekRequest.seatIndex ||
+              !Array.isArray(msg.cards) || msg.cards.length !== 2) {
+            clearPeek();
+          } else {
+            state.scene3d?.setPeekCards?.(msg.seatIndex, msg.cards);
+            peekRequest.visible = true;
+          }
+          renderWalkHud();
+          break;
         case protocol.SERVER_MSG.WALK_STATE:
           state.walkFrame = msg;
           playWalkAudio(msg);
@@ -4189,16 +4330,47 @@
 
   function bindTournamentForm(prefix, modeSelect, blindInput, addButton) {
     const field = (name) => $(prefix + '-' + name);
+    function previewLimit() {
+      const preview = field('sng-preview');
+      const cap = field('sng-max');
+      preview.hidden = modeSelect.value !== 'sng' || field('sng-cap').value !== 'limit';
+      if (preview.hidden) return;
+      if (!cap.validity.valid || !cap.value) {
+        preview.textContent = '请输入 1–64 之间的整数级别';
+        return;
+      }
+      const blinds = protocol.normalizeBlinds({ bigBlind: blindInput.valueAsNumber });
+      const tournament = readTournament(blinds, true);
+      if (!tournament || !blindInput.value) {
+        preview.textContent = '请检查起始大盲和自定义盲注';
+        return;
+      }
+      const level = cap.valueAsNumber;
+      const { bb } = protocol.blindLevel({ ...tournament, ...blinds }, level);
+      preview.textContent = '第 ' + level + ' 级　小盲 ' + (bb / 2).toLocaleString('zh-CN') +
+        ' / 大盲 ' + bb.toLocaleString('zh-CN');
+    }
+
     function updateSngSetup() {
       const sng = modeSelect.value === 'sng';
       if (prefix === 'ai') el.btnAiStart.textContent = sng ? '开始 AI 锦标赛' : '立即与 AI 开打';
       const custom = field('sng-speed').value === 'custom';
+      const perHand = field('sng-clock').value === 'hand';
+      const limited = field('sng-cap').value === 'limit';
+      const cap = field('sng-max');
+      cap.disabled = cap.parentElement.hidden = !limited;
+      const minutes = field('sng-minutes');
+      minutes.disabled = minutes.parentElement.hidden = perHand;
+      field('sng-levels').querySelectorAll('.sng-minutes').forEach(input => {
+        input.disabled = input.parentElement.hidden = perHand;
+      });
       field('sng').hidden = field('sng').disabled = !sng;
       field('sng-custom').hidden = field('sng-custom').disabled = !custom;
       const levels = field('sng-levels');
       if (sng && custom && !levels.children.length) addSngLevel();
       const firstBB = levels.querySelector('.sng-bb');
       if (firstBB) firstBB.value = protocol.normalizeBlinds({ bigBlind: blindInput.value }).bigBlind;
+      previewLimit();
     }
 
     function addSngLevel() {
@@ -4220,7 +4392,8 @@
       bb.value = index ? previousBB + Math.max(2, Math.ceil(previousBB / 4) * 2)
         : protocol.normalizeBlinds({ bigBlind: blindInput.value }).bigBlind;
       bb.readOnly = index === 0;
-      minutes.value = field('sng-minutes').value;
+      minutes.value = field('sng-minutes').value || '5';
+      minutes.disabled = minutesLabel.hidden = field('sng-clock').value === 'hand';
       blindLabel.append(bb);
       minutesLabel.append(minutes);
       row.append(title, blindLabel, minutesLabel);
@@ -4235,25 +4408,32 @@
             entry.querySelector('.sng-remove-level')?.setAttribute('aria-label', `移除第 ${position + 1} 级`);
           });
           addButton.disabled = false;
+          previewLimit();
         });
         row.append(remove);
       }
       levels.append(row);
       addButton.disabled = levels.children.length >= 64;
+      previewLimit();
     }
 
     modeSelect.addEventListener('change', updateSngSetup);
-    field('sng-speed').addEventListener('change', updateSngSetup);
+    for (const name of ['sng-speed', 'sng-clock', 'sng-cap']) field(name).addEventListener('change', updateSngSetup);
     blindInput.addEventListener('input', updateSngSetup);
+    blindInput.addEventListener('change', updateSngSetup);
+    field('sng-max').addEventListener('input', previewLimit);
+    field('sng-levels').addEventListener('input', previewLimit);
     addButton.addEventListener('click', addSngLevel);
     updateSngSetup();
 
-    return function readTournament(blinds) {
+    function readTournament(blinds, preview = false) {
       const mode = modeSelect.value;
       let sng;
       if (mode === 'sng') {
         const speed = field('sng-speed').value;
         sng = {
+          perHand: field('sng-clock').value === 'hand',
+          maxLevel: field('sng-cap').value === 'limit' ? field('sng-max').valueAsNumber : null,
           entries: field('sng-entries').valueAsNumber,
           minutes: field('sng-minutes').valueAsNumber,
           speed
@@ -4264,14 +4444,16 @@
             bb: index ? row.querySelector('.sng-bb').valueAsNumber : blinds.bigBlind,
             minutes: row.querySelector('.sng-minutes').valueAsNumber
           }));
-          if (sng.levels.some(({ bb }, index) => index && (bb <= sng.levels[index - 1].bb || bb % 2))) {
+          if (sng.levels.some(({ bb }, index) => !Number.isSafeInteger(bb) || bb % 2 || (index && bb <= sng.levels[index - 1].bb))) {
+            if (preview) return null;
             setLobbyError('自定义盲注的大盲须为严格递增的偶数');
             return null;
           }
         }
       }
       return { mode, sng };
-    };
+    }
+    return readTournament;
   }
 
   async function handleCreateSubmit(event) {
@@ -4536,21 +4718,40 @@
   el.aiBlindsHint.after(aiTournament);
   const readAiTournament = bindTournamentForm('ai', $('ai-table-mode'), el.aiBb, $('btn-ai-sng-add-level'));
   const readFriendTournament = bindTournamentForm('create', $('create-mode'), el.createBb, $('btn-sng-add-level'));
+  $('btn-return-seat').addEventListener('click', () => {
+    const seatIndex = state.view?.sng?.returnSeat;
+    if (Number.isInteger(seatIndex) && !$('btn-return-seat').hidden) {
+      sendWs({ type: protocol.CLIENT_MSG.TAKE_SEAT, seatIndex });
+    }
+  });
   el.btnStandUp.addEventListener('click', () => {
     if (el.btnStandUp.disabled || el.standUpModal.open) return;
     const me = state.view.seats[state.view.viewerSeat];
-    const withdrawing = state.view.sng?.phase === 'running';
-    $('stand-up-title').textContent = withdrawing ? '退出这场比赛？' : '离开座位？';
-    el.standUpDetail.textContent = withdrawing ? '退赛后将失去参赛资格，可以继续观战。'
-      : betweenHands(state.view) || !me?.inHand || me.folded
-      ? '离座后可在房间内走动和观战，剩余筹码将保留。'
-      : me.allIn || state.view.allInRunout
-        ? '本手已全下或正在发完公共牌。离座后仍将按本手结果结算。'
-        : '离座将自动弃牌，已投入的筹码留在底池，剩余筹码将保留。';
+    const tournament = state.view.sng?.phase === 'running';
+    el.standUpModal.querySelector('[value="cancel"]').textContent = '取消';
+    el.standUpModal.querySelector('[value="stand"]').textContent = '确认离座';
+    $('stand-up-title').textContent = tournament ? '暂时离座？' : '离开座位？';
+    const inHand = !betweenHands(state.view) && me?.inHand && !me.folded;
+    const consequence = !inHand ? '' : me.allIn || state.view.allInRunout
+      ? '本手仍会正常结算。' : '本手会自动弃牌，已投入的筹码留在底池。';
+    el.standUpDetail.textContent = state.view.sng?.canReenter
+      ? '离座后保留买入机会，可在房间内重新买入并返回原座位。'
+      : consequence + (tournament
+        ? '下一手起不发牌、不扣盲。若在座选手不足两人，比赛将暂停。可回原座或换到空位。'
+        : '保留剩余筹码，可回到原座等下一手。');
     el.standUpModal.returnValue = 'cancel';
     el.standUpModal.showModal();
   });
   el.standUpModal.addEventListener('close', () => {
+    if (el.standUpModal.dataset.action === 'decline') {
+      delete el.standUpModal.dataset.action;
+      if (el.standUpModal.returnValue === 'stand' && (state.view?.sng?.canWithdraw || state.view?.sng?.canReenter) &&
+          !state.pending && !state.view.paused && sendWs({ type: protocol.CLIENT_MSG.SNG_DECLINE })) {
+        state.pending = true;
+        updateSngTimers();
+      }
+      return;
+    }
     if (el.standUpModal.returnValue === 'stand' && !el.btnStandUp.hidden && !el.btnStandUp.disabled) {
       sendWs({ type: protocol.CLIENT_MSG.STAND_UP });
     }
@@ -4655,7 +4856,9 @@
 
   if (el.btnToggleSidebar && el.tableScreen) {
     el.btnToggleSidebar.addEventListener('click', () => {
-      el.tableScreen.classList.toggle('sidebar-collapsed');
+      const collapsed = el.tableScreen.classList.toggle('sidebar-collapsed');
+      el.btnToggleSidebar.setAttribute('aria-expanded', String(!collapsed));
+      el.sidebar.inert = collapsed;
       resize3D();
     });
     el.tableScreen.addEventListener('transitionend', event => {
@@ -4703,14 +4906,24 @@
     sendWs({ type: protocol.CLIENT_MSG.SET_TURN_TIME_LIMIT, turnTimeLimitSec: Number(el.turnLimitSelect.value) });
   });
   el.btnRebuy.addEventListener('click', submitRebuy);
-  $('btn-sng-decline').addEventListener('click', () => {
-    const button = $('btn-sng-decline');
-    if (button.disabled || el.rebuyCta.hidden) return;
-    if (sendWs({ type: protocol.CLIENT_MSG.SNG_DECLINE })) {
-      state.pending = true;
-      updateSngTimers();
-    }
-  });
+  for (const id of ['btn-sng-later', 'btn-sng-resume']) {
+    $(id).addEventListener('click', () => {
+      buyInLater = id === 'btn-sng-later';
+      renderTable();
+    });
+  }
+  $('btn-sng-decline').addEventListener('click', confirmWithdrawal);
+  $('btn-sng-withdraw').addEventListener('click', confirmWithdrawal);
+  function confirmWithdrawal(event) {
+    if (event.currentTarget.disabled || el.standUpModal.open) return;
+    el.standUpModal.dataset.action = 'decline';
+    $('stand-up-title').textContent = '确定退出本场比赛？';
+    el.standUpDetail.textContent = '退赛后将失去本场参赛资格和剩余买入机会。若只想暂时离开，请取消。';
+    el.standUpModal.querySelector('[value="cancel"]').textContent = '取消';
+    el.standUpModal.querySelector('[value="stand"]').textContent = '退出本场';
+    el.standUpModal.returnValue = 'cancel';
+    el.standUpModal.showModal();
+  }
   el.rebuyAmount.addEventListener('keydown', (event) => {
     if (event.key === 'Enter') submitRebuy();
   });

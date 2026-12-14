@@ -86,6 +86,36 @@ test('SNG locks late seating, deals private cards, and applies a blind increase 
   assert.equal(second.seats[0].streetBet, 150);
 });
 
+test('SNG per-hand blind test applies the new blinds on deal and keeps the capped level', async (t) => {
+  const { info } = await openRoom(t, {
+    maxSeats: 2,
+    sng: { perHand: true, maxLevel: 2 }
+  });
+  const host = await client(info, { hostKey: info.hostKey, clientUid: 'host' });
+  const friend = await client(info, { clientUid: 'friend' });
+  host.send('start_hand');
+  const first = await host.next('state', (view) => view.phase === 'preflop');
+  assert.equal(first.sng.level, 1);
+  assert.equal(first.sng.nextBB, 150);
+  assert.equal(first.config.bigBlind, 100);
+  action(host, 1, 'fold');
+  const settlement = await host.next('state', (view) => view.phase === 'hand_over');
+  assert.equal(settlement.sng.level, 1);
+  assert.equal(settlement.config.bigBlind, 100);
+  const second = await host.next('state', (view) => view.handId === 2);
+  const friendSecond = await friend.next('state', (view) => view.handId === 2);
+  assert.equal(second.sng.level, 2);
+  assert.equal(second.sng.nextBB, null);
+  assert.equal(second.config.bigBlind, 150);
+  assert.equal(second.seats[0].streetBet, 150);
+  assert.equal(second.seats[1].holeCards, null);
+  assert.equal(friendSecond.seats[0].holeCards, null);
+  action(friend, 2, 'fold');
+  const third = await host.next('state', (view) => view.handId === 3);
+  assert.equal(third.sng.level, 2);
+  assert.equal(third.config.bigBlind, 150);
+});
+
 test('SNG reentry survives pause and reconnect, exhausts its cap, and reopens registration', async (t) => {
   const { info } = await openRoom(t);
   const host = await client(info, { hostKey: info.hostKey, clientUid: 'host' });
@@ -95,21 +125,21 @@ test('SNG reentry survives pause and reconnect, exhausts its cap, and reopens re
   action(host, 1, 'raise', 1000);
   await friend.next('state', (view) => view.actingSeat === 1);
   action(friend, 1, 'call');
-  const pending = await friend.next('state', (view) => view.sng.pendingMs !== null);
-  assert.ok(pending.sng.pendingMs > 19_000 && pending.sng.pendingMs <= 20_000);
+  const pending = await friend.next('state', (view) => view.sng.canReenter);
+  assert.equal(pending.sng.awaitingReentry, true);
   host.send('set_paused', { paused: true });
   const paused = await friend.next('state', (view) => view.paused);
   friend.socket.close();
   await once(friend.socket, 'close');
   friend = await client(info, { playerToken: friend.welcome.playerToken });
   const restored = await friend.next('state', (view) => view.paused);
-  assert.equal(restored.sng.pendingMs, paused.sng.pendingMs);
+  assert.equal(restored.sng.canReenter, paused.sng.canReenter);
   host.send('set_paused', { paused: false });
   await friend.next('state', (view) => !view.paused);
   friend.send('rebuy', { amount: 999999 });
   const reentered = await friend.next('state', (view) => view.sng.rows[1].entriesUsed === 2);
   assert.equal(reentered.seats[1].stack, 1000);
-  assert.equal(reentered.sng.pendingMs, null);
+  assert.equal(reentered.sng.canReenter, false);
   await friend.next('state', (view) => view.handId === 2 && view.actingSeat === 1);
   action(friend, 2, 'raise', 1000);
   await host.next('state', (view) => view.handId === 2 && view.actingSeat === 0);
@@ -127,6 +157,249 @@ test('SNG reentry survives pause and reconnect, exhausts its cap, and reopens re
   friend.send('take_seat', { seatIndex: 1 });
   await friend.next('welcome', (message) => message.seatIndex === 1);
 });
+
+test('A busted SNG walker can wait through the next deal and queue reentry from the rail', async (t) => {
+  const { room, info } = await openRoom(t, { maxSeats: 3, walkEnabled: true, handOverCooldownMs: 300 });
+  const host = await client(info, { hostKey: info.hostKey, clientUid: 'host' });
+  const second = await client(info, { clientUid: 'second' });
+  let friend = await client(info, { clientUid: 'friend' });
+  for (const [seatIndex, player] of [host, second, friend].entries()) {
+    const frame = await player.next('walk_state', message => message.players.some(row => row.clientUid === player.welcome.clientUid));
+    assert.ok(frame.players.length);
+    const entry = [...room.walk.actors.values()].find(row => row.clientUid === player.welcome.clientUid);
+    Object.assign(entry, room.walk.seats[seatIndex]);
+    player.send('take_seat', { seatIndex });
+    player.welcome = await player.next('welcome', message => message.seatIndex === seatIndex);
+  }
+  host.send('start_hand');
+  await host.next('state', view => view.actingSeat === 0);
+  action(host, 1, 'fold');
+  await second.next('state', view => view.actingSeat === 1);
+  action(second, 1, 'raise', 1000);
+  await friend.next('state', view => view.actingSeat === 2);
+  action(friend, 1, 'call');
+  const eligible = await friend.next('state', view => view.sng.canReenter);
+  assert.equal(eligible.sng.awaitingReentry, false);
+  friend.send('stand_up');
+  await friend.next('welcome', message => message.seatIndex === null);
+  await friend.next('state', view => view.sng.canReenter && view.handId === 2);
+  friend.send('rebuy');
+  const queued = await friend.next('state', view => view.sng.reentryQueued);
+  assert.equal(queued.seats[2].stack, 0);
+  assert.equal(queued.seats[2].inHand, false);
+  assert.equal(queued.seats[2].leftTable, true);
+  assert.equal(room.sng.row(2).bustedHandId, 1);
+  assert.equal(queued.actingSeat, 1);
+  const { playerToken } = friend.welcome;
+  friend.socket.close();
+  await once(friend.socket, 'close');
+  friend = await client(info, { playerToken });
+  assert.equal(friend.welcome.seatIndex, null);
+  assert.equal((await friend.next('state', view => view.handId === 2)).sng.reentryQueued, true);
+  action(second, 2, 'fold');
+  await friend.next('welcome', message => message.seatIndex === 2);
+  const resumed = await friend.next('state', view => view.handId === 3 && view.viewerSeat === 2);
+  assert.equal(resumed.seats[2].inHand, true);
+  assert.equal(resumed.seats[2].holeCards.length, 2);
+  assert.equal(resumed.sng.rows.find(row => row.isSelf).entriesUsed, 2);
+});
+
+for (const walkEnabled of [false, true]) {
+  test(`SNG ${walkEnabled ? '3D' : '2D'} stand-up reserves the original seat without taking blinds`, async (t) => {
+    const { room, info } = await openRoom(t, { maxSeats: 3, walkEnabled });
+    const host = await client(info, { hostKey: info.hostKey, clientUid: 'host' });
+    const second = await client(info, { clientUid: 'second' });
+    let friend = await client(info, { clientUid: 'friend' });
+    if (walkEnabled) {
+      for (const [seatIndex, player] of [host, second, friend].entries()) {
+        await player.next('walk_state');
+        const actor = [...room.walk.actors.values()].find(row => row.clientUid === player.welcome.clientUid);
+        Object.assign(actor, room.walk.seats[seatIndex]);
+        player.send('take_seat', { seatIndex });
+        player.welcome = await player.next('welcome', message => message.seatIndex === seatIndex);
+      }
+    } else {
+      for (const [seatIndex, player] of [host, second, friend].entries()) {
+        if (player.welcome.seatIndex === seatIndex) continue;
+        player.send('take_seat', { seatIndex });
+        player.welcome = await player.next('welcome', message => message.seatIndex === seatIndex);
+      }
+    }
+    host.send('start_hand');
+    await host.next('state', view => view.actingSeat === 0);
+    action(host, 1, 'call');
+    await friend.next('state', view => view.actingSeat === 1);
+    friend.send('stand_up');
+    const stood = await friend.next('welcome', message => message.seatIndex === null);
+    assert.equal(stood.walk, walkEnabled);
+    const reserved = await friend.next('state', view => view.sng.returnSeat === 2);
+    assert.equal(reserved.seats[2].folded, true);
+    assert.equal(reserved.seats[2].holeCards, null);
+    assert.equal(reserved.seats[2].totalCommitted, 100);
+    assert.equal(reserved.seats[2].leftTable, true);
+    assert.equal(reserved.sng.rows.find(row => row.isSelf).out, false);
+    assert.equal(reserved.sng.canWithdraw, true);
+    const peekTarget = 1;
+    const requestPeek = async (handId) => {
+      friend.send('peek_cards', { seatIndex: peekTarget, handId });
+      return friend.next('peek_cards');
+    };
+    const placeNearPeekTarget = () => {
+      const actor = [...room.walk.actors.values()].find(row => row.clientUid === 'friend');
+      const { x, z } = room.walk.seats[peekTarget];
+      const scale = 1 + 1.67 / Math.hypot(x, z);
+      Object.assign(actor, { x: x * scale, z: z * scale });
+    };
+    const leakedPeeks = [];
+    if (walkEnabled) {
+      for (const peer of [host, second]) {
+        peer.socket.on('message', message => {
+          const payload = JSON.parse(message);
+          if (payload.type === 'peek_cards') leakedPeeks.push(payload);
+        });
+      }
+      placeNearPeekTarget();
+      assert.equal((await requestPeek(1)).cards, null);
+      assert.equal(room.exportSnapshot().walkProfiles.find(profile => profile.clientUid === 'friend').peekBlockedHandId, 1);
+    }
+
+    const closed = once(friend.socket, 'close');
+    friend.socket.close();
+    await closed;
+    friend = await client(info, { playerToken: stood.playerToken, clientUid: 'friend' });
+    assert.equal(friend.welcome.seatIndex, null);
+    await friend.next('state', view => view.sng.returnSeat === 2);
+    if (walkEnabled) {
+      placeNearPeekTarget();
+      assert.equal((await requestPeek(1)).cards, null);
+    }
+    action(second, 1, 'fold');
+    const secondHand = await friend.next('state', view => view.handId === 2);
+    assert.equal(secondHand.seats[2].streetBet, 0);
+    assert.equal(secondHand.seats[2].stack, 900);
+    assert.equal(secondHand.seats[2].inHand, false);
+    assert.equal(secondHand.seats[2].holeCards, null);
+    assert.equal(secondHand.actingSeat, 1);
+
+    if (walkEnabled) {
+      await friend.next('walk_state', frame => frame.nearPeekSeat === peekTarget);
+      assert.equal(secondHand.seats[peekTarget].holeCards, null);
+      const ownView = await second.next('state', view => view.handId === 2);
+      assert.equal((await requestPeek(1)).cards, null);
+      assert.deepEqual((await requestPeek(2)).cards, ownView.seats[peekTarget].holeCards);
+      for (const peer of [host, second]) {
+        peer.send('ping', { ts: 42 });
+        await peer.next('pong', message => message.ts === 42);
+      }
+      assert.deepEqual(leakedPeeks, []);
+      const actor = [...room.walk.actors.values()].find(row => row.clientUid === 'friend');
+      Object.assign(actor, room.walk.seats[2]);
+      room.walk.send();
+      await friend.next('walk_state', frame => frame.nearSeat === 2);
+    }
+    friend.send('take_seat', { seatIndex: 2 });
+    friend.welcome = await friend.next('welcome', message => message.seatIndex === 2);
+    const returned = await friend.next('state', view => view.viewerSeat === 2);
+    assert.equal(returned.handId, 2);
+    assert.equal(returned.seats[2].inHand, false);
+    assert.equal(returned.legalActions, null);
+    action(second, 2, 'fold');
+    const next = await friend.next('state', view => view.handId === 3);
+    assert.equal(next.seats[2].folded, false);
+    assert.equal(next.seats[2].holeCards.length, 2);
+    assert.equal(next.sng.rows.find(row => row.isSelf).entriesUsed, 1);
+  });
+}
+
+test('Heads-up SNG freezes new hands and the blind clock until a player returns', async (t) => {
+  const { room, info } = await openRoom(t, { maxSeats: 3, handOverCooldownMs: 30 });
+  const host = await client(info, { hostKey: info.hostKey, clientUid: 'host' });
+  const friend = await client(info, { clientUid: 'friend' });
+  host.send('start_hand');
+  await friend.next('state', view => view.handId === 1 && view.actingSeat === 0);
+  friend.send('stand_up');
+  await friend.next('welcome', message => message.seatIndex === null);
+  const waiting = await friend.next('state', view => view.sng.waitingForSeats);
+  assert.equal(waiting.phase, 'hand_over');
+  assert.equal(waiting.paused, false);
+  assert.equal(waiting.seats[1].stack, 900);
+  const elapsed = room.sng.elapsed(Date.now());
+  await new Promise(resolve => setTimeout(resolve, 90));
+  assert.equal(room.engine.handId, 1);
+  assert.equal(room.sng.elapsed(Date.now()), elapsed);
+
+  host.send('set_paused', { paused: true });
+  await friend.next('state', view => view.paused);
+  friend.send('take_seat', { seatIndex: 2 });
+  const queued = await friend.next('state', view => view.sng.moveSeat === 2);
+  assert.equal(queued.sng.waitingForSeats, true);
+  assert.equal(queued.paused, true);
+  host.send('set_paused', { paused: false });
+  await friend.next('welcome', message => message.seatIndex === 2);
+  const resumed = await friend.next('state', view => view.handId === 2 && view.viewerSeat === 2);
+  assert.equal(resumed.sng.waitingForSeats, false);
+  assert.equal(resumed.seats[2].holeCards.length, 2);
+  assert.equal(resumed.seats[2].stack + resumed.seats[2].totalCommitted, 900);
+});
+
+for (const walkEnabled of [false, true]) {
+  test(`SNG ${walkEnabled ? '3D' : '2D'} reserves a new seat until settlement and restores play there`, async (t) => {
+    const { room, info } = await openRoom(t, { maxSeats: 4, walkEnabled, handOverCooldownMs: 80 });
+    const host = await client(info, { hostKey: info.hostKey, clientUid: 'host' });
+    const second = await client(info, { clientUid: 'second' });
+    let friend = await client(info, { clientUid: 'friend' });
+    for (const [seatIndex, player] of [host, second, friend].entries()) {
+      if (player.welcome.seatIndex === seatIndex) continue;
+      if (walkEnabled) {
+        await player.next('walk_state');
+        const actor = [...room.walk.actors.values()].find(row => row.clientUid === player.welcome.clientUid);
+        Object.assign(actor, room.walk.seats[seatIndex]);
+      }
+      player.send('take_seat', { seatIndex });
+      player.welcome = await player.next('welcome', message => message.seatIndex === seatIndex);
+    }
+    host.send('start_hand');
+    await host.next('state', view => view.actingSeat === 0);
+    action(host, 1, 'call');
+    await friend.next('state', view => view.actingSeat === 1);
+    friend.send('stand_up');
+    const stood = await friend.next('welcome', message => message.seatIndex === null);
+    const reserved = await friend.next('state', view => view.sng.returnSeat === 2);
+    assert.deepEqual(reserved.sng.moveSeats, [3]);
+    if (walkEnabled) {
+      const actor = [...room.walk.actors.values()].find(row => row.clientUid === 'friend');
+      Object.assign(actor, room.walk.seats[3]);
+      assert.equal(room.walk.near(actor), 3);
+    }
+    friend.send('take_seat', { seatIndex: 3 });
+    const queued = await friend.next('state', view => view.sng.moveSeat === 3);
+    assert.equal(queued.viewerSeat, null);
+    assert.equal(queued.seats[3], null);
+    assert.equal(queued.seats[2].totalCommitted, 100);
+    assert.equal(queued.seats[2].folded, true);
+    assert.equal(queued.seats[2].holeCards, null);
+    assert.equal(room.exportSnapshot().sng.rows.find(row => row.clientUid === 'friend').moveSeat, 3);
+
+    const closed = once(friend.socket, 'close');
+    friend.socket.close();
+    await closed;
+    friend = await client(info, { playerToken: stood.playerToken, clientUid: 'friend' });
+    await friend.next('state', view => view.sng.moveSeat === 3);
+    action(second, 1, 'fold');
+    await friend.next('welcome', message => message.seatIndex === 3);
+    const moved = await friend.next('state', view => view.viewerSeat === 3 && view.handId === 2);
+    assert.equal(moved.seats[2], null);
+    assert.equal(moved.seats[3].folded, false);
+    assert.equal(moved.seats[3].holeCards.length, 2);
+    assert.equal(moved.seats[3].stack + moved.seats[3].totalCommitted, 900);
+    assert.equal(moved.sng.moveSeat, null);
+    const ownRow = moved.sng.rows.find(row => row.isSelf);
+    assert.equal(ownRow.seatIndex, 3);
+    assert.equal(ownRow.entriesUsed, 1);
+    const otherView = await host.next('state', view => view.handId === 2);
+    assert.equal(otherView.seats[3].holeCards, null);
+  });
+}
 
 test('SNG settles simultaneous eliminations by starting stack and keeps a departed seat out', async (t) => {
   const { room, info } = await openRoom(t, {
@@ -146,7 +419,7 @@ test('SNG settles simultaneous eliminations by starting stack and keeps a depart
   room.engine.seats[3].stack = 600;
   host.send('start_hand');
   await retiree.next('state', (view) => view.actingSeat === 3);
-  retiree.send('stand_up');
+  retiree.send('sng_decline');
   await retiree.next('welcome', (message) => message.seatIndex === null);
   retiree.send('take_seat', { seatIndex: 3 });
   await retiree.next('error');
@@ -161,7 +434,7 @@ test('SNG settles simultaneous eliminations by starting stack and keeps a depart
   assert.deepEqual(result.seats.map((seat) => seat?.stack ?? null), [2800, null, null, null]);
 });
 
-test('SNG handoff preserves a pending reentry and expiry moves its player to the gallery', async (t) => {
+test('SNG handoff preserves a pending reentry without expiry until its player declines', async (t) => {
   const { room, info } = await openRoom(t, { maxSeats: 3, hostRng: () => 0 });
   const host = await client(info, { hostKey: info.hostKey, clientUid: 'host' });
   const nextHost = await client(info, { clientUid: 'next-host' });
@@ -173,19 +446,20 @@ test('SNG handoff preserves a pending reentry and expiry moves its player to the
   action(nextHost, 1, 'raise', 1000);
   await friend.next('state', (view) => view.actingSeat === 2);
   action(friend, 1, 'call');
-  const pending = await friend.next('state', (view) => view.sng.pendingMs !== null);
+  await friend.next('state', (view) => view.sng.canReenter);
   host.send('leave_room');
   const handoff = await nextHost.next('host_handoff');
   const { room: migrated, info: migratedInfo } = await openRoom(t, { snapshot: handoff.snapshot });
   const newHost = await client(migratedInfo, { playerToken: nextHost.welcome.playerToken });
   const reconnected = await client(migratedInfo, { playerToken: friend.welcome.playerToken });
-  const restored = await reconnected.next('state', (view) => view.sng.pendingMs !== null);
+  const restored = await reconnected.next('state', (view) => view.sng.canReenter);
   assert.equal(newHost.welcome.isHost, true);
   assert.equal(restored.sng.phase, 'running');
   assert.deepEqual(restored.sng.rows.map((row) => row.out), [true, false, false]);
-  assert.ok(Math.abs(pending.sng.pendingMs - restored.sng.pendingMs) < 1000);
   migrated.sng.state.elapsedMs += 20_000;
   migrated._broadcast();
+  assert.equal((await reconnected.next('state')).sng.canReenter, true);
+  reconnected.send('sng_decline');
   await reconnected.next('welcome', (message) => message.seatIndex === null);
   const finished = await newHost.next('state', (view) => view.sng.phase === 'finished');
   assert.equal(finished.sng.rows[1].rank, 1);
@@ -213,4 +487,23 @@ test('SNG AI automatically consumes the same entry cap and is restored on regist
   const restarted = await host.next('state', (view) => view.sng.phase === 'waiting');
   assert.equal(restarted.sng.rows[1].entriesUsed, 1);
   assert.equal(restarted.seats[1].isAI, true);
+});
+
+test('Fast SNG posts the previewed blinds and stops at the chosen fast level', async t => {
+  const { info } = await openRoom(t, {
+    maxSeats: 2, bigBlind: 20, startingStack: 10000,
+    sng: { speed: 'fast', perHand: true, maxLevel: 9 }
+  });
+  const host = await client(info, { hostKey: info.hostKey, clientUid: 'host' });
+  const friend = await client(info, { clientUid: 'friend' });
+  host.send('start_hand');
+  const blinds = [20, 40, 60, 100, 200, 400, 600, 1000, 2000, 2000];
+  for (const [i, bb] of blinds.entries()) {
+    const view = await host.next('state', v => v.handId === i + 1 && v.phase === 'preflop');
+    assert.equal(view.sng.level, Math.min(i + 1, 9));
+    assert.equal(view.sng.nextBB, i < 8 ? blinds[i + 1] : null);
+    assert.equal(view.seats[view.sbSeat].streetBet, bb / 2);
+    assert.equal(view.seats[view.bbSeat].streetBet, bb);
+    if (i + 1 < blinds.length) action(view.actingSeat === 0 ? host : friend, i + 1, 'fold');
+  }
 });
