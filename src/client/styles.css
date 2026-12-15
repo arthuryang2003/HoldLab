@@ -3985,3 +3985,57 @@ button.seat-avatar:hover,
   from { opacity: 0; transform: translate(-50%, -35%) scale(.94); }
 }
 @media (prefers-reduced-motion: reduce) { .sng-notice { animation: none; } }
+
+/* In-room game setup and independent tournament standings. */
+#table-options {
+  width: min(468px, 94vw);
+  max-height: 88vh;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-lg);
+  background: #111925;
+  color: #eef2f7;
+  overflow: auto;
+}
+#table-options::backdrop { background: rgb(3 7 14 / 68%); }
+#table-options .card { height: auto; padding: 22px; gap: 16px; }
+#table-options .modal-head, #table-options .modal-actions {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+}
+#table-options .modal-actions { justify-content: flex-end; }
+#table-options h2, #table-options h3 { margin: 0; font-size: 17px; }
+#new-game-options, #active-game-options, .end-game-section, #end-game-confirm {
+  display: grid; gap: 12px; min-width: 0; margin: 0; padding: 0; border: none;
+}
+#table-options .end-game-section { padding-top: 16px; border-top: 1px solid #ffffff24; }
+#table-options .hint { margin: 0; line-height: 1.6; }
+#confirm-end { background: #9d403d; color: white; }
+#options-error, #end-game-confirm strong { color: #ffa99b; font-size: 13px; }
+#floating-ranks {
+  position: absolute; z-index: 17; top: 12px; left: 12px;
+  width: clamp(215px, 21cqw, 288px);
+  border: 1px solid #f1d9a740; border-radius: 12px; overflow: hidden;
+  background: rgb(12 19 31 / 86%); backdrop-filter: blur(12px);
+  box-shadow: 0 6px 18px #0003; pointer-events: auto; font-size: 12px;
+}
+#floating-ranks.folded { width: 132px; }
+#rank-grip {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 6px 10px; color: var(--gold-bright); cursor: grab; touch-action: none; user-select: none;
+}
+#rank-grip:active { cursor: grabbing; }
+#rank-toggle { padding: 4px 6px; background: transparent; border: 0; color: #c6d1e1; cursor: pointer; font-size: 12px; }
+#rank-toggle:hover { color: white; }
+#rank-list { list-style: none; margin: 0; padding: 0; max-height: 46vh; overflow: auto; }
+#rank-list .ledger-row {
+  padding: 6px 10px; font-size: 12px; column-gap: 7px; row-gap: 2px;
+  grid-template-columns: 2ch minmax(0, 1fr) auto;
+  grid-template-areas: "rank name stack" "rank name entries";
+}
+#rank-list .sng-rank { grid-area: rank; }
+#rank-list .ledger-name { grid-area: name; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#rank-list .ledger-stack { grid-area: stack; text-align: right; }
+#rank-list .ledger-buy-in { grid-area: entries; text-align: right; font-size: 10px; opacity: .75; }
+#rank-list .is-self { background: #fcd58018; color: #ffe6a3; }
+#rank-list .is-out { opacity: .64; }
+.is-walking .rebuy-cta { z-index: 19; }

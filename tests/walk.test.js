@@ -3,6 +3,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { WalkRoom } = require('../src/server/walk');
+const { WALK_RULE_DEFAULTS } = require('../src/shared/protocol');
 
 function setup(t) {
   const a = {}, b = {};
@@ -301,7 +302,8 @@ test('Directed attacks strike in front without turning and legacy attacks still 
 });
 
 test('Only rear punches disarm, and a bat hit launches both the opponent and their bat', t => {
-  const { walk, a, b, p, q, frames } = setup(t);
+  const { walk, room, a, b, p, q, frames } = setup(t);
+  room.walkRules = { ...WALK_RULE_DEFAULTS, pickupDelayMs: 0 };
   const action = (ws, fields) => {
     walk.input(ws, { dx: 0, dz: 0, ...fields });
     walk.step();
@@ -337,6 +339,85 @@ test('Only rear punches disarm, and a bat hit launches both the opponent and the
   assert.ok(q.y > 0 && loose.y > 0 && loose.z > 10);
   tick(20);
   assert.equal(frames.get(a).bats.find(bat => bat.id === rightBatId).y, 0);
+});
+
+test('Room action costs apply to each walker and free actions preserve stamina recovery', t => {
+  const { walk, room, a, b, p, q } = setup(t);
+  room.walkRules = { ...WALK_RULE_DEFAULTS, punchCost: 12, jumpCost: 30, batCost: 34 };
+  Object.assign(p, { x: -7, z: 8 });
+  Object.assign(q, { x: 7, z: 8 });
+  const action = (ws, fields) => {
+    walk.input(ws, { dx: 0, dz: 0, ...fields });
+    walk.step();
+  };
+  action(a, { attack: true });
+  assert.equal(p.stamina, 88);
+  action(b, { attack: true });
+  assert.equal(q.stamina, 88);
+
+  action(a, { jump: true });
+  assert.equal(p.stamina, 58);
+  assert.equal(p.airborne, true);
+  action(a, { jump: true });
+  assert.equal(p.stamina, 58);
+  Object.assign(q, { stamina: 29, recoverAfter: 200 });
+  action(b, { jump: true });
+  assert.equal(q.stamina, 29);
+  assert.equal(q.airborne, false);
+
+  Object.assign(q, { x: 9, z: 5, cooldown: 0, stamina: 50 });
+  action(b, { pickup: true, attack: true });
+  assert.ok(q.bat);
+  assert.equal(q.stamina, 16);
+  room.walkRules = { ...room.walkRules, batCost: 0, jumpCost: 0 };
+  Object.assign(q, { cooldown: 0, recoverAfter: 50 });
+  action(b, { jump: true, attack: true });
+  assert.equal(q.airborne, true);
+  assert.equal(q.stamina, 17);
+});
+
+test('Disarmed walkers cannot pick up any bat until their own cooldown expires', t => {
+  const { walk, room, a, b, p, q, frames } = setup(t);
+  room.walkRules = { ...WALK_RULE_DEFAULTS, pickupDelayMs: 2000 };
+  const now = Date.now();
+  const action = (ws, fields, at = now) => {
+    walk.input(ws, { dx: 0, dz: 0, ...fields });
+    walk.step(at);
+  };
+  Object.assign(q, { x: -9, z: 5 });
+  action(b, { pickup: true });
+  assert.ok(q.bat);
+  Object.assign(p, { x: -8, z: 8 });
+  Object.assign(q, { x: -8, z: 9, yaw: 0 });
+  action(a, { attack: true });
+  assert.equal(q.bat, false);
+  assert.equal(frames.get(b).pickupRemainingMs, 2000);
+  assert.equal(frames.get(a).pickupRemainingMs, 0);
+
+  const spectators = [...room.spectators];
+  room.spectators.clear();
+  walk.sync();
+  for (const [ws, user] of spectators) room.spectators.set(ws, user);
+  walk.sync();
+  const newActor = walk.actors.get(b);
+  Object.assign(walk.actors.get(a), { x: -9, z: 5 });
+  Object.assign(newActor, { x: 9, z: 5 });
+  action(b, { pickup: true }, now + 1950);
+  assert.equal(newActor.bat, false);
+  assert.equal(frames.get(b).nearBat, false);
+  assert.equal(frames.get(b).pickupRemainingMs, 50);
+
+  action(a, { pickup: true }, now + 1950);
+  assert.ok(walk.actors.get(a).bat);
+  action(b, { pickup: true }, now + 2000);
+  const bat = newActor.bat;
+  assert.ok(bat);
+  assert.equal(frames.get(b).pickupRemainingMs, 0);
+  assert.equal(walk.pickupBlockedUntil.size, 0);
+  action(b, { pickup: true }, now + 2050);
+  assert.equal(newActor.bat, false);
+  action(b, { pickup: true }, now + 2100);
+  assert.equal(newActor.bat, bat);
 });
 
 test('AI, seated human, and dealer hits publish visual timers without affecting seats', t => {

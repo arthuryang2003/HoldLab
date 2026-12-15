@@ -3772,6 +3772,7 @@ function createSceneController() {
       }
       const pillWidth = Math.max(96, Math.min(width - 12, ctx.measureText(text).width + 44));
       const pillHeight = height - 14;
+      label.widthRatio = pillWidth / width;
       ctx.clearRect(0, 0, width, height);
       ctx.beginPath();
       ctx.roundRect((width - pillWidth) / 2, 7, pillWidth, pillHeight, pillHeight / 2);
@@ -3858,6 +3859,7 @@ function createSceneController() {
     if (potLabel.sprite.visible) {
       updateAmountLabel(potLabel, potAmountShown, potGroup);
     }
+    if (walkingView) separateWalkingAmounts();
     if (peekCards) {
       const rec = seatRecords.get(peekCards.seatIndex);
       if (!walkingView || !rec || rec.latestSeat.leftTable) {
@@ -4124,7 +4126,7 @@ function createSceneController() {
     }
 
     for (const [seat, label] of vacancyLabels) {
-      label.sprite.visible = !!focus && seatChairs.get(seat)?.visible;
+      label.sprite.visible = !!focus && label.eligible && seatChairs.get(seat)?.visible;
       if (!focus) continue;
       if (label.ready !== (seat === nearbyChair)) {
         label.ready = seat === nearbyChair;
@@ -4134,6 +4136,7 @@ function createSceneController() {
     }
   }
 
+  let projectingCards = false;
   function animate() {
     if (!initialized) return;
     rafId = window.requestAnimationFrame(animate);
@@ -4387,6 +4390,9 @@ function createSceneController() {
     animateWalk(dt, t, now);
     updateTableLabels(t);
     renderer.render(scene, camera);
+    const movingCards = !walkingView && (flyingCards.length > 0 || foldingCards.length > 0);
+    if (movingCards || projectingCards) window.dispatchEvent(new Event('holdlab-card-motion'));
+    projectingCards = movingCards;
   }
 
   function resizeDrawingBuffer(width, height) {
@@ -4804,6 +4810,7 @@ function createSceneController() {
         vacancyLabels.set(seatIndex, label);
       }
       const label = vacancyLabels.get(seatIndex);
+      label.eligible = ((view.joinSeats ?? view.sng?.joinSeats)?.includes(seatIndex) ?? view.sng?.canSit !== false) || view.sng?.moveSeats?.includes(seatIndex);
       label.sprite.position.x = chair.position.x;
       label.sprite.position.z = chair.position.z;
     }
@@ -4873,7 +4880,7 @@ function createSceneController() {
       const showAllIn = view.allInRunout && seat.inHand && !seat.folded && !ending;
       const revealed = showAtShowdown
         ? showdownBySeat.get(seat.seatIndex)?.holeCards ?? seat.holeCards
-        : (showAllIn || (ending && seat.shownCards)) ? seat.holeCards : null;
+        : (showAllIn || ((ending || view.allInRunout) && seat.shownCards)) ? seat.holeCards : null;
       if (newSettlement) rec.payoutPending = payoutTotals.get(seat.seatIndex) ?? 0;
       positionSeatHoleCards(rec, revealed);
       const betPos = seatAngleToBetPos(angle);
@@ -5012,6 +5019,68 @@ function createSceneController() {
     return { x, y };
   }
 
+  function getCardRects(size) {
+    const rects = [];
+    const viewProjection = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    const matrix = new THREE.Matrix4();
+    const point = new THREE.Vector3();
+    const add = (mesh) => {
+      if (!mesh.visible) return;
+      mesh.geometry.boundingBox ?? mesh.geometry.computeBoundingBox();
+      const { min, max } = mesh.geometry.boundingBox;
+      mesh.updateWorldMatrix(true, false);
+      matrix.multiplyMatrices(viewProjection, mesh.matrixWorld);
+      let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+      for (const x of [min.x, max.x]) for (const y of [min.y, max.y]) for (const z of [min.z, max.z]) {
+        point.set(x, y, z).applyMatrix4(matrix);
+        if (point.z < -1 || point.z > 1) continue;
+        const px = (point.x + 1) * size.width / 2;
+        const py = (1 - point.y) * size.height / 2;
+        left = Math.min(left, px);
+        right = Math.max(right, px);
+        top = Math.min(top, py);
+        bottom = Math.max(bottom, py);
+      }
+      if (left < size.width && right > 0 && top < size.height && bottom > 0) {
+        rects.push({ left, top, right, bottom });
+      }
+    };
+    for (const { mesh } of boardCardMeshes) add(mesh);
+    for (const { holeCardsGroup } of seatRecords.values()) {
+      if (holeCardsGroup.visible) for (const mesh of holeCardsGroup.children) add(mesh);
+    }
+    for (const { mesh } of flyingCards) add(mesh);
+    for (const { mesh } of foldingCards) add(mesh);
+    return rects;
+  }
+
+  function separateWalkingAmounts() {
+    const size = projectionSize();
+    if (!size) return;
+    const labels = [potLabel, ...Array.from(seatRecords.values(), rec => rec.betLabel)]
+      .filter(label => label.sprite.visible);
+    if (!labels.length) return;
+    const rects = getCardRects(size);
+    if (!rects.length) return;
+    const point = new THREE.Vector3();
+    const original = new THREE.Vector3();
+    for (const { sprite, widthRatio } of labels) {
+      original.copy(sprite.position);
+      for (const shift of [0, 0.16, 0.30, 0.45]) {
+        sprite.position.y = original.y + shift;
+        point.copy(sprite.position).applyMatrix4(camera.matrixWorldInverse);
+        const depth = -point.z;
+        if (depth <= camera.near) break;
+        const anchor = projectToContainer(sprite.position, size);
+        const pixelsPerUnit = size.height * camera.projectionMatrix.elements[5] / (2 * depth);
+        const halfWidth = sprite.scale.x * widthRatio * pixelsPerUnit / 2;
+        const top = anchor.y - sprite.scale.y * pixelsPerUnit;
+        if (!rects.some(rect => rect.left < anchor.x + halfWidth && rect.right > anchor.x - halfWidth &&
+            rect.top < anchor.y && rect.bottom > top)) break;
+      }
+    }
+  }
+
   function getAnchors() {
     const size = projectionSize();
     if (!size) return null;
@@ -5091,6 +5160,7 @@ function createSceneController() {
       board: boardCardMeshes.map(item => projectToContainer(item.mesh.getWorldPosition(new THREE.Vector3()), size)),
       boardCenter: projectToContainer(boardGroup.localToWorld(new THREE.Vector3(0, BOARD_Y, BOARD_Z)), size),
       myEdge: projectToContainer(myEdge, size),
+      cardRects: getCardRects(size),
       seats,
       ...size,
       webgl: true

@@ -64,6 +64,8 @@ class RoomServer {
     const override = opts.handOverCooldownMs;
     const rawCooldown = override !== undefined ? Number(override) : snapshot?.handOverCooldownOverrideMs;
     this.handOverCooldownOverrideMs = Number.isFinite(rawCooldown) ? Math.max(0, rawCooldown) : null;
+    this.walkRules = protocol.isWalkRules(snapshot?.walkRules)
+      ? { ...snapshot.walkRules } : { ...protocol.WALK_RULE_DEFAULTS };
     const { foldMs, showdownMs } = snapshot?.settlementTimes ?? {};
     this.settlementTimes = {
       foldMs: protocol.isSettlementMs(foldMs) ? foldMs : protocol.SETTLEMENT_DEFAULTS.foldMs,
@@ -212,6 +214,7 @@ class RoomServer {
     this.wss = new WebSocketServer({ server: this.httpServer });
     this.wss.on('connection', (ws) => this._onConnection(ws));
     this.wss.on('error', () => {});
+    this._completeSeatMoves();
     this._scheduleHandOverCooldown();
     this._syncSng();
     for (const player of this._remainingHumans()) {
@@ -305,6 +308,7 @@ class RoomServer {
       ...(this.sng ? { sng: this.sng.snapshot(Date.now()) } : {}),
       aiDelayMs: this.aiDelayMs,
       handOverCooldownOverrideMs: this.handOverCooldownOverrideMs,
+      ...(this.walkEnabled ? { walkRules: { ...this.walkRules } } : {}),
       settlementTimes: { ...this.settlementTimes },
       nextHandAllowedAt: this._nextHandAllowedAt(),
       pausedHandOverMs: this.pausedHandOverMs,
@@ -366,6 +370,7 @@ class RoomServer {
       onlineHumanCount: this._onlineHumans().length,
       nextHandAllowedAt: this._nextHandAllowedAt(),
       nextHandRemainingMs: this._nextHandRemainingMs(),
+      ...(this.walkEnabled ? { walkRules: { ...this.walkRules } } : {}),
       settlementTimes: { ...this.settlementTimes }
     };
   }
@@ -389,21 +394,44 @@ class RoomServer {
   _seatView(seatIndex, meta) {
     const view = this.engine.getSeatView(seatIndex, meta);
     for (const [index, player] of this.players) {
-      if (player.leftTable && view.seats[index]) view.seats[index].leftTable = true;
+      const seat = view.seats[index];
+      if (!seat) continue;
+      if (player.leftTable) seat.leftTable = true;
+      const source = this.engine.seats[player.movedFromSeat];
+      if (source) {
+        view.seats[player.movedFromSeat].movedToSeat = index;
+        seat.stack = source.stack;
+        seat.totalBuyIn = source.totalBuyIn;
+        seat.rebuyCount = source.rebuyCount;
+        seat.netProfit = source.stack - source.totalBuyIn;
+        seat.needsRebuy = !source.isAI && source.stack <= 0 && !this.engine.isHandInProgress();
+        seat.stats = { ...source.stats };
+      }
     }
     return view;
   }
 
   _memberMeta(player, meta) {
+    const seats = this.engine.seats;
+    const joinSeats = player.seatIndex == null ? seats.flatMap((_, index) =>
+      this.canJoinSngSeat(player.clientUid, index) || this.canMoveSeat(player.clientUid, index) ? [index] : []) : [];
+    const returnSeat = player.seatIndex == null
+      ? seats.findIndex((_, index) => this.canReturnToSeat(player.clientUid, index))
+      : -1;
     return {
       ...meta,
       isHost: Boolean(player.isHost),
+      joinSeats,
+      returnSeat: returnSeat >= 0 ? returnSeat : null,
       ...(this.sng ? { sng: this.sng.view(player, this.engine.seats, this.players.values(), Date.now(),
-        this.engine.seats.flatMap((_, index) => this.canMoveSngSeat(player.clientUid, index) ? [index] : []), this._sngWaitingForSeats()) } : {})
+        this.engine.seats.flatMap((_, index) => this.canMoveSeat(player.clientUid, index) ? [index] : []),
+        this._sngWaitingForSeats(),
+        joinSeats, returnSeat >= 0 ? returnSeat : null) } : {})
     };
   }
 
   _broadcast() {
+    this._completeSeatMoves();
     this._pruneDepartedSeats();
     this._syncSng();
     this._scheduleHandOverCooldown();
@@ -421,7 +449,14 @@ class RoomServer {
     this.walk.sync();
   }
 
-  _sngSeatsLocked() {
+  canJoinSngSeat(clientUid, seatIndex) {
+    if (!this._vacantSeat(seatIndex)) return false;
+    if (!this.sng || this.sng.state.phase === 'waiting') return true;
+    if (this.sng.state.phase === 'finished') return Boolean(this.walkProfiles.get(clientUid)?.isHost);
+    return !this.sng.state.rows.some(row => row.clientUid === clientUid);
+  }
+
+  _sngUnderwayOrFinished() {
     return this.sng && this.sng.state.phase !== 'waiting';
   }
 
@@ -498,12 +533,11 @@ class RoomServer {
       for (const row of state.rows) {
         if (row.eliminatedHandId !== null && this.players.get(row.seatIndex)?.clientUid === row.clientUid) {
           this._sngSpectate(row.seatIndex);
-        } else if (row.reentryPending && row.reentryQueued && !this.paused) {
+        } else if (row.reentryPending && row.reentryQueued) {
           this._completeSngReentry(row);
         }
       }
       this.sng.updateRanks(now);
-      this._completeSngSeatMoves();
     }
     const clockRunning = ticking && state.phase === 'running' && !this._sngWaitingForSeats();
     this.sng.setClock(clockRunning, now);
@@ -531,11 +565,12 @@ class RoomServer {
 
   _handleSngReentry(ws, player, accept) {
     const row = player && this.sng?.state.rows.find(row => row.clientUid === player.clientUid);
-    if (this.paused || !row?.reentryPending) {
+    if (!row?.reentryPending) {
       this._sendError(ws, ERROR_CODES.CANNOT_REBUY, '当前没有可确认的重入');
       return;
     }
     if (accept) {
+      if (row.reentryQueued) return;
       row.reentryQueued = true;
       const result = this.engine.isHandInProgress() ? null : this._completeSngReentry(row);
       if (result && !result.ok) {
@@ -565,6 +600,90 @@ class RoomServer {
     else this._broadcast();
   }
 
+  _handleGameConfiguration(ws, config, start) {
+    if (!this._memberOf(ws)?.isHost) {
+      this._sendError(ws, ERROR_CODES.NOT_HOST, '只有房主可以设置牌局');
+      return;
+    }
+    if (this.engine.phase !== PHASES.WAITING && this.sng?.state.phase !== 'finished') {
+      this._sendError(ws, ERROR_CODES.BAD_MESSAGE, '请先结束当前牌局');
+      return;
+    }
+    const { mode, startingStack, bigBlind, sng } = config || {};
+    if (!['cash', 'sng'].includes(mode) || !Number.isSafeInteger(startingStack) || startingStack < 1 ||
+        !Number.isSafeInteger(bigBlind) || bigBlind < 2 || bigBlind % 2 !== 0 || bigBlind > 1_000_000_000_000) {
+      this._sendError(ws, ERROR_CODES.BAD_MESSAGE, '请检查起始筹码和盲注设置');
+      return;
+    }
+    const tournament = protocol.normalizeTournament({ mode, bigBlind, sng: { ...sng, initialBB: bigBlind } });
+    this._resetTable({ ...protocol.normalizeBlinds({ bigBlind }), startingStack, ...tournament });
+    if (start === true) this._handleStartHand(ws);
+  }
+
+  _handleEndGame(ws) {
+    if (!this._memberOf(ws)?.isHost) {
+      this._sendError(ws, ERROR_CODES.NOT_HOST, '只有房主可以结束牌局');
+      return;
+    }
+    this._resetTable(this.sng ? protocol.normalizeBlinds({ bigBlind: this.config.sng.initialBB }) : {});
+  }
+
+  _handleSetBlindMinutes(ws, minutes) {
+    if (!this._memberOf(ws)?.isHost) {
+      this._sendError(ws, ERROR_CODES.NOT_HOST, '只有房主可以设置升盲时间');
+      return;
+    }
+    if (!this.sng || this.sng.config.sng.perHand || !Number.isInteger(minutes) || minutes < 1 || minutes > 60) {
+      this._sendError(ws, ERROR_CODES.BAD_MESSAGE, '每级升盲时间应为 1–60 分钟');
+      return;
+    }
+    this.sng.setBlindMinutes(minutes, Date.now());
+    this._broadcast();
+  }
+
+  _resetTable(settings) {
+    const ai = this.sng?.state.rows.filter(row => row.isAI) ?? [];
+    this._clearHandOverCooldown();
+    this._clearTurnTimer();
+    this._clearAiTimer();
+    this._clearSngTimer();
+    this._clearRunoutTimer();
+    this._clearOfflineTimers();
+    this.paused = false;
+    this.pausedTurn = null;
+    this.pausedRemainingMs = null;
+    this.departedPlayers.clear();
+    Object.assign(this.config, settings);
+    if (this.config.mode !== 'sng') delete this.config.sng;
+    const { PokerEngine } = require('../engine/game');
+    const nextEngine = new PokerEngine(this.config, this.engineOptions);
+    nextEngine.handId = this.engine.handId;
+    this.engine = nextEngine;
+    this.sng = this.config.mode === 'sng' ? new SitAndGo(this.config) : null;
+    for (const player of [...this.players.values()]) {
+      delete player.movedFromSeat;
+      if (player.leftTable) {
+        this.players.delete(player.seatIndex);
+      } else {
+        delete player.movedFromSeat;
+        const seat = this.engine.addPlayer(player.seatIndex, player);
+        seat.connected = player.isAI || Boolean(player.ws);
+        if (!seat.connected) this._scheduleOfflineLeave(player);
+      }
+    }
+    for (const row of ai) {
+      if (!this.players.has(row.seatIndex)) this._addAi(row.seatIndex, row.aiDifficulty, row.avatar, row.aiPersona);
+    }
+    for (const spectator of this.walkProfiles.values()) {
+      delete spectator.peekBlockedHandId;
+      delete spectator.restoredProfile;
+      delete spectator.stack;
+      delete spectator.totalBuyIn;
+      delete spectator.rebuyCount;
+    }
+    this._broadcast();
+  }
+
   _handleSngRestart(ws) {
     if (!this._memberOf(ws)?.isHost) {
       this._sendError(ws, ERROR_CODES.NOT_HOST, '只有房主可以重新开放报名');
@@ -574,26 +693,7 @@ class RoomServer {
       this._sendError(ws, ERROR_CODES.BAD_MESSAGE, '比赛结束后才能重新开放报名');
       return;
     }
-    const ai = this.sng.state.rows.filter((row) => row.isAI);
-    this._clearHandOverCooldown();
-    this._clearTurnTimer();
-    this.paused = false;
-    this.pausedTurn = null;
-    this.pausedRemainingMs = null;
-    this._setSngBlinds(this.config.sng.initialBB);
-    const { PokerEngine } = require('../engine/game');
-    const nextEngine = new PokerEngine(this.config, this.engineOptions);
-    nextEngine.handId = this.engine.handId;
-    this.engine = nextEngine;
-    this.sng = new SitAndGo(this.config);
-    for (const player of this.players.values()) {
-      const seat = this.engine.addPlayer(player.seatIndex, player);
-      seat.connected = player.isAI || Boolean(player.ws);
-    }
-    for (const row of ai) {
-      if (!this.players.has(row.seatIndex)) this._addAi(row.seatIndex, row.aiDifficulty, row.avatar, row.aiPersona);
-    }
-    this._broadcast();
+    this._resetTable(protocol.normalizeBlinds({ bigBlind: this.config.sng.initialBB }));
   }
 
   _nextHandAllowedAt() {
@@ -663,11 +763,9 @@ class RoomServer {
       return;
     }
     const remainingMs = this._nextHandRemainingMs();
-    const queuedMove = this.sng?.state.rows.some(row => row.moveSeat != null);
-    if (this.handOverTimer !== null || (!remainingMs && !queuedMove && !this._canAutoDealNext())) return;
+    if (this.handOverTimer !== null || (!remainingMs && !this._canAutoDealNext())) return;
     this.handOverTimer = setTimeout(() => {
       this.handOverTimer = null;
-      if (this.engine.handId === handId && this._nextHandRemainingMs() === 0) this._completeSngSeatMoves();
       if (this.engine.handId === handId && this._nextHandRemainingMs() === 0 && this._canAutoDealNext()) {
         if (this.sng) this._setSngBlinds(this.sng.blinds(Date.now(), true).bb);
         if (this.engine.startHand().ok) {
@@ -872,7 +970,7 @@ class RoomServer {
   }
 
   _onlineHumans(excludeSeat = null) {
-    return [...this._remainingHumans(), ...[...this.spectators.values()].filter((player) => player.walk || this.sng)]
+    return [...this._remainingHumans(), ...[...this.spectators.values()].filter((player) => player.walk || this.sng || this.walkProfiles.get(player.clientUid) === player)]
       .filter((player) => (excludeSeat === null || player.seatIndex !== excludeSeat) && player.ws?.readyState === WebSocket.OPEN);
   }
 
@@ -882,7 +980,7 @@ class RoomServer {
   }
 
   _hasRoomHumans() {
-    return this._remainingHumans().length > 0 || [...this.spectators.values()].some((player) => player.walk || this.sng);
+    return this._remainingHumans().length > 0 || [...this.spectators.values()].some((player) => player.walk || this.sng || this.walkProfiles.get(player.clientUid) === player);
   }
 
   _hasSeatedParticipant() {
@@ -1011,8 +1109,8 @@ class RoomServer {
   _handleLeave(ws) {
     const spectator = this.spectators.get(ws);
     if (spectator) {
-      const row = this.sng?.row(spectator.lastSeatIndex);
-      if (row && row.clientUid === spectator.clientUid) this._forfeitSng(row.seatIndex);
+      const row = this.sng?.state.rows.find(row => row.clientUid === spectator.clientUid);
+      if (row) this._forfeitSng(row.seatIndex);
       this.spectators.delete(ws);
       this.walkProfiles.delete(spectator.clientUid);
       ws.close(1000, 'left room');
@@ -1038,12 +1136,14 @@ class RoomServer {
   _leavePlayer(player, handoffHost = player.isHost) {
     const { seatIndex, ws } = player;
     this._clearOfflineTimer(seatIndex);
-    const result = this.engine.leavePlayer(seatIndex, { preserveAllIn: Boolean(this.sng) });
+    const released = this._releaseUnplayedSeat(player);
+    const result = released ? { ok: true, removed: true }
+      : this.engine.leavePlayer(seatIndex, { preserveAllIn: Boolean(this.sng) });
     if (!result.ok) {
       this._sendError(ws, result.code || ERROR_CODES.BAD_MESSAGE, result.message || '无法离开房间');
       return;
     }
-    this._forfeitSng(seatIndex);
+    this._forfeitSng(player.movedFromSeat ?? seatIndex);
     const retainedSeat = this.engine.seats[seatIndex];
     if (retainedSeat) this._saveDepartedPlayer(retainedSeat);
     // A seated departure invalidates the transfer snapshot. Keep authority
@@ -1127,6 +1227,15 @@ class RoomServer {
         case CLIENT_MSG.HOST_HANDOFF_ACK:
           this._handleHandoffAck(ws, msg);
           break;
+        case CLIENT_MSG.CONFIGURE_GAME:
+          this._handleGameConfiguration(ws, msg.config, msg.start);
+          break;
+        case CLIENT_MSG.END_GAME:
+          this._handleEndGame(ws);
+          break;
+        case CLIENT_MSG.SET_BLIND_MINUTES:
+          this._handleSetBlindMinutes(ws, msg.minutes);
+          break;
         case CLIENT_MSG.START_HAND:
           this._handleStartHand(ws);
           break;
@@ -1150,6 +1259,9 @@ class RoomServer {
           break;
         case CLIENT_MSG.SET_DEALER:
           this._handleSetDealer(ws, msg);
+          break;
+        case CLIENT_MSG.SET_WALK_RULES:
+          this._handleSetWalkRules(ws, msg);
           break;
         case CLIENT_MSG.SET_SETTLEMENT_TIMES:
           this._handleSetSettlementTimes(ws, msg);
@@ -1315,15 +1427,16 @@ class RoomServer {
       this._bindSpectator(ws, profile, true, msg);
       return;
     }
-    const existing = clientUid && [...this.players.values()].find((p) =>
-      !p.isAI && (p.clientUid === clientUid || p.playerId === clientUid));
+    const matching = clientUid ? [...this.players.values()].filter(p =>
+      !p.isAI && (p.clientUid === clientUid || p.playerId === clientUid)) : [];
+    const existing = matching.find(p => !p.leftTable) ?? matching[0];
     if (existing && !existing.ws) {
       if (existing.leftTable) {
         if (this.pendingHandoff) {
           this._sendError(ws, ERROR_CODES.BAD_MESSAGE, '房主正在迁移，请稍后加入房间');
           return;
         }
-        if (msg.walk === true || this._sngSeatsLocked()) {
+        if (msg.walk === true || this._sngUnderwayOrFinished()) {
           const { playerToken, playerId, nickname, avatar, seatIndex } = existing;
           this._bindSpectator(ws, { playerToken, playerId, clientUid, nickname, avatar, walk: msg.walk === true, lastSeatIndex: seatIndex }, true, msg);
           return;
@@ -1352,7 +1465,7 @@ class RoomServer {
       identity.avatar = VALID_AVATAR_IDS.has(msg.avatar) ? msg.avatar : restoredProfile.avatar;
       identity.restoredProfile = restoredProfile;
     }
-    if (this._sngSeatsLocked() || msg.walk === true || (msg.seatIndex == null && (this.walkModeLocked || msg.chooseSeat === true))) {
+    if (this._sngUnderwayOrFinished() || msg.walk === true || (msg.seatIndex == null && (this.walkModeLocked || msg.chooseSeat === true))) {
       this._bindSpectator(ws, identity);
       return;
     }
@@ -1426,7 +1539,7 @@ class RoomServer {
     this._broadcast();
   }
 
-  _seatHuman(ws, seatIndex, { restoredProfile, lastSeatIndex, ...identity }, isHost = false) {
+  _seatHuman(ws, seatIndex, { restoredProfile, lastSeatIndex, ...identity }, isHost = false, previous = null) {
     const player = {
       ...identity,
       seatIndex,
@@ -1436,10 +1549,26 @@ class RoomServer {
       avatar: sanitizeAvatar(identity.avatar, AVATARS[seatIndex % AVATARS.length].id),
       ws: null
     };
-    const profile = this.departedPlayers.get(player.clientUid) ?? restoredProfile;
-    this.engine.addPlayer(seatIndex, { ...profile, ...player });
-    if (profile) this.departedPlayers.delete(player.clientUid);
+    if (!previous && !this.canJoinSngSeat(player.clientUid, seatIndex) && !(isHost && seatIndex === 0 && this.hostSeatReserved)) {
+      this._sendError(ws, ERROR_CODES.INVALID_SEAT, '此座位当前无法入座');
+      return;
+    }
+    const profile = this.sng ? null : this.departedPlayers.get(player.clientUid) ?? restoredProfile;
+    if (previous) {
+      player.movedFromSeat = previous.seatIndex;
+      this.engine.addPlayer(seatIndex, { ...player, stack: 0, totalBuyIn: 0 });
+    } else {
+      this.engine.addPlayer(seatIndex, { ...profile, ...player });
+      if (profile) this.departedPlayers.delete(player.clientUid);
+    }
     this.players.set(seatIndex, player);
+    if (this.sng?.state.phase === 'running' && !previous) {
+      const { clientUid, nickname, avatar } = player;
+      this.sng.state.rows.push({
+        seatIndex, clientUid, nickname, avatar, isAI: false, entriesUsed: 1,
+        startStack: 0, reentryPending: false, reentryQueued: false, eliminatedHandId: null, rank: null
+      });
+    }
     if (isHost) {
       this.hostSeatReserved = false;
       if (!this.localHost || this.localHost === this.spectators.get(ws)) this.localHost = player;
@@ -1492,42 +1621,58 @@ class RoomServer {
     const player = this.players.get(seatIndex);
     const seat = this.engine.seats[seatIndex];
     if (!player?.leftTable || player.clientUid !== clientUid || !seat) return false;
-    if (!this.sng) return seat.leftTable;
+    if (!this.sng || this.sng.state.phase === 'waiting') return seat.leftTable;
     const row = this.sng.row(seatIndex);
-    return this.sng.state.phase === 'running' && seat.sittingOut && seat.stack > 0 &&
-      row?.eliminatedHandId === null && !row.reentryPending;
+    if (this.sng.state.phase === 'finished') return Boolean(row && this.walkProfiles.get(clientUid)?.isHost);
+    return Boolean(row && (seat.sittingOut || row.reentryPending) &&
+      (seat.stack > 0 || seat.allIn || row.reentryPending));
   }
 
-  canMoveSngSeat(clientUid, seatIndex) {
-    if (!Number.isInteger(seatIndex) || this.engine.seats[seatIndex] !== null ||
-        this.players.has(seatIndex) || (seatIndex === 0 && this.hostSeatReserved)) return false;
-    if (this.sng?.state.phase !== 'running') return false;
-    const row = this.sng.state.rows.find(row => row.clientUid === clientUid);
-    if (!row || !this.canReturnToSeat(clientUid, row.seatIndex)) return false;
-    return !this.sng.state.rows.some(entry => entry !== row && entry.moveSeat === seatIndex);
+  _vacantSeat(seatIndex) {
+    return Number.isInteger(seatIndex) && this.engine.seats[seatIndex] === null &&
+      !this.players.has(seatIndex) && !(seatIndex === 0 && this.hostSeatReserved);
   }
 
-  _completeSngSeatMoves() {
-    if (this.sng?.state.phase !== 'running' || this.engine.isHandInProgress() ||
-        this.paused || this.pendingHandoff || this._nextHandRemainingMs() !== 0) return;
-    for (const row of this.sng.state.rows) {
-      const { seatIndex, moveSeat, clientUid } = row;
-      if (!Number.isInteger(moveSeat)) continue;
-      const spectator = this.walkProfiles.get(clientUid);
-      const player = this.players.get(seatIndex);
-      if (!spectator || player?.playerToken !== spectator.playerToken ||
-          !this.canMoveSngSeat(clientUid, moveSeat) || !this.engine.moveSittingOutPlayer(seatIndex, moveSeat)) {
-        row.moveSeat = null;
-        continue;
+  _oldSeat(clientUid) {
+    return [...this.players.values()].find(player => this.canReturnToSeat(clientUid, player.seatIndex));
+  }
+
+  canMoveSeat(clientUid, seatIndex) {
+    return this._vacantSeat(seatIndex) && Boolean(this._oldSeat(clientUid));
+  }
+
+  _completeSeatMoves() {
+    if (this.engine.isHandInProgress()) return;
+    for (const player of this.players.values()) {
+      const from = player.movedFromSeat;
+      if (!Number.isInteger(from)) continue;
+      const { seatIndex, clientUid } = player;
+      const source = this.engine.seats[from] ?? this.departedPlayers.get(clientUid);
+      const target = this.engine.seats[seatIndex];
+      // The source still owns this hand's commitments and payout. Only the persistent
+      // amounts travel to the new seat, which was never dealt into this hand.
+      if (source && target) {
+        const { stack, totalBuyIn, rebuyCount, stats } = source;
+        Object.assign(target, { stack, totalBuyIn, rebuyCount, stats: { ...stats } });
       }
-      this.players.delete(seatIndex);
-      this.players.set(moveSeat, player);
-      player.seatIndex = row.seatIndex = spectator.lastSeatIndex = moveSeat;
-      row.moveSeat = null;
-      if (spectator.ws?.readyState === WebSocket.OPEN) {
-        this._returnStoodSeat(spectator.ws, spectator, player, false);
+      if (this.engine.seats[from]) this.engine.removePlayer(from);
+      this.players.delete(from);
+      this.departedPlayers.delete(clientUid);
+      delete player.movedFromSeat;
+      const row = this.sng?.state.rows.find(row => row.clientUid === clientUid && row.seatIndex === from);
+      if (row) {
+        row.seatIndex = seatIndex;
+        row.moveSeat = null;
+        this.engine.handStartStacks[seatIndex] = this.engine.handStartStacks[from] ?? 0;
       }
     }
+  }
+
+  _releaseUnplayedSeat(player) {
+    if (!Number.isInteger(player.movedFromSeat)) return false;
+    if (!this.engine.releaseUnplayedSeat(player.seatIndex)) return false;
+    this.players.delete(player.seatIndex);
+    return true;
   }
 
   _handleTakeSeat(ws, { seatIndex }) {
@@ -1536,40 +1681,22 @@ class RoomServer {
       this._sendError(ws, ERROR_CODES.NOT_JOINED, '请先进入选座状态');
       return;
     }
+    if (!this._validateSeat(ws, seatIndex)) return;
     const occupied = this.players.get(seatIndex);
-    if (this.canReturnToSeat(spectator.clientUid, seatIndex) && occupied.playerToken === spectator.playerToken) {
-      if (!spectator.walk || this.walk.canSit(ws, seatIndex)) {
-        this._returnStoodSeat(ws, spectator, occupied);
-        return;
-      }
-      this._sendError(ws, ERROR_CODES.INVALID_SEAT, '请走到原座位旁再入座');
+    const returning = this.canReturnToSeat(spectator.clientUid, seatIndex) && occupied.playerToken === spectator.playerToken;
+    const previous = this._oldSeat(spectator.clientUid);
+    const moving = previous?.playerToken === spectator.playerToken && this._vacantSeat(seatIndex);
+    if (!returning && !moving && !this._validateSeat(ws, seatIndex, { vacant: true })) return;
+    if (!returning && !moving && !this.canJoinSngSeat(spectator.clientUid, seatIndex)) {
+      this._sendError(ws, ERROR_CODES.INVALID_SEAT, '此座位当前无法入座');
       return;
     }
-    if (this.canMoveSngSeat(spectator.clientUid, seatIndex)) {
-      const row = this.sng.state.rows.find(row => row.clientUid === spectator.clientUid);
-      if (this.players.get(row.seatIndex)?.playerToken !== spectator.playerToken) return;
-      if (spectator.walk && !this.walk.canSit(ws, seatIndex)) {
-        this._sendError(ws, ERROR_CODES.INVALID_SEAT, '请走到该座位旁再入座');
-        return;
-      }
-      row.moveSeat = seatIndex;
-      this._broadcast();
-      return;
-    }
-    if (this._sngSeatsLocked()) {
-      this._sendError(ws, ERROR_CODES.BAD_MESSAGE, '比赛报名已结束');
-      return;
-    }
-    if ((!spectator.walk && !this._canChangeSeats(ws)) || !this._validateSeat(ws, seatIndex, { vacant: true })) return;
     if (spectator.walk && !this.walk.canSit(ws, seatIndex)) {
       this._sendError(ws, ERROR_CODES.INVALID_SEAT, '请走到该座位旁再入座');
       return;
     }
-    if (spectator.walk && [...this.players.values()].some((player) => player.clientUid === spectator.clientUid)) {
-      this._sendError(ws, ERROR_CODES.HAND_IN_PROGRESS, '请等刚离开的手牌结算后再入座');
-      return;
-    }
-    this._seatHuman(ws, seatIndex, spectator, Boolean(spectator.isHost));
+    if (returning) this._returnStoodSeat(ws, spectator, occupied);
+    else this._seatHuman(ws, seatIndex, spectator, Boolean(spectator.isHost), moving ? previous : null);
   }
 
   _handleStandUp(ws) {
@@ -1591,7 +1718,8 @@ class RoomServer {
     const waitingToReenter = this.sng?.row(seatIndex)?.reentryPending === true;
     const peekBlockedHandId = this.sng?.state.phase === 'running' ? this.engine.handId : null;
     // A busted SNG player can wait away from the table while retaining the entry option.
-    const result = waitingToReenter ? { ok: true, removed: false }
+    const released = this._releaseUnplayedSeat(player);
+    const result = released ? { ok: true, removed: true } : waitingToReenter ? { ok: true, removed: false }
       : this.engine.leavePlayer(seatIndex, { standing: true, keepSeat: this.sng?.state.phase === 'running' });
     if (!result.ok) {
       this._sendError(ws, result.code || ERROR_CODES.BAD_MESSAGE, result.message || '无法离座');
@@ -1616,8 +1744,8 @@ class RoomServer {
       this._sendError(ws, ERROR_CODES.NOT_HOST, '只有房主可以管理 AI 座位');
       return;
     }
-    if (this._sngSeatsLocked()) {
-      this._sendError(ws, ERROR_CODES.BAD_MESSAGE, '比赛报名已结束');
+    if (this._sngUnderwayOrFinished()) {
+      this._sendError(ws, ERROR_CODES.BAD_MESSAGE, '请在开赛前调整 AI 座位');
       return;
     }
     const adding = type === CLIENT_MSG.ADD_AI;
@@ -1782,6 +1910,19 @@ class RoomServer {
       this.pausedRemainingMs = null;
       this._maybeAutoStart();
     }
+  }
+
+  _handleSetWalkRules(ws, { rules }) {
+    if (!this._memberOf(ws)?.isHost) {
+      this._sendError(ws, ERROR_CODES.NOT_HOST, '只有房主可以调整房间体力与拾取设置');
+      return;
+    }
+    if (!this.walkEnabled || !protocol.isWalkRules(rules)) {
+      this._sendError(ws, ERROR_CODES.BAD_MESSAGE, '请检查 3D 房间的体力消耗和拾取等待时间');
+      return;
+    }
+    this.walkRules = Object.fromEntries(Object.keys(protocol.WALK_RULE_DEFAULTS).map(key => [key, rules[key]]));
+    this._broadcast();
   }
 
   _handleSetSettlementTimes(ws, { foldMs, showdownMs }) {

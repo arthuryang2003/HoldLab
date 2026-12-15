@@ -397,8 +397,10 @@ function runSmoke(win) {
             return false;
           };
           const walking = () => !!document.querySelector('#walk-hud:not([hidden])');
+          const seatActionsHidden = () => ['waiting-cta', 'rebuy-cta', 'btn-sng-withdraw'].every(id => byId(id).hidden);
           if (!classic) {
             if (!await waitFor(walking)) return { ok: false, detail: 'missing walk HUD' };
+            if (!seatActionsHidden()) return { ok: false, detail: 'seat controls visible while walking' };
             const key = (type, code) => window.dispatchEvent(new KeyboardEvent(type, { code }));
             key('keydown', 'KeyW');
             const near = await waitFor(() => !document.querySelector('#btn-walk-sit').disabled);
@@ -422,6 +424,8 @@ function runSmoke(win) {
               return { ok: false, detail: 'unexpected deal before host confirmation' };
             }
             start.click();
+            if (!byId('table-options').open || byId('save-start').disabled) return { ok: false, detail: 'missing game setup' };
+            byId('save-start').click();
           }
           const hasCards = () => !walking() &&
             document.querySelectorAll('#my-seat .playing-card:not(.back)').length === 2;
@@ -444,10 +448,33 @@ function runSmoke(win) {
                 byId('settlement-showdown').value !== '4.5') {
               return { ok: false, detail: 'incorrect settlement defaults' };
             }
+            for (const [id, initial] of [['settlement-fold', 3], ['settlement-showdown', 4.5]]) {
+              const step = delta => document.querySelector('[data-for="' + id + '"][data-settlement-step="' + delta + '"]').click();
+              const displayed = value => byId(id).valueAsNumber === value && byId(id).nextElementSibling.value === value + ' 秒';
+              step(1);
+              if (!displayed(initial + 0.5)) return { ok: false, detail: 'time increment failed ' + id };
+              step(-1);
+              if (!displayed(initial)) return { ok: false, detail: 'time decrement failed ' + id };
+            }
             if (classic) {
               choose('settlement-fold', '2');
               if (!await waitFor(() => byId('settlement-fold').nextElementSibling.value === '2 秒')) {
                 return { ok: false, detail: 'room did not confirm settlement settings' };
+              }
+            }
+            if (byId('walk-rules').hidden !== classic) return { ok: false, detail: 'walk rules visibility' };
+            if (!classic) {
+              const cost = byId('rule-punchCost');
+              document.querySelector('[data-for="rule-punchCost"][data-rule-step="1"]').click();
+              if (cost.value !== '9') return { ok: false, detail: 'walk rule increment' };
+              byId('walk-rules-save').click();
+              if (!await waitFor(() => byId('walk-rules-save').textContent === '已应用' && cost.value === '9')) {
+                return { ok: false, detail: 'walk rules not confirmed' };
+              }
+              byId('walk-rules-reset').click();
+              byId('walk-rules-save').click();
+              if (!await waitFor(() => byId('walk-rules-save').textContent === '已应用' && cost.value === '8')) {
+                return { ok: false, detail: 'walk rules reset' };
               }
             }
             const original = byId('game-resolution').value;
@@ -517,6 +544,36 @@ function runSmoke(win) {
           const text = document.body.innerText;
           if (coachPanel && !coachPanel.hidden) coachBtn.click();
           let stoodUp = byId('btn-stand-up').hidden;
+          if (friend && classic) {
+            const room = byId('room-code-text').textContent;
+            byId('btn-table-options').click();
+            byId('end-game').click();
+            byId('confirm-end').click();
+            if (!await waitFor(() => byId('hud-hand-badge').textContent === '未开始')) {
+              return { ok: false, detail: 'game did not reset' };
+            }
+            byId('btn-table-options').click();
+            byId('create-mode').value = 'sng';
+            byId('create-mode').dispatchEvent(new Event('change'));
+            byId('create-bb').value = '30';
+            byId('create-sng-entries').value = '2';
+            byId('save-start').click();
+            if (!await waitFor(() => byId('rank-list').children.length === 2 && hasCards() &&
+                byId('rank-list').textContent.includes('1 / 2') && !byId('floating-ranks').hidden)) {
+              return { ok: false, detail: 'SNG setup or rankings failed ' + document.body.innerText.slice(0, 240) };
+            }
+            byId('rank-toggle').click();
+            if (!byId('rank-list').hidden) return { ok: false, detail: 'ranking collapse failed' };
+            byId('btn-pause-toggle').click();
+            if (!await waitFor(() => byId('btn-pause-toggle').classList.contains('is-paused'))) {
+              return { ok: false, detail: 'could not pause SNG' };
+            }
+            byId('btn-table-options').click();
+            byId('live-blind-minutes').value = '7';
+            byId('apply-blind-minutes').click();
+            if (!await waitFor(() => byId('sng-blind-levels').textContent.includes('15 / 30 · 7 分钟')) ||
+                byId('room-code-text').textContent !== room) return { ok: false, detail: 'clock or room changed unexpectedly' };
+          }
           if (tournament) {
             byId('btn-stand-up').click();
             document.querySelector('#stand-up-modal button[value="stand"]').click();
@@ -529,6 +586,13 @@ function runSmoke(win) {
             document.querySelector('#btn-stand-up').click();
             document.querySelector('#stand-up-modal button[value="stand"]').click();
             stoodUp = await waitFor(walking);
+            if (!seatActionsHidden()) return { ok: false, detail: 'seat controls visible after standing' };
+            byId('btn-table-options').click();
+            byId('end-game').click();
+            byId('confirm-end').click();
+            if (!await waitFor(() => byId('hud-hand-badge').textContent === '未开始') || !walking() || !seatActionsHidden()) {
+              return { ok: false, detail: 'host controls after ending from rail' };
+            }
           }
           return {
             ok: stoodUp && ready && has3d && hasMount && oppCount === expected && coachOpenOk && text.includes('底池'),

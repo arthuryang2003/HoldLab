@@ -21,7 +21,7 @@
       <div class="lobby-identity">
         <span id="lobby-client-uid" title="系统自动分配，用于断线恢复进度；昵称可随时自由修改" aria-describedby="lobby-client-uid-hint">玩家 ID：—</span>
         <span id="lobby-client-uid-hint" hidden>系统自动分配，用于断线恢复进度；昵称可随时自由修改</span>
-        <span id="app-version-pill">v0.39.6</span>
+        <span id="app-version-pill">v0.40.1</span>
         <button type="button" class="btn small ghost" data-game-settings aria-haspopup="dialog">游戏设置</button>
         <button type="button" class="btn small ghost" id="btn-check-update" aria-haspopup="dialog" aria-controls="update-modal">检查更新</button>
       </div>
@@ -134,47 +134,7 @@
         </div>
 
         <label>荷官<select id="create-dealer"></select></label>
-        <label>玩法<select id="create-mode">
-          <option value="cash">常规桌</option>
-          <option value="sng">SNG 锦标赛</option>
-        </select></label>
-
-        <div class="row">
-          <label>大盲注 (BB)<input id="create-bb" type="number" min="2" step="2" value="20" required aria-describedby="create-blinds-hint"></label>
-          <label>初始筹码<input id="create-stack" type="number" min="20" value="2000" required></label>
-        </div>
-        <p id="create-blinds-hint" class="hint blinds-hint" aria-live="polite">小盲 10 / 大盲 20</p>
-        <fieldset id="create-sng" class="sng-settings" hidden disabled>
-          <legend>SNG 赛制</legend>
-          <div class="row">
-            <label>每人买入次数<input id="create-sng-entries" type="number" min="1" max="10" value="3" required></label>
-            <label>每级分钟数<input id="create-sng-minutes" type="number" min="1" max="60" value="5" required></label>
-          </div>
-          <div class="row">
-            <label>升盲方式<select id="create-sng-clock">
-              <option value="time">按时间</option>
-              <option value="hand">每手升一级（测试）</option>
-            </select></label>
-            <label>升盲上限<select id="create-sng-cap">
-              <option value="none">不限级别</option>
-              <option value="limit">指定最高级别</option>
-            </select></label>
-          </div>
-          <label hidden>最高级别<input id="create-sng-max" type="number" min="1" max="64" value="10" required disabled></label>
-          <output id="create-sng-preview" class="sng-preview" aria-live="polite" hidden></output>
-          <label>升盲速度<select id="create-sng-speed">
-            <option value="slow">慢速</option>
-            <option value="standard" selected>标准</option>
-            <option value="fast">快速（整倍升盲）</option>
-            <option value="custom">自定义</option>
-          </select></label>
-          <fieldset id="create-sng-custom" class="sng-custom" hidden disabled>
-            <legend>自定义盲注结构</legend>
-            <div id="create-sng-levels"></div>
-            <button type="button" class="btn small ghost" id="btn-sng-add-level">添加级别</button>
-          </fieldset>
-        </fieldset>
-
+        <p class="hint">进入房间后，房主可设置常规桌或 SNG，换玩法时保留房间号。</p>
         <label class="allow-coach"><input id="create-allow-coach" type="checkbox" checked>允许开启策略辅助</label>
         <label class="enable-p2p">
           <input id="create-enable-p2p" type="checkbox" checked>
@@ -273,6 +233,7 @@
           <select id="my-avatar-select"></select>
         </label>
 
+        <button type="button" class="btn small ghost" id="btn-table-options" aria-haspopup="dialog" hidden>牌桌设置</button>
         <button type="button" class="btn small ghost" id="btn-pause-toggle" hidden>暂停</button>
         <button type="button" class="btn small ghost" data-game-settings aria-haspopup="dialog">游戏设置</button>
         <button type="button" class="btn small ghost" id="btn-audio-toggle" aria-label="静音" aria-pressed="false">
@@ -320,6 +281,10 @@
             <span class="turn-countdown-progress" aria-hidden="true"></span>
           </div>
         </div>
+        <aside id="floating-ranks" aria-label="比赛排名" hidden>
+          <header id="rank-grip"><strong>比赛排名</strong><button type="button" id="rank-toggle" aria-controls="rank-list" aria-expanded="true">收起</button></header>
+          <ol id="rank-list"></ol>
+        </aside>
         <div id="board" class="board"></div>
         <div id="pot-display" class="pot" aria-label="已收筹码">0</div>
 
@@ -483,6 +448,78 @@
       </div>
     </div>
   </div>
+
+  <dialog id="table-options" aria-labelledby="table-options-title">
+    <form class="card" id="table-options-form" novalidate>
+      <header class="modal-head"><h2 id="table-options-title">牌桌设置</h2>
+        <button type="button" class="btn small ghost" id="table-options-close">关闭</button>
+      </header>
+      <fieldset id="new-game-options">
+        <label>玩法<select id="create-mode">
+          <option value="cash">常规桌</option>
+          <option value="sng">SNG 锦标赛</option>
+        </select></label>
+
+        <div class="row">
+          <label>大盲注 (BB)<input id="create-bb" type="number" min="2" step="2" value="20" required aria-describedby="create-blinds-hint"></label>
+          <label>初始筹码<input id="create-stack" type="number" min="20" value="2000" required></label>
+        </div>
+        <p id="create-blinds-hint" class="hint blinds-hint" aria-live="polite">小盲 10 / 大盲 20</p>
+        <fieldset id="create-sng" class="sng-settings" hidden disabled>
+          <legend>SNG 赛制</legend>
+          <div class="row">
+            <label>每人买入次数<input id="create-sng-entries" type="number" min="1" max="10" value="3" required></label>
+            <label>每级分钟数<input id="create-sng-minutes" type="number" min="1" max="60" value="5" required></label>
+          </div>
+          <div class="row">
+            <label>升盲方式<select id="create-sng-clock">
+              <option value="time">按时间</option>
+              <option value="hand">每手升一级（测试）</option>
+            </select></label>
+            <label>升盲上限<select id="create-sng-cap">
+              <option value="none">不限级别</option>
+              <option value="limit">指定最高级别</option>
+            </select></label>
+          </div>
+          <label hidden>最高级别<input id="create-sng-max" type="number" min="1" max="64" value="10" required disabled></label>
+          <output id="create-sng-preview" class="sng-preview" aria-live="polite" hidden></output>
+          <label>升盲速度<select id="create-sng-speed">
+            <option value="slow">慢速</option>
+            <option value="standard" selected>标准</option>
+            <option value="fast">快速（整倍升盲）</option>
+            <option value="custom">自定义</option>
+          </select></label>
+          <fieldset id="create-sng-custom" class="sng-custom" hidden disabled>
+            <legend>自定义盲注结构</legend>
+            <div id="create-sng-levels"></div>
+            <button type="button" class="btn small ghost" id="btn-sng-add-level">添加级别</button>
+          </fieldset>
+        </fieldset>
+
+      </fieldset>
+      <section id="active-game-options" hidden>
+        <strong id="active-game-summary"></strong>
+        <label id="blind-minutes-row">每级升盲时间（分钟）<input type="number" id="live-blind-minutes" min="1" max="60" required></label>
+        <p class="hint" id="active-game-hint"></p>
+        <button type="button" class="btn champagne" id="apply-blind-minutes">更新时间</button>
+        <section class="end-game-section">
+          <h3>结束本场</h3>
+          <p class="hint">保留房间号与在线玩家，清空本场筹码和成绩。未结算的手牌将取消。</p>
+          <button type="button" class="btn ghost" id="end-game">结束本场游戏</button>
+          <div id="end-game-confirm" hidden>
+            <strong>确定结束并清空本场记录？</strong>
+            <div class="modal-actions"><button type="button" class="btn ghost" id="cancel-end">取消</button>
+            <button type="button" class="btn" id="confirm-end">确认结束</button></div>
+          </div>
+        </section>
+      </section>
+      <p id="options-error" role="alert" hidden></p>
+      <footer class="modal-actions" id="new-game-actions">
+        <button class="btn ghost" type="submit" id="save-table">保存设置</button>
+        <button class="btn champagne" type="submit" id="save-start">保存并开局</button>
+      </footer>
+    </form>
+  </dialog>
 
   <dialog id="stand-up-modal" class="modal-card leave-confirm-card" aria-labelledby="stand-up-title">
     <form method="dialog">

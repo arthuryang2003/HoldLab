@@ -43,7 +43,7 @@ class SitAndGo {
       ? Math.max(1, (this.state.dealtHands ?? 0) + Number(nextHand))
       : Infinity;
     let level = 1;
-    let current = blindLevel(this.config, level);
+    let current = this.levelBlinds(level);
     let end = current.minutes * 60_000;
     let next = blindLevel(this.config, level + 1);
     while ((perHand ? level < plannedLevel : elapsedMs >= end) && next.bb !== current.bb) {
@@ -61,6 +61,18 @@ class SitAndGo {
       maxLevel,
       elapsedMs
     };
+  }
+
+  levelBlinds(level) {
+    const blinds = blindLevel(this.config, level);
+    const override = this.state.minuteChanges?.findLast(change => change.level <= level);
+    return override ? { ...blinds, minutes: override.minutes } : blinds;
+  }
+
+  setBlindMinutes(minutes, now) {
+    const { level } = this.blinds(now);
+    this.state.minuteChanges = (this.state.minuteChanges ?? []).filter(change => change.level < level);
+    this.state.minuteChanges.push({ level, minutes });
   }
 
   handDealt() {
@@ -115,7 +127,7 @@ class SitAndGo {
     }
   }
 
-  view(player, seats, players, now, moveSeats, waitingForSeats) {
+  view(player, seats, players, now, moveSeats, waitingForSeats, joinSeats, returnSeat) {
     const { level, remainingMs, nextBB, perHand, maxLevel, elapsedMs } = this.blinds(now);
     const { phase } = this.state;
     const rows = phase === 'waiting'
@@ -133,15 +145,16 @@ class SitAndGo {
         isSelf: Boolean(player?.clientUid && clientUid === player.clientUid)
       })),
       pendingMs: null,
+      minutes: this.levelBlinds(level).minutes,
+      minuteChanges: this.state.minuteChanges ?? [],
       canWithdraw: phase === 'running' && ownRow?.eliminatedHandId === null,
-      returnSeat: phase === 'running' && player?.seatIndex == null &&
-        ownRow?.eliminatedHandId === null && !ownRow.reentryPending &&
-        (seats[ownRow.seatIndex]?.stack ?? 0) > 0 ? ownRow.seatIndex : null,
+      returnSeat,
       moveSeat: ownRow?.moveSeat ?? null,
       moveSeats,
+      joinSeats,
       canReenter: Boolean(ownRow?.reentryPending && !ownRow.reentryQueued),
       reentryQueued: Boolean(ownRow?.reentryQueued),
-      canSit: phase === 'waiting'
+      canSit: joinSeats.length > 0 || returnSeat !== null
     };
   }
 }

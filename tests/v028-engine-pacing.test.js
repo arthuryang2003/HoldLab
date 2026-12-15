@@ -130,6 +130,36 @@ test('v0.28 fold keeps hand strength private until cards are shown preflop or po
   }
 });
 
+test('an already folded player can reveal during the all-in runout', () => {
+  const engine = new PokerEngine({ bigBlind: 20, maxSeats: 3, allowCoach: false }, {
+    deckFactory: () => stackedDeck(['As', 'Td', 'Kc', 'Kd', 'Qh', 'Qs', '2h', '7c', '9s', 'Jd', '3c']),
+    steppedAllInRunout: true
+  });
+  for (let seat = 0; seat < 3; seat++) engine.addPlayer(seat, { stack: 500 });
+  assert.equal(engine.startHand().ok, true);
+  act(engine, 0, FOLD);
+  assert.equal(engine.showCards(0, engine.handId).ok, false);
+  act(engine, 1, RAISE, 500);
+  act(engine, 2, CALL);
+  const before = engine.getSeatView(null);
+  assert.equal(before.allInRunout, true);
+  assert.equal(before.seats[0].canShowCards, true);
+  assert.equal(before.seats[0].holeCards, null);
+  assert.deepEqual(before.seats[1].holeCards, ['As', 'Td']);
+  assert.equal(before.seats[1].canShowCards, false);
+  assert.equal(engine.showCards(0, engine.handId + 1).code, ERROR_CODES.STALE_HAND);
+  assert.deepEqual(engine.showCards(1, engine.handId), { ok: true, alreadyShown: true });
+  assert.equal(engine.showCards(0, engine.handId).ok, true);
+  const after = engine.getSeatView(null);
+  assert.deepEqual(after.seats[0].holeCards, ['Qh', 'Qs']);
+  assert.equal(after.seats[0].canShowCards, false);
+  assert.deepEqual(after.allInEquities, before.allInEquities);
+  while (engine.allInRunout) engine.advanceRunoutStep();
+  assert.equal(engine.phase, PHASES.HAND_OVER);
+  assert.deepEqual(engine.getSeatView(null).seats[0].holeCards, ['Qh', 'Qs']);
+  assert.equal(engine.settlement.payouts[0], undefined);
+});
+
 function connect(room, joinFields) {
   const socket = new EventEmitter();
   const messages = [];

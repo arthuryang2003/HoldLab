@@ -236,20 +236,9 @@ class PokerEngine {
     return true;
   }
 
-  moveSittingOutPlayer(fromSeat, toSeat) {
-    const seat = this.seats[fromSeat];
-    if (this.isHandInProgress() || !seat?.sittingOut || this.seats[toSeat] !== null) return false;
-    this.seats[fromSeat] = null;
-    Object.assign(seat, {
-      seatIndex: toSeat,
-      inHand: false,
-      holeCards: null,
-      shownCards: false,
-      streetBet: 0,
-      totalCommitted: 0,
-      allIn: false
-    });
-    this.seats[toSeat] = seat;
+  releaseUnplayedSeat(seatIndex) {
+    if (this.seats[seatIndex]?.inHand !== false) return false;
+    this.seats[seatIndex] = null;
     return true;
   }
 
@@ -957,8 +946,8 @@ class PokerEngine {
   }
 
   showCards(seatIndex, handId) {
-    if (this.phase !== PHASES.HAND_OVER || !(this.handId > 0)) {
-      return fail(ERROR_CODES.ILLEGAL_ACTION, '只能在本手结束后亮牌');
+    if ((this.phase !== PHASES.HAND_OVER && !this.allInRunout) || !(this.handId > 0)) {
+      return fail(ERROR_CODES.ILLEGAL_ACTION, '只能在全下发牌或本手结束后亮牌');
     }
     if (handId != null && handId !== this.handId) {
       return fail(ERROR_CODES.STALE_HAND, '该亮牌请求属于另一手牌');
@@ -967,7 +956,7 @@ class PokerEngine {
     if (!p?.inHand || !Array.isArray(p.holeCards) || p.holeCards.length !== 2) {
       return fail(ERROR_CODES.ILLEGAL_ACTION, '该座位没有可亮出的底牌');
     }
-    if (p.shownCards === true) return { ok: true, alreadyShown: true };
+    if (p.shownCards === true || (this.allInRunout && !p.folded)) return { ok: true, alreadyShown: true };
     p.shownCards = true;
     this.log(seatIndex, `${p.nickname} 亮出了底牌 ${fmtCards(p.holeCards)}`);
     return { ok: true };
@@ -979,11 +968,12 @@ class PokerEngine {
     const revealShowdown =
       this.settlement && this.settlement.reason === 'showdown' && this.settlement.handId === this.handId;
     const handOver = this.phase === PHASES.HAND_OVER;
+    const canReveal = handOver || this.allInRunout;
     const seats = this.seats.map((p) => {
       if (!p) return null;
       const hasCards = !!(p.inHand && p.holeCards && !p.folded);
       const shownCards = !!p.shownCards;
-      const revealed = ((revealShowdown || this.allInRunout) && !p.folded) || (handOver && shownCards);
+      const revealed = ((revealShowdown || this.allInRunout) && !p.folded) || (canReveal && shownCards);
       const holeCards = p.inHand && p.holeCards && (p.seatIndex === viewerSeat || revealed)
         ? p.holeCards.slice()
         : null;
@@ -1014,8 +1004,8 @@ class PokerEngine {
           ? describeCurrentHand(p.holeCards, this.board, true)
           : null,
         shownCards,
-        canShowCards: handOver && p.inHand && Array.isArray(p.holeCards) && p.holeCards.length === 2
-          && !shownCards && !(revealShowdown && !p.folded),
+        canShowCards: canReveal && p.inHand && Array.isArray(p.holeCards) && p.holeCards.length === 2
+          && !revealed,
         lastAction: p.lastAction,
         lastActionType: p.lastActionType,
         raiseLevel: p.raiseLevel

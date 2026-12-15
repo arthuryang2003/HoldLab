@@ -32,6 +32,12 @@
     }
   }
 
+  const walkRuleControls = [
+    { id: 'rule-batCost', label: '挥棒体力（点）', max: 100, step: 1, value: 16 },
+    { id: 'rule-jumpCost', label: '跳跃体力（点）', max: 100, step: 1, value: 10 },
+    { id: 'rule-punchCost', label: '出拳体力（点）', max: 100, step: 1, value: 8 },
+    { id: 'rule-pickupDelayMs', label: '重新拾棒等待（秒）', max: 10, step: 0.1, value: 1.5, description: 'walk-rules-pickup-hint' },
+  ];
   const dialog = document.createElement('dialog');
   dialog.id = 'game-settings-modal';
   dialog.setAttribute('aria-labelledby', 'game-settings-title');
@@ -39,7 +45,7 @@
     <form method="dialog">
       <header class="game-settings-header">
         <h2 id="game-settings-title">设置</h2>
-        <button type="submit" class="icon-close" aria-label="关闭设置" autofocus>×</button>
+        <button type="submit" formnovalidate class="icon-close" aria-label="关闭设置" autofocus>×</button>
       </header>
       <div class="game-settings-row">
         <label for="game-volume">游戏音量</label>
@@ -99,23 +105,39 @@
           <div id="game-table-options"></div>
           <fieldset id="settlement-times" hidden>
             <legend>结算展示时间</legend>
-            <div class="game-settings-row">
+            <div class="game-settings-row settlement-time-row">
               <label for="settlement-fold">弃牌收池</label>
-              <div class="game-settings-slider">
-                <input id="settlement-fold" type="range" min="1" max="30" step="0.5">
-                <output for="settlement-fold"></output>
-              </div>
+              <input id="settlement-fold" type="range" min="1" max="30" step="0.5">
+              <output for="settlement-fold"></output>
+              <button type="button" class="btn small ghost settlement-step" data-settlement-step="-1" data-for="settlement-fold" aria-label="缩短弃牌收池展示时间">−</button>
+              <button type="button" class="btn small ghost settlement-step" data-settlement-step="1" data-for="settlement-fold" aria-label="延长弃牌收池展示时间">+</button>
             </div>
-            <div class="game-settings-row">
+            <div class="game-settings-row settlement-time-row">
               <label for="settlement-showdown">摊牌</label>
-              <div class="game-settings-slider">
-                <input id="settlement-showdown" type="range" min="1" max="30" step="0.5">
-                <output for="settlement-showdown"></output>
-              </div>
+              <input id="settlement-showdown" type="range" min="1" max="30" step="0.5">
+              <output for="settlement-showdown"></output>
+              <button type="button" class="btn small ghost settlement-step" data-settlement-step="-1" data-for="settlement-showdown" aria-label="缩短摊牌展示时间">−</button>
+              <button type="button" class="btn small ghost settlement-step" data-settlement-step="1" data-for="settlement-showdown" aria-label="延长摊牌展示时间">+</button>
             </div>
             <div class="settlement-footer">
               <span>全桌从下次结算起生效</span>
               <button type="button" class="btn small ghost" id="settlement-reset">恢复默认</button>
+            </div>
+          </fieldset>
+          <fieldset id="walk-rules" hidden>
+            <legend>房间设置 · 体力与拾取</legend>
+            ${walkRuleControls.map(({ id, label, max, step, value, description }) => `
+              <div class="game-settings-row walk-rule-row">
+                <label for="${id}">${label}</label>
+                <button type="button" class="btn small ghost rule-step" data-rule-step="-1" data-for="${id}" aria-label="减少${label}">−</button>
+                <input id="${id}" type="number" min="0" max="${max}" step="${step}" value="${value}" required${description ? ` aria-describedby="${description}"` : ''}>
+                <button type="button" class="btn small ghost rule-step" data-rule-step="1" data-for="${id}" aria-label="增加${label}">+</button>
+              </div>
+            `).join('')}
+            <p id="walk-rules-pickup-hint">仅限制被打掉球棒的人。设为 0 可立即重新拾取。</p>
+            <div class="walk-rules-actions">
+              <button type="button" class="btn small ghost" id="walk-rules-reset">恢复默认</button>
+              <button type="button" class="btn small" id="walk-rules-save">应用全房</button>
             </div>
           </fieldset>
         </details>

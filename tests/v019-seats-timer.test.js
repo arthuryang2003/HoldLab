@@ -198,15 +198,23 @@ test('v0.19 host manages an AI seat and a guest chooses seat 4 before playing', 
   assert.equal(observer.initial.seats[4].holeCards, null);
   assert.equal(observer.initial.seats[4].hasCards, true);
   observer.send({ type: 'take_seat', seatIndex: 3 });
-  const pendingSeat = await observer.receive((m) => m.type === 'error');
-  assert.equal(pendingSeat.code, 'HAND_IN_PROGRESS');
-  host.send({ type: 'add_ai', seatIndex: 3, difficulty: 'advanced' });
+  const welcome = await observer.receive((m) => m.type === 'welcome');
+  assert.equal(welcome.seatIndex, 3);
+  const joined = await observer.state(v => v.viewerSeat === 3);
+  assert.equal(joined.actingSeat, 4);
+  assert.equal(joined.handId, preflop.handId);
+  assert.equal(joined.seats[3].inHand, false);
+  assert.equal(joined.seats[3].holeCards, null);
+  assert.equal(joined.seats[4].holeCards, null);
+  assert.equal(joined.legalActions, null);
+  host.send({ type: 'add_ai', seatIndex: 2, difficulty: 'advanced' });
   const pendingAi = await host.receive((m) => m.type === 'error');
   assert.equal(pendingAi.code, 'HAND_IN_PROGRESS');
   act(friend, preflop.handId, 'fold', 'fold');
   const ended = await friend.state((v) => v.phase === 'hand_over');
   assert.equal(ended.settlement.reason, 'fold');
-  assert.equal(ended.seats[3], null);
+  assert.equal(ended.seats[3].nickname, 'Observer');
+  assert.equal(ended.seats[3].stack, joined.seats[3].stack);
 });
 
 test('v0.19 a turn expires into a fold when a call is owed', async (t) => {

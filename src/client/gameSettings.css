@@ -172,16 +172,28 @@
   font-size: 12px;
 }
 
-#settlement-times {
+#settlement-times,
+#walk-rules {
   min-width: 0;
   margin: 4px 0 12px;
   padding: 4px 12px 12px;
   border: 1px solid var(--gold-border);
   border-radius: var(--radius-md);
 }
-#settlement-times legend { padding-inline: 6px; color: var(--gold-bright); }
-#settlement-times .game-settings-slider { grid-template-columns: minmax(0, 1fr) 7ch; }
-#settlement-times input { width: 100%; min-width: 0; }
+#settlement-times legend,
+#walk-rules legend { padding-inline: 6px; color: var(--gold-bright); }
+#settlement-times .settlement-time-row {
+  grid-template-columns: minmax(2em, 1fr) 34px 7ch 34px;
+  grid-template-areas: "label minus value plus" "slider slider slider slider";
+  gap: 5px 6px;
+  padding-block: 8px;
+}
+#settlement-times label { grid-area: label; }
+#settlement-times input { grid-area: slider; width: 100%; min-width: 0; }
+#settlement-times output { grid-area: value; color: var(--gold-bright); font-variant-numeric: tabular-nums; text-align: center; }
+#settlement-times .settlement-step { min-height: 34px; padding: 0; font-size: 16px; }
+#settlement-times [data-settlement-step="-1"] { grid-area: minus; }
+#settlement-times [data-settlement-step="1"] { grid-area: plus; }
 .settlement-footer {
   display: flex;
   flex-wrap: wrap;
@@ -190,4 +202,43 @@
   align-items: center;
   color: var(--hud-muted);
   font-size: 12px;
+}
+
+#walk-rules .walk-rule-row {
+  grid-template-columns: minmax(2em, 1fr) 34px minmax(3.6em, 4.5em) 34px;
+  gap: 6px;
+  padding-block: 5px;
+}
+
+#walk-rules .rule-step {
+  min-height: 34px;
+  padding: 0;
+  font-size: 16px;
+}
+
+#walk-rules input[type="number"] {
+  min-width: 0;
+  width: 100%;
+  height: 34px;
+  padding: 4px;
+  border: 1px solid var(--gold-border);
+  border-radius: 6px;
+  background: var(--bg-mid);
+  color: var(--hud-text);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  cursor: text;
+}
+
+#walk-rules-pickup-hint {
+  margin: 4px 0 10px;
+  font-size: 12px;
+}
+
+.walk-rules-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
 }

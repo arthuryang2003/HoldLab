@@ -4,6 +4,18 @@
 
 [项目说明与运行指南](./README.md) · [产品需求](./PROJECT.md) · [开发进度与交接](./PROGRESS.md)
 
+## v0.40.1 · 即时换座与房间规则
+
+服务端为每个旁观者生成 joinSeats、returnSeat。take_seat 成功后立即发送新座位的 welcome 和 state。正在结算的手牌保留原座投入、行动和权益，新座位用 movedFromSeat 关联，旧座位视图用 movedToSeat 避免重复列账。结算后转移筹码、统计和 SNG 身份。未参与本手的新座位可再次离座。
+
+房主通过 set_walk_rules 提交 rules。房间校验 batCost、jumpCost、punchCost 为 0 到 100 的整数，pickupDelayMs 为 0 到 10000 间的 100 毫秒整数倍。walkRules 随房间广播并写入迁移快照。掉棒时按当时配置记录本人拾取截止时间，walk_state.pickupRemainingMs 只发本人。主动放下不触发等待。
+
+## v0.40.0 · 房间和本场牌局分离
+
+房主发送 configure_game，config 包含 mode、bigBlind、startingStack 和可选 sng，start 决定是否立即发牌。仅等待或已完赛时可重配。end_game 清理各计时器并替换引擎，保留房间连接、漫游世界和递增 handId。等待阶段不显示旧手号。set_blind_minutes 以当前级别为起点记录 minuteChanges，保留之前级别的耗时，兼容快照恢复。
+
+SNG 按身份和座位生成本人 joinSeats、moveSeats 和 returnSeat。服务端复核报名、换座预约和重入资格，允许暂停时入座和买入。全下发牌阶段沿用 show_cards 与 handId 校验，只有主动亮出的弃牌者底牌面向其他座位公开。场景投影 cardRects 给桌面金额布局，发牌和弃牌动画期间同步更新。
+
 ## v0.39.6 · 站立金额标签
 
 仅调整场景内的金额精灵。下注高度 0.36，底池高度 0.40，宽度随高度同比例缩放。两种金额都以 String(amount) 绘制。

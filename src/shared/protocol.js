@@ -47,6 +47,14 @@
       -Math.PI * 0.33, -Math.PI * 0.14, Math.PI * 0.04, Math.PI * 0.26]
   };
 
+  const WALK_RULE_DEFAULTS = Object.freeze({ batCost: 16, jumpCost: 10, punchCost: 8, pickupDelayMs: 1500 });
+  function isWalkRules(rules) {
+    return !!rules && ['batCost', 'jumpCost', 'punchCost'].every(key =>
+      Number.isInteger(rules[key]) && rules[key] >= 0 && rules[key] <= 100) &&
+      Number.isInteger(rules.pickupDelayMs) && rules.pickupDelayMs >= 0 &&
+      rules.pickupDelayMs <= 10000 && rules.pickupDelayMs % 100 === 0;
+  }
+
   const SETTLEMENT_DEFAULTS = Object.freeze({ foldMs: 3000, showdownMs: 4500 });
   function isSettlementMs(value) {
     return Number.isInteger(value) && value >= 1000 && value <= 30000 && value % 500 === 0;
@@ -55,6 +63,9 @@
   const CLIENT_MSG = Object.freeze({
     JOIN: 'join',
     START_HAND: 'start_hand',
+    CONFIGURE_GAME: 'configure_game',
+    END_GAME: 'end_game',
+    SET_BLIND_MINUTES: 'set_blind_minutes',
     ACTION: 'action',
     SHOW_CARDS: 'show_cards',
     SEND_GIFT: 'send_gift',
@@ -62,6 +73,7 @@
     SET_DEALER: 'set_dealer',
     SET_PAUSED: 'set_paused',
     SET_TURN_TIME_LIMIT: 'set_turn_time_limit',
+    SET_WALK_RULES: 'set_walk_rules',
     SET_SETTLEMENT_TIMES: 'set_settlement_times',
     REBUY: 'rebuy',
     SNG_DECLINE: 'sng_decline',
@@ -409,6 +421,8 @@
     PHASE_LABELS,
     ACTION_TYPES,
     SEAT_ANGLE_TEMPLATES,
+    WALK_RULE_DEFAULTS,
+    isWalkRules,
     SETTLEMENT_DEFAULTS,
     isSettlementMs,
     CLIENT_MSG,

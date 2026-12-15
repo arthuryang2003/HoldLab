@@ -1,6 +1,6 @@
 'use strict';
 
-const { SEAT_ANGLE_TEMPLATES, SERVER_MSG, AVATARS } = require('../shared/protocol');
+const { SEAT_ANGLE_TEMPLATES, SERVER_MSG, AVATARS, WALK_RULE_DEFAULTS } = require('../shared/protocol');
 
 const STEP = 50;
 const RADIUS = 0.45;
@@ -22,8 +22,6 @@ const SPRINT_SPEED = 0.36;
 const MAX_STAMINA = 100;
 const SPRINT_COST = 1;
 const SPRINT_RESTART_STAMINA = 15;
-const PUNCH_COST = 8;
-const BAT_SWING_COST = 16;
 const STAMINA_RECOVERY_DELAY = 700;
 const STAMINA_RECOVERY_PER_STEP = 1;
 const GRAVITY = 0.06;
@@ -49,6 +47,7 @@ class WalkRoom {
   constructor(room) {
     this.room = room;
     this.actors = new Map();
+    this.pickupBlockedUntil = new Map();
     const angles = SEAT_ANGLE_TEMPLATES[room.config.maxSeats];
     this.seats = angles.map(a => ({
       x: (TABLE_RX + CHAIR_CLEARANCE) * Math.cos(a),
@@ -151,7 +150,7 @@ class WalkRoom {
     }
     if (!this.actors.size) {
       if (this.timer) {
-        this.stop();
+        this.stop({ keepPickupCooldowns: true });
         this.send();
       }
       return;
@@ -160,12 +159,13 @@ class WalkRoom {
     this.send();
   }
 
-  stop() {
+  stop({ keepPickupCooldowns = false } = {}) {
     clearInterval(this.timer);
     this.timer = null;
     for (const bat of this.bats) this.returnBat(bat);
     this.seatHits.clear();
     this.actors.clear();
+    if (!keepPickupCooldowns) this.pickupBlockedUntil.clear();
   }
 
   near(p) {
@@ -177,8 +177,8 @@ class WalkRoom {
       const returning = this.room.canReturnToSeat?.(p.clientUid, i) ??
         (player?.leftTable && player.clientUid === p.clientUid && this.room.engine?.seats[i]?.leftTable);
       if (i === 0 && this.room.hostSeatReserved) return;
-      if (!returning && (player || this.room._sngSeatsLocked?.()) &&
-          !this.room.canMoveSngSeat?.(p.clientUid, i)) return;
+      const available = this.room.canJoinSngSeat?.(p.clientUid, i) ?? !player;
+      if (!returning && !available && !this.room.canMoveSeat?.(p.clientUid, i)) return;
       const d = distance(s, p);
       if (d <= range) {
         seat = i;
@@ -216,8 +216,12 @@ class WalkRoom {
     return result;
   }
 
-  availableBat(p) {
-    if (p.bat || p.airborne) return null;
+  pickupRemainingMs(p, now) {
+    return Math.max(0, (this.pickupBlockedUntil.get(p.clientUid) ?? now) - now);
+  }
+
+  availableBat(p, now) {
+    if (p.bat || p.airborne || this.pickupRemainingMs(p, now)) return null;
     let nearest = null;
     let range = 1.8;
     for (const bat of this.bats) {
@@ -231,8 +235,8 @@ class WalkRoom {
     return nearest;
   }
 
-  canPickUp(p) {
-    return Boolean(this.availableBat(p));
+  canPickUp(p, now = Date.now()) {
+    return Boolean(this.availableBat(p, now));
   }
 
   returnBat(bat) {
@@ -276,8 +280,9 @@ class WalkRoom {
     if (pickup === true) p.pickup = true;
   }
 
-  strike(p) {
-    const cost = p.bat ? BAT_SWING_COST : PUNCH_COST;
+  strike(p, now) {
+    const { batCost, punchCost, pickupDelayMs } = this.room.walkRules ?? WALK_RULE_DEFAULTS;
+    const cost = p.bat ? batCost : punchCost;
     if (p.stamina < cost) return;
     this.spendStamina(p, cost);
     p.punch = p.bat ? 440 : 200;
@@ -329,6 +334,7 @@ class WalkRoom {
     const behind = range > 0 && Math.cos(hitYaw - target.yaw) > ATTACK_FACING_DOT;
     if (target.bat && (p.bat || behind)) {
       this.dropBat(target, { x: x * (p.bat ? 0.32 : 0.16), y: p.bat ? 0.4 : 0.24, z: z * (p.bat ? 0.32 : 0.16) });
+      if (pickupDelayMs) this.pickupBlockedUntil.set(target.clientUid, now + pickupDelayMs);
     }
     return swing;
   }
@@ -348,6 +354,7 @@ class WalkRoom {
   }
 
   spendStamina(p, amount) {
+    if (!amount) return;
     p.stamina -= amount;
     p.recoverAfter = STAMINA_RECOVERY_DELAY;
     if (!p.stamina && p.sprint) p.sprintExhausted = true;
@@ -399,9 +406,12 @@ class WalkRoom {
     return true;
   }
 
-  step() {
-    const now = Date.now();
-    let dirty = false;
+  step(now = Date.now()) {
+    const { jumpCost } = this.room.walkRules ?? WALK_RULE_DEFAULTS;
+    let dirty = this.pickupBlockedUntil.size > 0;
+    for (const [uid, until] of this.pickupBlockedUntil) {
+      if (until <= now) this.pickupBlockedUntil.delete(uid);
+    }
     for (const [seatIndex, hit] of this.seatHits) {
       if (hit <= STEP || (seatIndex !== -1 && !this.room.players.has(seatIndex))) this.seatHits.delete(seatIndex);
       else this.seatHits.set(seatIndex, hit - STEP);
@@ -431,7 +441,7 @@ class WalkRoom {
           this.dropBat(p, p.airborne ? { x: 0, y: p.vy, z: 0 } : null);
           dirty = true;
         } else {
-          const bat = this.availableBat(p);
+          const bat = this.availableBat(p, now);
           if (bat) {
             bat.owner = p;
             p.bat = bat;
@@ -440,7 +450,8 @@ class WalkRoom {
         }
       }
       p.pickup = false;
-      if (p.jump && !p.airborne) {
+      if (p.jump && !p.airborne && p.stamina >= jumpCost) {
+        this.spendStamina(p, jumpCost);
         p.airborne = true;
         p.vy = JUMP_SPEED;
       }
@@ -475,7 +486,7 @@ class WalkRoom {
     const swings = [];
     for (const p of this.actors.values()) {
       if (p.attack) {
-        const swing = this.strike(p);
+        const swing = this.strike(p, now);
         if (swing) {
           swings.push(swing);
           dirty = true;
@@ -487,10 +498,10 @@ class WalkRoom {
         dirty = true;
       }
     }
-    if (dirty) this.send(swings);
+    if (dirty) this.send(swings, now);
   }
 
-  send(swings) {
+  send(swings, now = Date.now()) {
     const players = Array.from(this.actors.values(), p => ({
       clientUid: p.clientUid, nickname: p.nickname, avatar: p.avatar,
       x: p.x, y: p.y, z: p.z, yaw: p.yaw, hp: p.hp, punch: p.punch, hit: p.hit, stun: 0,
@@ -515,7 +526,8 @@ class WalkRoom {
       this.room._send(ws, {
         type: SERVER_MSG.WALK_STATE, players, bats, seatHits,
         swings: swings?.length ? swings : undefined,
-        nearSeat, nearPeekSeat, nearBat: Boolean(p && this.canPickUp(p))
+        nearSeat, nearPeekSeat, nearBat: Boolean(p && this.canPickUp(p, now)),
+        pickupRemainingMs: p ? this.pickupRemainingMs(p, now) : 0
       });
     }
   }
