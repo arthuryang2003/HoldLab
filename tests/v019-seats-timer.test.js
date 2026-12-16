@@ -8,7 +8,7 @@ const WebSocket = require('ws');
 const { RoomServer } = require('../src/server/roomServer');
 const network = require('../src/server/network');
 const { normalizeBlinds } = require('../src/shared/protocol');
-const { stackedDeck } = require('../src/engine/deck');
+const { stackedDeck } = require('../src/games/poker/engine/deck');
 
 async function startRoom(t, options = {}) {
   const room = new RoomServer({

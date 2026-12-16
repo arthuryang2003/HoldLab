@@ -4,39 +4,78 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src ws: wss:; style-src 'self' 'unsafe-inline'; script-src 'self'">
-  <title>HoldLab · 德州扑克</title>
+  <title>HoldLab v0.56.0</title>
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="gameSettings.css">
+  <link rel="stylesheet" href="../games/mahjong/client/mahjong.css">
+  <link rel="stylesheet" href="../games/mahjong/client/rulesForm.css">
+  <link rel="stylesheet" href="../games/mahjong/client/ceremony.css">
+  <link rel="stylesheet" href="../games/mahjong/client/yaku.css">
+  <link rel="stylesheet" href="../games/pool/client/pool.css">
+  <link rel="stylesheet" href="../games/club.css">
+  <link rel="stylesheet" href="clubUI.css">
 </head>
 <body>
   <!-- ==================== 大厅 ==================== -->
   <section id="lobby" class="screen">
-    <div class="lobby-backdrop-decor" aria-hidden="true"></div>
+
 
     <header class="brand">
-      <div>
-        <h1>HoldLab · 德州扑克</h1>
-        <p>私人扑克室 · AI 实战与策略教学</p>
-      </div>
+      <div class="club-brand-name"><span class="club-mark" aria-hidden="true">♠</span><div><span class="club-kicker">HOLDLAB</span>
+        <h1>私人会所</h1></div></div>
       <div class="lobby-identity">
         <span id="lobby-client-uid" title="系统自动分配，用于断线恢复进度；昵称可随时自由修改" aria-describedby="lobby-client-uid-hint">玩家 ID：—</span>
         <span id="lobby-client-uid-hint" hidden>系统自动分配，用于断线恢复进度；昵称可随时自由修改</span>
-        <span id="app-version-pill">v0.40.1</span>
+        <span id="app-version-pill">v0.56.0</span>
         <button type="button" class="btn small ghost" data-game-settings aria-haspopup="dialog">游戏设置</button>
+        <button type="button" class="btn small ghost" id="lobby-saves" data-open-lobby-saves aria-haspopup="dialog">房间存档</button>
         <button type="button" class="btn small ghost" id="btn-check-update" aria-haspopup="dialog" aria-controls="update-modal">检查更新</button>
       </div>
     </header>
 
     <div class="lobby-grid">
+      <form id="form-join" class="card" autocomplete="off">
+        <div class="card-head"><h2>加入好友</h2><p class="hint">使用房间号或局域网邀请地址</p></div>
+
+        <label>房间号
+          <input id="join-invite" placeholder="输入 6 位房间号，如 AB12CD" spellcheck="false" required>
+        </label>
+        <div class="join-actions">
+          <button type="submit" class="btn gold-btn" id="btn-join">加入房间</button>
+          <button type="button" class="btn ghost" id="btn-join-cancel" hidden>取消连接</button>
+        </div>
+        <p id="join-status" class="join-status" role="status" aria-live="polite" aria-atomic="true" hidden></p>
+        <details class="lobby-more"><summary>昵称、形象和网络</summary><div class="lobby-fields"><label>我的昵称（可自定义）<input id="join-nick" maxlength="20" placeholder="输入你的牌桌昵称"></label>
+        <label>我的动物形象<select id="join-avatar"></select></label>
+
+        <details class="network-config">
+          <summary>高级网络设置（可选）</summary>
+          <label>自定义 P2P 节点
+            <input id="join-p2p-peers" placeholder="tcp://节点:11010，多个用逗号分隔" spellcheck="false">
+          </label>
+        </details></div></details>
+      </form>
+
       <!-- 主卡片：AI 实战练习桌（直接开打） -->
       <form id="form-ai" class="card card-hero" autocomplete="off">
         <div class="card-head">
-          <h2>AI 实战练习桌</h2>
-          <p class="hint">与 1–8 名 AI 练习，支持连续对局和对手标签。</p>
+          <span class="lobby-emblem practice-emblem" aria-hidden="true">♣</span><div><h2>AI 练习</h2><p class="hint">单人练牌，不用等好友。</p></div>
         </div>
 
-        <div class="field-group">
-          <label for="ai-table-mode">玩法</label>
+        <div class="row lobby-game-row">
+          <label>呈现方式<select id="ai-presentation"><option value="walk">3D · 会所</option><option value="classic">2D · 牌桌</option></select></label>
+          <label id="ai-game-field" hidden>游戏<select id="ai-game" class="lobby-game-picker"></select></label>
+          <p id="ai-club-hint" class="hint">进入会所后，在牌桌设置终端选择玩法。</p>
+        </div>
+        <button type="submit" class="btn champagne lobby-cta" id="btn-ai-start">开始练习</button>
+        <details class="lobby-more"><summary>游戏参数和形象</summary><div class="lobby-fields">
+          <label id="ai-riichi-presentation" hidden>麻将桌规<button type="button" class="mj-open-rules" aria-haspopup="dialog">东风 · 5+20 秒</button></label>
+          <div id="ai-shanghai-options" class="row" hidden>
+            <label>上海打法<select id="ai-variant"><option value="qiao">敲麻</option><option value="qing">清混碰</option></select></label>
+            <label>思考时间<select id="ai-shanghai-clock"></select></label>
+          </div>
+          <div class="field-group poker-practice-field">
+          <label for="ai-table-mode">德扑玩法</label>
           <select id="ai-table-mode">
             <option value="cash">常规桌</option>
             <option value="sng">SNG 锦标赛</option>
@@ -53,7 +92,7 @@
           <input type="hidden" id="ai-avatar" value="shiba">
         </div>
 
-        <div class="row">
+        <div class="row poker-practice-field">
           <div class="field-group">
             <label for="ai-count">AI 对手数量 <span id="ai-count-badge" class="inline-pill">3 名 AI · 4人桌</span></label>
             <input id="ai-count" type="range" min="1" max="8" step="1" value="3">
@@ -68,74 +107,41 @@
           </div>
         </div>
 
-        <div class="field-group">
-          <span class="field-label">荷官</span>
-          <div id="ai-dealer-picker" class="dealer-grid" role="radiogroup" aria-label="选择荷官"></div>
-          <input type="hidden" id="ai-dealer">
-        </div>
 
-        <div class="row row-3">
+        <div class="row poker-practice-field">
           <label>大盲注 (BB)<input id="ai-bb" type="number" min="2" step="2" value="20" required aria-describedby="ai-blinds-hint"></label>
           <label>初始筹码<input id="ai-stack" type="number" min="20" value="2000" required></label>
-          <label>行动时限
-            <select id="ai-turn-limit">
-              <option value="0" selected>不限时</option>
-              <option value="30">30 秒</option>
-              <option value="45">45 秒</option>
-              <option value="60">60 秒</option>
-            </select>
-          </label>
         </div>
-        <p id="ai-blinds-hint" class="hint blinds-hint" aria-live="polite">小盲 10 / 大盲 20</p>
+        <p id="ai-blinds-hint" class="hint blinds-hint poker-practice-field" aria-live="polite">小盲 10 / 大盲 20</p>
 
-        <label class="allow-coach"><input id="ai-allow-coach" type="checkbox" checked>允许开启策略辅助</label>
-        <button type="submit" class="btn champagne big" id="btn-ai-start">立即与 AI 开打</button>
+        </div></details>
       </form>
 
       <form id="form-create" class="card" autocomplete="off">
         <div class="card-head">
-          <h2>好友联机开桌</h2>
-          <p class="hint">创建房间后可邀请好友，也可补充 AI 凑桌。</p>
+          <span class="lobby-emblem create-emblem" aria-hidden="true">中</span><div><h2>创建房间</h2><p class="hint">开一桌，再邀请好友加入。</p></div>
         </div>
-        <div class="field-group">
-          <label for="create-presentation">房间版本</label>
-          <select id="create-presentation">
-            <option value="classic" selected>2D 版 · 经典牌桌</option>
-            <option value="walk">3D 预览版</option>
-          </select>
+        <div class="row lobby-game-row">
+          <label>呈现方式<select id="create-presentation"><option value="walk">3D · 会所</option><option value="classic">2D · 牌桌</option></select></label>
+          <label id="create-game-field" hidden>游戏<select id="create-game" class="lobby-game-picker"></select></label>
+          <p id="create-club-hint" class="hint">创建空会所，进入后在终端选择玩法。</p>
         </div>
 
-        <div class="row">
+        <button type="submit" class="btn jade lobby-cta" id="btn-create">创建并进入</button>
+        <details class="lobby-more"><summary>游戏参数、存档和网络</summary><div class="lobby-fields">
+          <button type="button" class="btn ghost lobby-restore" data-open-lobby-saves aria-haspopup="dialog">读取房间存档<small>恢复整个房间，包括全部楼层与牌局</small></button>
+          <label id="create-riichi-presentation" hidden>麻将桌规<button type="button" class="mj-open-rules" aria-haspopup="dialog">东风 · 5+20 秒</button></label>
+          <div id="create-shanghai-options" class="row" hidden>
+            <label>上海打法<select id="create-variant"><option value="qiao">敲麻</option><option value="qing">清混碰</option></select></label>
+            <label>思考时间<select id="create-shanghai-clock"></select></label>
+            <label>电脑补位<select id="create-shanghai-ai"><option value="0">不补位</option><option value="1">最多 1 名</option><option value="2">最多 2 名</option><option value="3" selected>最多 3 名</option></select></label>
+          </div>
+          <div class="row">
           <label>房主昵称（可自定义）<input id="create-nick" maxlength="20" value="房主" required></label>
           <label>我的动物形象<select id="create-avatar"></select></label>
         </div>
 
-        <div class="row">
-          <label>牌桌人数
-            <select id="create-max-seats">
-              <option value="2">2 人桌</option>
-              <option value="3">3 人桌</option>
-              <option value="4">4 人桌</option>
-              <option value="5">5 人桌</option>
-              <option value="6" selected>6 人桌</option>
-              <option value="7">7 人桌</option>
-              <option value="8">8 人桌</option>
-              <option value="9">9 人桌</option>
-            </select>
-          </label>
-          <label>行动时限
-            <select id="create-turn-limit">
-              <option value="0">不限时</option>
-              <option value="30" selected>30 秒</option>
-              <option value="45">45 秒</option>
-              <option value="60">60 秒</option>
-            </select>
-          </label>
-        </div>
 
-        <label>荷官<select id="create-dealer"></select></label>
-        <p class="hint">进入房间后，房主可设置常规桌或 SNG，换玩法时保留房间号。</p>
-        <label class="allow-coach"><input id="create-allow-coach" type="checkbox" checked>允许开启策略辅助</label>
         <label class="enable-p2p">
           <input id="create-enable-p2p" type="checkbox" checked>
           <span>开启跨网直连（内置 P2P，好友仅凭房间号加入）</span>
@@ -146,37 +152,11 @@
           <label>自定义 P2P 节点
             <input id="create-p2p-peers" placeholder="tcp://节点:11010，多个用逗号分隔" spellcheck="false">
           </label>
-        </details>
+        </details></div></details>
 
-        <button type="submit" class="btn jade" id="btn-create">创建并进入房间</button>
       </form>
 
-      <form id="form-join" class="card" autocomplete="off">
-        <div class="card-head">
-          <h2>加入好友牌桌</h2>
-          <p class="hint">版本跟随房主。2D 版点击空位入座，3D 预览版走到空位旁按 E。</p>
-        </div>
 
-        <label>房间号
-          <input id="join-invite" placeholder="输入 6 位房间号，如 AB12CD" spellcheck="false" required>
-        </label>
-        <label>我的昵称（可自定义）<input id="join-nick" maxlength="20" placeholder="输入你的牌桌昵称"></label>
-        <label>我的动物形象<select id="join-avatar"></select></label>
-
-        <details class="network-config">
-          <summary>高级网络设置（可选）</summary>
-          <label>自定义 P2P 节点
-            <input id="join-p2p-peers" placeholder="tcp://节点:11010，多个用逗号分隔" spellcheck="false">
-          </label>
-        </details>
-
-        <p class="join-tip hint">局域网邀请地址也可粘贴到房间号栏。<br>断线后，可用原邀请信息重新连接。</p>
-        <p id="join-status" class="join-status" role="status" aria-live="polite" aria-atomic="true" hidden></p>
-        <div class="join-actions">
-          <button type="submit" class="btn gold-btn" id="btn-join">加入好友牌桌</button>
-          <button type="button" class="btn ghost" id="btn-join-cancel" hidden>取消连接</button>
-        </div>
-      </form>
     </div>
 
     <p id="lobby-error" class="lobby-error" role="alert"></p>
@@ -201,7 +181,7 @@
   <section id="table-screen" class="screen hidden sidebar-collapsed">
     <div class="table-main">
       <!-- 顶部工具栏 -->
-      <header id="conn-bar" class="conn-bar">
+      <header id="conn-bar" class="conn-bar club-toolbar" aria-label="会所与德州操作">
         <span id="conn-text" class="conn-pill">未连接</span>
         <span id="conn-ping" class="conn-ping" role="group" aria-label="网络延迟" hidden><span id="conn-ping-value">--</span></span>
         <button type="button" class="btn small champagne" id="btn-reconnect" hidden>重新连接</button>
@@ -232,15 +212,18 @@
           <span>形象</span>
           <select id="my-avatar-select"></select>
         </label>
-
+        <button type="button" class="btn small ghost" data-room-settings>房间设置</button>
+        <button type="button" class="btn small ghost" data-open-sound>声音</button>
         <button type="button" class="btn small ghost" id="btn-table-options" aria-haspopup="dialog" hidden>牌桌设置</button>
+        <button type="button" class="btn small ghost" data-game-settings title="游戏设置（漫游或持杆时按 G）" aria-haspopup="dialog">游戏设置</button>
+        <button type="button" class="btn small ghost" id="pool-pause" hidden>暂停本局</button>
+
         <button type="button" class="btn small ghost" id="btn-pause-toggle" hidden>暂停</button>
-        <button type="button" class="btn small ghost" data-game-settings aria-haspopup="dialog">游戏设置</button>
         <button type="button" class="btn small ghost" id="btn-audio-toggle" aria-label="静音" aria-pressed="false">
           <span aria-hidden="true">🔊</span><span>音效</span>
         </button>
         <button type="button" class="btn small ghost" id="btn-hand-ranks" aria-haspopup="dialog" aria-controls="hand-ranks-modal">牌力说明</button>
-        <button type="button" class="btn small ghost" id="btn-toggle-sidebar" title="展开/收起房间信息与行动记录">牌局面板</button>
+        <button type="button" class="btn small ghost" id="btn-toggle-sidebar" title="展开/收起行动记录">牌局面板</button>
         <button type="button" class="btn small champagne" id="btn-return-seat" hidden>回到原座</button>
         <button type="button" class="btn small ghost" id="btn-stand-up" aria-haspopup="dialog" hidden>离座</button>
         <button type="button" class="btn small ghost" id="btn-leave">返回大厅</button>
@@ -251,12 +234,13 @@
               <span><kbd>W/S</kbd> <kbd>↑/↓</kbd> 前后</span>
               <span><kbd>A/D</kbd> <kbd>←/→</kbd> 横移</span>
               <span><kbd>鼠标</kbd> 转向</span>
-              <span><kbd>右键</kbd> 释放鼠标</span>
-              <span><kbd>左键</kbd> 攻击</span>
+              <span><kbd>G</kbd> 游戏设置</span>
+              <span><kbd>右键</kbd> 漫游时释放鼠标</span>
+              <span><kbd>左键</kbd> <span id="walk-primary">攻击</span></span>
               <span><kbd>Shift</kbd> 冲刺</span>
               <span><kbd>空格</kbd> 跳跃</span>
-              <span><kbd>E</kbd> 靠近空位入座</span>
-              <span><kbd>F</kbd> <span id="walk-bat">拾放球棒</span></span>
+              <span><kbd>E</kbd> 入座／电梯／桌边设置</span>
+              <span><kbd>F</kbd> <span id="walk-bat">取放物品</span></span>
             </div>
           </details>
           <span id="walk-lock-hint" class="walk-lock-hint" role="status" hidden>点击场景回到漫游</span>
@@ -266,6 +250,9 @@
       <!-- 全幅 3D 舞台与牌桌 HUD -->
       <div class="stage-wrap" id="stage-wrap">
         <div id="scene3d-mount" class="scene3d-mount" tabindex="-1" aria-label="3D 牌桌舞台"></div>
+        <div id="pool-stage" hidden></div>
+        <div id="lift-hint" class="club-prompt" hidden></div>
+        <span id="lift-reticle" aria-hidden="true" hidden></span>
         <div id="table-badges" class="table-badges-layer" aria-live="polite"></div>
 
         <!-- 1-8 名对手环绕 HUD -->
@@ -308,7 +295,7 @@
         <!-- 底部自己的座位 HUD -->
         <div id="my-seat" class="my-seat-layer"></div>
 
-        <section id="walk-hud" class="walk-hud" aria-label="场内走动" hidden>
+        <section id="walk-hud" class="walk-hud club-prompt" aria-label="场内走动" hidden>
           <div class="walk-hud-main">
             <button type="button" id="walk-seats" class="btn small ghost" aria-expanded="false" aria-controls="opponents">座位</button>
             <strong id="walk-status" role="status">走到空位旁即可入座</strong>
@@ -358,19 +345,6 @@
 
     <!-- 右侧可折叠房间信息与行动记录面板 -->
     <aside id="sidebar" class="sidebar">
-      <div class="panel" id="room-panel">
-        <h3>房间信息</h3>
-        <div class="room-code-row">
-          <span>房间号</span>
-          <code id="room-code-text">—</code>
-          <button type="button" class="btn small" id="btn-copy-room-code">复制房间号</button>
-        </div>
-        <div class="kv"><span>联机状态</span><span id="network-mode">—</span></div>
-        <div class="kv"><span>盲注</span><span id="blinds-text">—</span></div>
-        <div class="kv"><span>手数</span><span id="hand-text">—</span></div>
-        <div class="kv"><span>策略辅助</span><span id="coach-status">—</span></div>
-      </div>
-
       <div class="panel" id="settlement-panel" hidden>
         <h3>本手结算</h3>
         <div id="settlement"></div>
@@ -387,11 +361,6 @@
           <ol id="sng-blind-levels"></ol>
         </details>
         <button type="button" class="btn small ghost" id="btn-sng-withdraw" aria-haspopup="dialog" hidden>退出本场比赛</button>
-      </div>
-
-      <div class="panel" id="ledger-panel">
-        <h3 id="ledger-title">买入与盈亏</h3>
-        <ul id="ledger-list" role="list"></ul>
       </div>
 
       <div class="panel log-panel">
@@ -449,11 +418,52 @@
     </div>
   </div>
 
+  <dialog id="room-settings" class="club-panel" aria-labelledby="room-title">
+    <header class="modal-head"><h2 id="room-title">房间设置</h2><button type="button" class="btn small ghost" id="close-room">关闭</button></header>
+      <div class="panel" id="room-panel">
+        <h3>房间信息</h3>
+        <div class="room-code-row">
+          <span>房间号</span>
+          <code id="room-code-text">—</code>
+          <button type="button" class="btn small" id="btn-copy-room-code">复制房间号</button>
+        </div>
+        <div class="kv"><span>联机状态</span><span id="network-mode">—</span></div>
+      </div>
+    <section id="room-saves" aria-labelledby="save-heading" hidden>
+      <h3 id="save-heading">房间存档</h3>
+      <p class="hint">每个槽位保存整个房间的所有楼层、玩家位置和对局进度。存档在本机加密保存，恢复后先暂停，好友可用原设备回座。</p>
+      <div id="save-slots"></div>
+      <div id="save-confirm" hidden>
+        <p id="save-question"></p>
+        <button type="button" class="btn small ghost" id="save-confirm-cancel">取消</button>
+        <button type="button" class="btn small danger" id="save-confirm-apply">确认</button>
+      </div>
+      <p id="save-status" role="status"></p>
+    </section>
+    <section id="room-floors" aria-labelledby="room-floors-title" hidden>
+      <h3 id="room-floors-title">楼层管理</h3>
+      <p class="hint">只可删除无人、无未完牌局的楼层。其余楼层将依次重新编号。</p>
+      <ul id="room-floor-list"></ul>
+      <div id="room-floor-confirm" hidden>
+        <p id="room-floor-question"></p>
+        <div class="room-floor-actions"><button type="button" class="btn small ghost" id="room-floor-cancel">取消</button>
+          <button type="button" class="btn small danger" id="room-floor-delete">确认删除</button></div>
+      </div>
+      <p role="status" id="room-floor-status" hidden></p>
+    </section>
+    <div id="room-rules"></div>
+  </dialog>
   <dialog id="table-options" aria-labelledby="table-options-title">
     <form class="card" id="table-options-form" novalidate>
       <header class="modal-head"><h2 id="table-options-title">牌桌设置</h2>
         <button type="button" class="btn small ghost" id="table-options-close">关闭</button>
       </header>
+      <div id="poker-desk-settings">
+        <div class="row"><label>座位数量<select id="desk-capacity" aria-describedby="desk-capacity-hint"></select><small id="desk-capacity-hint" class="hint"></small></label>
+          <label class="desk-check"><input id="desk-coach" type="checkbox"><span>允许策略辅助</span></label></div>
+        <button type="button" class="btn small ghost" id="apply-desk">应用人数与辅助设置</button>
+        <div id="desk-controls"></div>
+      </div>
       <fieldset id="new-game-options">
         <label>玩法<select id="create-mode">
           <option value="cash">常规桌</option>
@@ -513,6 +523,9 @@
           </div>
         </section>
       </section>
+      <details class="game-settings-section" open>
+        <summary>座位与 AI</summary><div id="poker-terminal-seats" class="terminal-seats"></div>
+      </details>
       <p id="options-error" role="alert" hidden></p>
       <footer class="modal-actions" id="new-game-actions">
         <button class="btn ghost" type="submit" id="save-table">保存设置</button>
@@ -614,13 +627,67 @@
     </div>
   </dialog>
 
+  <dialog id="world-panel" class="club-panel" aria-labelledby="world-panel-title">
+    <header><div><small>HOLDLAB / CLUB</small><h2 id="world-panel-title">楼层导航</h2></div><button id="world-panel-close" type="button" class="icon-close" aria-label="关闭">×</button></header>
+    <div id="world-panel-body"></div>
+  </dialog>
+  <dialog id="mj-end-confirm" class="club-panel" aria-labelledby="mj-confirm-title">
+    <form method="dialog">
+      <header><h2 id="mj-confirm-title"></h2></header>
+      <p id="mj-confirm-message"></p>
+      <div class="room-floor-actions">
+        <button type="submit" class="btn small ghost" value="cancel" autofocus>取消</button>
+        <button type="submit" class="btn small champagne" value="confirm" id="mj-confirm-apply">确认</button>
+      </div>
+    </form>
+  </dialog>
+  <section id="mahjong-floor" aria-label="日本麻将" hidden>
+    <div class="mj-stage" id="mj-stage"></div>
+
+    <header id="mj-toolbar" class="conn-bar mj-top club-toolbar" aria-label="牌桌操作">
+      <span id="mj-connection-anchor" hidden></span>
+      <span id="mj-floor-number" class="hud-pill">日本麻将</span>
+      <span class="spacer"></span>
+      <button type="button" class="btn small ghost" data-room-settings aria-haspopup="dialog">房间设置</button>
+      <button type="button" class="btn small ghost" data-open-sound aria-haspopup="dialog">声音</button>
+      <button type="button" class="btn small ghost" id="mj-desk" aria-haspopup="dialog" hidden>牌桌设置</button>
+      <button type="button" class="btn small ghost" data-game-settings title="游戏设置（漫游或持杆时按 G）" aria-haspopup="dialog">游戏设置</button>
+      <button type="button" class="btn small ghost" id="mj-pause" hidden>暂停本局</button>
+      <button type="button" class="btn small ghost danger" id="mj-end" aria-haspopup="dialog" hidden>结束游戏</button>
+      <button type="button" class="btn small ghost" id="mj-yaku" aria-haspopup="dialog" hidden>役种一览</button>
+      <button type="button" class="btn small ghost" id="mj-panel-toggle" aria-controls="mj-match-panel" aria-expanded="false">牌局面板</button>
+      <button type="button" class="btn small ghost" id="btn-poker-floor">离座</button>
+      <button type="button" class="btn small ghost" id="mj-leave" aria-haspopup="dialog">返回大厅</button>
+    </header>
+    <aside class="mj-match-panel" id="mj-match-panel" aria-label="麻将牌局信息" hidden></aside>
+    <div class="mj-round" id="mj-round"></div>
+    <div id="mj-seats" class="mj-seats" aria-label="座位与点数"></div>
+    <footer class="mj-console">
+      <div id="mj-status" role="status">正在加载牌桌…</div>
+      <div id="mj-choices" class="mj-choices"></div>
+      <div class="mj-hand-tray">
+        <div id="mj-hand" class="mj-hand" aria-label="手牌"></div>
+        <div id="mj-self-exposed" class="mj-self-exposed" aria-label="我的副露与花牌"></div>
+      </div>
+    </footer>
+  </section>
+  <div id="speaking-hud" class="speaking-hud" aria-label="正在讲话" aria-live="polite" hidden></div>
   <div id="toast" class="toast" hidden></div>
 
+  <script src="../games/poker/manifest.js"></script>
+  <script src="../games/mahjong/manifest.js"></script>
+  <script src="../games/shanghai/manifest.js"></script>
+  <script src="../games/pool/manifest.js"></script>
+  <script src="../games/registry.js"></script>
   <script src="../shared/protocol.js"></script>
-  <script src="clientLogic.js"></script>
+  <script src="../games/poker/client/logic.js"></script>
+  <script src="../games/mahjong/client/rulesForm.js"></script>
   <script src="audio.js"></script>
   <script src="gameSettings.js"></script>
   <script type="module" src="scene3d.js"></script>
+  <script src="voice.js"></script>
+  <script src="../games/poker/client/ledger.js"></script>
+  <script src="roomSaves.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

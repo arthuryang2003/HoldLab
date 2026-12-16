@@ -1,6 +1,6 @@
 'use strict';
 
-const protocol = require('../shared/protocol');
+const protocol = require('../../../shared/protocol');
 const { CATEGORY, evaluateHand } = require('./evaluator');
 
 const { ACTION_TYPES, PHASES } = protocol;

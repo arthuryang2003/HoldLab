@@ -1,6 +1,6 @@
 'use strict';
 
-const { blindLevel } = require('../shared/protocol');
+const { blindLevel } = require('../../shared/protocol');
 
 class SitAndGo {
   constructor(config, snapshot) {

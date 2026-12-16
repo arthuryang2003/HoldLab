@@ -195,26 +195,18 @@
     aiCount: $('ai-count'),
     aiCountBadge: $('ai-count-badge'),
     aiDifficulty: $('ai-difficulty'),
-    aiDealerPicker: $('ai-dealer-picker'),
-    aiDealer: $('ai-dealer'),
     aiBb: $('ai-bb'),
     aiBlindsHint: $('ai-blinds-hint'),
-    aiTurnLimit: $('ai-turn-limit'),
     aiStack: $('ai-stack'),
-    aiAllowCoach: $('ai-allow-coach'),
     btnAiStart: $('btn-ai-start'),
 
     // Friend create form
     formCreate: $('form-create'),
     createNick: $('create-nick'),
     createAvatar: $('create-avatar'),
-    createMaxSeats: $('create-max-seats'),
-    createTurnLimit: $('create-turn-limit'),
-    createDealer: $('create-dealer'),
     createBb: $('create-bb'),
     createBlindsHint: $('create-blinds-hint'),
     createStack: $('create-stack'),
-    createAllowCoach: $('create-allow-coach'),
     createEnableP2p: $('create-enable-p2p'),
     createP2pPeers: $('create-p2p-peers'),
     btnCreate: $('btn-create'),
@@ -327,10 +319,6 @@
     roomCode: $('room-code-text'),
     btnCopyRoomCode: $('btn-copy-room-code'),
     networkMode: $('network-mode'),
-    coachStatus: $('coach-status'),
-    blindsText: $('blinds-text'),
-    handText: $('hand-text'),
-    ledgerList: $('ledger-list'),
     settlementPanel: $('settlement-panel'),
     settlement: $('settlement'),
     actionLog: $('action-log'),
@@ -482,7 +470,7 @@
 
   function displayVersion(value) {
     const version = typeof value === 'string' ? value.trim() : '';
-    return version ? `v${version.replace(/^v/i, '')}` : 'v0.40.1';
+    return version ? `v${version.replace(/^v/i, '')}` : 'v0.56.0';
   }
 
   function bindUpdateControls() {
@@ -494,6 +482,7 @@
     async function loadVersion() {
       try {
         el.appVersionPill.textContent = displayVersion(await bridge?.getAppVersion?.());
+        document.title = `HoldLab · ${el.appVersionPill.textContent}`;
       } catch (_) {
         el.appVersionPill.textContent = displayVersion();
       }
@@ -620,8 +609,10 @@
   }
 
   function showScreen(screen) {
+    if (screen === 'table' && isFlatClubTable()) return;
     const isTable = screen === 'table';
     if (!isTable) {
+      el.tableScreen.classList.remove('club-pending');
       el.tableScreen.classList.add('sidebar-collapsed');
       el.btnToggleSidebar.setAttribute('aria-expanded', 'false');
       el.sidebar.inert = true;
@@ -649,9 +640,9 @@
   function setConnectionStatus(text, showReconnect, statusClass) {
     if (el.connText) el.connText.textContent = text || '';
     if (el.btnReconnect) el.btnReconnect.hidden = !showReconnect;
-    if (el.connBar) {
-      el.connBar.classList.remove('online', 'disconnected');
-      if (statusClass) el.connBar.classList.add(statusClass);
+    for (const bar of [el.connBar,$('mj-toolbar')]) {
+      bar.classList.remove('online', 'disconnected');
+      if (statusClass) bar.classList.add(statusClass);
     }
   }
 
@@ -683,7 +674,7 @@
   }
 
   function ensure3DInitialized() {
-    if (state.mode !== 'online' || !el.scene3dMount) return false;
+    if (state.mode !== 'online' || isFlatClubTable() || !el.scene3dMount) return false;
     const api = window.HoldLab3D;
     if (!api || typeof api.init !== 'function') {
       if (state.scene3dRetries < 25) {
@@ -707,6 +698,8 @@
         if (typeof api.syncView === 'function' && state.view) {
           api.syncView({ ...state.view, walkEnabled: !!state.welcome?.walk });
         }
+        syncFloorScene();
+        if (poolUi) api.setPoolController(poolUi);
         syncWalkScene();
         if (typeof api.resize === 'function') {
           api.resize();
@@ -1182,34 +1175,12 @@
     }
 
     // AI hero dealer picker
-    if (el.aiDealerPicker) {
-      clearChildren(el.aiDealerPicker);
-      const current = (el.aiDealer && el.aiDealer.value) || DEALER_LIST[0].id;
-      for (const dl of DEALER_LIST) {
-        const btn = createEl('button', `dealer-option${dl.id === current ? ' selected' : ''}`);
-        btn.type = 'button';
-        btn.dataset.dealerId = dl.id;
-        btn.setAttribute('role', 'radio');
-        btn.setAttribute('aria-checked', dl.id === current ? 'true' : 'false');
-        btn.appendChild(createEl('span', 'dl-title', dl.short));
-        btn.appendChild(createEl('span', 'dl-sub', dl.desc || dl.name));
-        btn.addEventListener('click', () => {
-          if (el.aiDealer) el.aiDealer.value = dl.id;
-          for (const child of el.aiDealerPicker.children) {
-            const sel = child.dataset.dealerId === dl.id;
-            child.classList.toggle('selected', sel);
-            child.setAttribute('aria-checked', sel ? 'true' : 'false');
-          }
-        });
-        el.aiDealerPicker.appendChild(btn);
-      }
-    }
+
 
     // Lobby and table selects
     populateSelectOptions(el.createAvatar, AVATAR_LIST, (a) => `${a.emoji} ${a.name}`, 'bear');
     populateSelectOptions(el.joinAvatar, AVATAR_LIST, (a) => `${a.emoji} ${a.name}`, 'rabbit');
     populateSelectOptions(el.myAvatarSelect, AVATAR_LIST, (a) => `${a.emoji} ${a.name}`);
-    populateSelectOptions(el.createDealer, DEALER_LIST, (d) => d.name, DEALER_LIST[0].id);
     populateSelectOptions(el.dealerSelect, DEALER_LIST, (d) => d.name, DEALER_LIST[0].id);
 
     // AI count slider label
@@ -1275,6 +1246,7 @@
   }
 
   function closeWs() {
+    setSocialFloor(0);
     stopWalkingInput();
     releaseWalkPointerLock();
     stopPing();
@@ -1294,15 +1266,466 @@
   function sendWs(payload) {
     if (!isWsOpen()) return false;
     try {
-      state.ws.send(JSON.stringify(payload));
+      state.ws.send(JSON.stringify(socialFloor && payload.type !== protocol.CLIENT_MSG.JOIN ? { ...payload, floorId: socialFloor } : payload));
       return true;
     } catch (_) {
       return false;
     }
   }
 
+  let socialFloor = 0, socialGame = 'poker';
+  function isClubTable(game){return protocol.clubGame(game)?.supports2D===false;}
+  let mahjongView = null;
+  let mahjongUi = null;
+  let renderFloorEpoch = 0;
+  const voice = window.HoldLabVoice({
+    onMicChange(enabled){if(socialFloor)sendWs({type:protocol.CLIENT_MSG.VOICE_PRESENCE,enabled});},
+    transmit(audio, crossFloor) {
+      if (state.ws?.bufferedAmount < 16_384) sendWs({ type: protocol.CLIENT_MSG.VOICE_FRAME, audio, crossFloor });
+    },
+    changeScope(crossFloor) { sendWs({ type: protocol.CLIENT_MSG.SET_VOICE_SCOPE, crossFloor }); },
+    identify: uid => clubSnapshot?.members.find(m=>m.uid===uid)?.nickname,
+    onTalkers: ids => {
+      state.scene3d?.setSpeaking?.(ids);
+      const sp=clubSnapshot?.members.find(m=>m.uid===state.welcome?.clientUid)?.uid;
+      if(ids.has('self')&&sp)state.scene3d?.setSpeaking?.(new Set([...ids,sp]));
+      for(const badge of document.querySelectorAll('[data-voice-uid]'))badge.classList.toggle('is-speaking',ids.has(badge.dataset.voiceUid));
+    },
+    spatial(uid, floor) {
+      if (isClubTable(socialGame) && clubSeated && !carryingCue()) {
+        const s = mahjongView?.seats || [];
+        const peer = s.findIndex(p => p.uid === uid);
+        const self = mahjongView?.selfSeat ?? -1;
+        const pan = peer < 0 || self < 0 ? 0 : [0, 0.64, 0, -0.64][(peer - self + 4) % 4];
+        return { gain: 0.9, pan, name: s[peer]?.name };
+      }
+      const { players = [] } = state.walkFrame || {};
+      const me = players.find(p => p.clientUid === state.welcome?.clientUid);
+      const other = players.find(p => p.clientUid === uid);
+      if (!me || !other) return { gain: 0.85, pan: 0, name: other?.nickname };
+      const dx = other.x - me.x, dz = other.z - me.z, distance = Math.hypot(dx, dz);
+      const pan = distance > 0 ? Math.max(-0.9, Math.min(0.9, (dx * Math.cos(me.yaw) + dz * Math.sin(me.yaw)) / distance)) : 0;
+      return { gain: Math.max(0, 1 - Math.max(0, distance - 2) / 12) ** 2, pan, name: other.nickname };
+    }
+  });
+  voice.attach($('game-voice-settings'), true);
+  window.addEventListener('keydown',e=>{if(e.code==='KeyV'&&!e.repeat&&!e.target.closest?.('input,textarea,select,[contenteditable=true]'))voice.setTalkKey(true);});
+  window.addEventListener('keyup',e=>{if(e.code==='KeyV')voice.setTalkKey(false);});
+  window.addEventListener('blur',()=>voice.setTalkKey(false));
+
+  let clubSeated = false, clubSnapshot = null, worldPanelState = null, liftTravelling = false;
+  voice.bindHud($('speaking-hud'));
+  const worldPanel = $('world-panel');
+  function floorNumber(id){return clubSnapshot?.floors?.find(f=>f.id===id)?.number??id;}
+  function isFlatClubTable(){return clubSnapshot?.flatTable===true&&isClubTable(socialGame);}
+  function isFloorPoker(){return socialFloor!=null&&socialGame==='poker'&&(clubSnapshot?.basePoker===false||socialFloor>1);}
+  let poolUi = null;
+  function carryingCue(){return clubSnapshot?.holdingCue===true;}
+  function playingPoolWithCue(){return socialGame==='pool'&&carryingCue()&&clubSnapshot.cueFloor===socialFloor;}
+  function isClubMahjongSeated(){
+    return !isFlatClubTable() && clubSeated && (socialGame==='riichi'||socialGame==='shanghai');
+  }
+  function syncFloorScene(){
+    if(!socialFloor)return;
+    if (!state.scene3dReady || isFlatClubTable()) return;
+    const id=socialFloor||1;
+    state.scene3d.setClubFloor(id,mahjongView,socialGame,floorNumber(id),{seated:isClubMahjongSeated()});
+  }
+  function updatePoolButtons(){
+    const active=playingPoolWithCue() && mahjongView?.canManage && mahjongView.phase==='playing';
+    $('pool-pause').hidden=!active;
+    const waiting=mahjongView?.paused&&mahjongView.waitReason;
+    $('pool-pause').disabled=!!waiting;
+    $('pool-pause').textContent=waiting||(mahjongView?.paused?'继续本局':'暂停本局');
+  }
+  $('pool-pause').onclick=()=>sendWs({type:protocol.CLIENT_MSG.MAHJONG_CONFIG,paused:!mahjongView?.paused});
+
+
+  function setSocialFloor(floor, seated = false, game = 'poker') {
+    const overlay=$('mahjong-floor'), stage=$('pool-stage');
+    const changed=socialFloor!==floor||socialGame!==game;
+    const flat=!!floor&&clubSnapshot?.flatTable===true&&isClubTable(game);
+    const playMahjong=flat||seated&&(game==='riichi'||game==='shanghai');
+    const held=game==='pool'&&carryingCue()&&clubSnapshot.cueFloor===floor;
+    if (playMahjong) $('mj-floor-number').textContent=protocol.CLUB_GAMES[game].label+(flat?'':' · '+floorNumber(floor)+'F');
+    if (!floor) {
+      if ($('room-settings').open) $('room-settings').close();
+      finishRename('');
+    }
+    if (floor&&!changed&&clubSeated===seated&&stage.hidden===!held&&overlay.hidden===!playMahjong&&overlay.classList.contains('direct-table')===flat) {
+      syncFloorScene();return;
+    }
+    const epoch=++renderFloorEpoch;
+    if (poolUi) {state.scene3d?.setPoolController(null);poolUi.close();poolUi=null;}
+    mahjongUi?.close();mahjongUi=null;
+    if ($('mj-end-confirm').open) $('mj-end-confirm').close('cancel');
+    // Picking up a cue changes only the tools in the walker's hands.
+    if (changed||game!=='pool') {
+      stopWalkingInput();clearPeek();
+      if (!liftTravelling) {
+        if(playMahjong||!floor)releaseWalkPointerLock();
+        walkYaw=null;
+      }
+    }
+    if (changed) {
+      if($('table-options').open)$('table-options').close();
+      state.walkFrame=null;voice.changeFloor(floor);state.view=null;state.pending=false;state.lastTurnKey=null;
+      if(worldPanel.open)worldPanel.close();
+    }
+    if (changed||clubSeated!==seated) mahjongView=null;
+    socialFloor=floor;socialGame=game;clubSeated=seated;
+    stage.hidden=!held;overlay.hidden=!playMahjong;
+    overlay.classList.toggle('direct-table',flat);
+    overlay.classList.toggle('mj-immersive',playMahjong&&!flat);
+    el.tableScreen.classList.toggle('club-upstairs',game!=='poker');
+    el.tableScreen.classList.toggle('pool-room',game==='pool');
+    el.tableScreen.classList.toggle('holding-cue',held);
+    el.tableScreen.classList.toggle('mahjong-seated',isClubMahjongSeated());
+    el.tableScreen.inert=playMahjong;
+    const connection=[el.connText,el.connPing,el.btnReconnect];
+    if(playMahjong)$('mj-connection-anchor').before(...connection);
+    else if(el.connText.parentElement!==el.connBar)el.connBar.prepend(...connection);
+    updatePoolButtons();
+    if (!floor) {liftTravelling=false;clubSnapshot=null;return;}
+    if (flat) {
+      el.lobby.classList.add('hidden');el.tableScreen.classList.add('hidden');dispose3D();
+    } else {
+      if(el.tableScreen.classList.contains('hidden'))showScreen('table');
+      if(!state.scene3dReady)ensure3DInitialized();
+      syncFloorScene();
+      if(game==='poker'&&state.view)sync3DView(state.view);
+      if(game!=='pool'||changed)resize3D();
+    }
+    renderWalkHud();
+    if(!playMahjong&&!held)return;
+    if(playMahjong){
+      $('btn-poker-floor').hidden=flat;
+      overlay.setAttribute('aria-label',protocol.CLUB_GAMES[game].label);
+      $('mj-yaku').hidden=game!=='riichi';
+      $('mj-desk').hidden=$('mj-pause').hidden=$('mj-end').hidden=true;
+    }
+    import('../games/client.js').then(registry=>registry.load[game]()).then(({mount})=>{
+      if(epoch!==renderFloorEpoch)return;
+      const send=payload=>epoch===renderFloorEpoch&&sendWs({type:held?protocol.CLIENT_MSG.POOL_ACTION:protocol.CLIENT_MSG.MAHJONG_ACTION,floorId:floor,...payload});
+      if(held){
+        poolUi=mount(send,{stage,mouseSensitivity:()=>window.HoldLabSettings?.sensitivity??1});
+        state.scene3d?.setPoolController(poolUi);
+        if(mahjongView)poolUi.update(mahjongView);
+        if(state.walkFrame)poolUi.updateWalk(state.walkFrame);
+        syncClubInput();
+      }else{
+        mahjongUi=mount(send,openFloorTablePanel,{direct:flat,floorId:floor,floorNumber:()=>floorNumber(floor),game,clubScene:window.HoldLab3D});
+        if(mahjongView)mahjongUi.update(mahjongView);
+      }
+    }).catch(err=>{if(epoch===renderFloorEpoch)showToast('游戏画面加载失败：'+err.message);});
+  }
+  $('btn-poker-floor').addEventListener('click', () => {
+    if(isFlatClubTable())return;
+    if(socialGame==='pool')return;
+    if (mahjongView?.phase==='playing'&&!mahjongView.paused) {
+      if(mahjongView.canManage)openMahjongConfirm('stand');
+      else showToast('请先请房主或桌主暂停，再离座。');
+      return;
+    }
+    sendWs({type:protocol.CLIENT_MSG.MAHJONG_SEAT,stand:true});
+  });
+  let mahjongConfirm=null;
+  const mahjongDialog=$('mj-end-confirm');
+  function openMahjongConfirm(action){
+    const view=mahjongView;
+    if(!view?.canManage||view.phase!=='playing'||mahjongDialog.open||liftTravelling)return;
+    if(worldPanel.open)worldPanel.close();
+    mahjongConfirm={action,floor:socialFloor,roundId:view.roundId};
+    const end=action==='end';
+    $('mj-confirm-title').textContent=end?'结束当前对局？':'暂停并离座？';
+    $('mj-confirm-message').textContent=end?'本局立即结束，未完成的小局不结算。房间、桌规及当前在座玩家保留。':'本局会暂停，座位保留，回到原座可以继续。';
+    $('mj-confirm-apply').classList.toggle('danger',end);
+    $('mj-confirm-apply').textContent=end?'确认结束':'暂停并离座';
+    mahjongDialog.returnValue='cancel';mahjongDialog.showModal();
+  }
+  $('mj-end').onclick=()=>openMahjongConfirm('end');
+  mahjongDialog.querySelector('form').addEventListener('submit',event=>{
+    event.preventDefault();
+    const confirmed=event.submitter?.value==='confirm';
+    const pending=mahjongConfirm;mahjongConfirm=null;
+    mahjongDialog.close(confirmed?'confirm':'cancel');
+    const view=mahjongView;
+    if(!confirmed||!pending||view?.phase!=='playing'||!view.canManage||
+      socialFloor!==pending.floor||view.roundId!==pending.roundId)return;
+    if(pending.action==='end')sendWs({type:protocol.CLIENT_MSG.MAHJONG_CONFIG,end:true,roundId:view.roundId,revision:view.revision});
+    else sendWs({type:protocol.CLIENT_MSG.MAHJONG_SEAT,stand:true,pauseFirst:true});
+  });
+  mahjongDialog.addEventListener('close',()=>{if(!mahjongDialog.open)mahjongConfirm=null;});
+  $('mj-leave').addEventListener('click',()=>setLeaveConfirmOpen(true));
+
+  function worldButton(text, onclick) {
+    const b=document.createElement('button'); b.type='button'; b.className='btn small champagne'; b.textContent=text; b.onclick=onclick; return b;
+  }
+  function poolTerminalControls(body,mode,view,send){
+    const hint=document.createElement('p');hint.setAttribute('role','status');
+    const buttons=document.createElement('div');buttons.className='floor-desk-actions';
+    let saving=null;
+    function configure(start){
+      const {roundId,revision}=mahjongView;
+      const payload={type:protocol.CLIENT_MSG.MAHJONG_CONFIG,config:{mode:mode.value},roundId,revision,
+        ...(start?{start:true}:{}),...(playingPoolWithCue()?{heldPool:true,confirmRestart:false}:{})};
+      if(!sendWs(payload))return;
+      if(start){worldPanel.close();return;}
+      saving=mode.value;hint.textContent='正在保存…';
+    }
+    const save=worldButton('保存设置',()=>configure(false));
+    save.className='btn small ghost';
+    function refresh(){
+      const current=mahjongView, playing=current.phase==='playing';
+      const paired=current.seats.filter(s=>s.uid).length>1;
+      mode.querySelector('[value="solo"]').disabled=paired;
+      mode.disabled=current.phase!=='waiting'||paired||!current.canManage;
+      save.disabled=mode.disabled||mode.value===current.config.mode;
+      buttons.replaceChildren();
+      if(playing){
+        const pause=worldButton(current.paused?'继续比赛':'暂停比赛',()=>send({paused:!current.paused}));
+        pause.disabled=!!(current.paused&&current.waitReason);
+        const end=worldButton('结束比赛',()=>openMahjongConfirm('end'));end.classList.add('danger');
+        buttons.append(pause,end);hint.textContent=current.waitReason||'结束比赛后可以切换模式，球杆留在手中。';
+      }else{
+        const changed=mode.value!==current.config.mode;
+        const local=state.conn?.clubPractice||state.conn?.practiceMahjong||current.localDuel;
+        const required=mode.value==='solo'||local?1:2;
+        const ready=current.seats.filter(s=>s.uid).length===required&&!current.waitReason&&current.canManage;
+        const start=worldButton(changed?'保存并开始比赛':current.phase==='finished'?'再来一局':'开始比赛',()=>{
+          if(changed)return configure(true);
+          if(sendWs({type:protocol.CLIENT_MSG.POOL_ACTION,action:'start',roundId:current.roundId,revision:current.revision}))worldPanel.close();
+        });
+        start.disabled=!ready;
+        buttons.append(save,start);
+        hint.textContent=current.waitReason||(!ready?'请先到左侧杆架取杆，当前模式需要 '+required+' 位持杆玩家。':
+          changed?'开始比赛时将同时保存所选模式。':'已准备好，可以开始比赛。');
+      }
+    }
+    let revision=view.revision, ready=view.canStart;
+    worldPanelState.updatePool=next=>{
+      if(!next.canManage){worldPanel.close();return;}
+      if(revision!==next.revision||ready!==next.canStart||saving===next.config.mode){
+        revision=next.revision;ready=next.canStart;
+        const confirmed=saving===next.config.mode;
+        if(confirmed||next.phase!=='waiting')mode.value=next.config.mode;
+        refresh();
+        if(confirmed){saving=null;hint.textContent='模式已保存。'+hint.textContent;}
+      }
+    };
+    mode.addEventListener('change',refresh);refresh();body.append(hint,buttons);
+  }
+  function renderWorldPanel() {
+    if(!worldPanelState)return;
+    const body=$('world-panel-body');
+    if(socialGame!=='poker'&&body.contains($('poker-desk-settings')))$('new-game-options').before($('poker-desk-settings'));
+    if(socialGame==='empty'){
+      $('world-panel-title').textContent='为本层选择游戏';
+      const choices=Object.entries(protocol.CLUB_GAMES).map(([game,info])=>worldButton(info.label,()=>{
+        if(sendWs({type:protocol.CLIENT_MSG.FLOOR_ASSIGN,game}))worldPanel.close();
+      }));
+      body.replaceChildren(...choices);return;
+    }
+    if(socialGame==='poker')return;
+    const view=mahjongView;if(!view)return;
+    if(socialGame==='pool'||socialGame==='shanghai'){
+      const pool=socialGame==='pool', local=!!state.conn?.practiceMahjong, playing=view.phase==='playing';
+      $('world-panel-title').textContent=protocol.CLUB_GAMES[socialGame].label+' · 本桌设置';
+      const send=props=>{sendWs({type:protocol.CLIENT_MSG.MAHJONG_CONFIG,...props});worldPanel.close();};
+      const fields=document.createElement('div');fields.className='floor-settings-grid';
+      const select=(label,options,value)=>{
+        const row=document.createElement('label'),input=document.createElement('select');
+        for(const [k,name] of Object.entries(options))input.add(new Option(name,k));
+        input.value=String(value);input.disabled=playing;row.append(label,input);fields.append(row);return input;
+      };
+      const mode=pool?select('模式',{solo:'单人清台',duel:local||state.conn?.clubPractice?'双人同机':'双人联机'},view.config.mode)
+        :select('打法',{qiao:'敲麻',qing:'清混碰'},view.config.variant);
+      const clock=!pool&&select('思考时间',Object.fromEntries(Object.entries(protocol.RIICHI_CLOCKS).map(([id,v])=>[id,v.label])),view.config.clock);
+      const ai=!pool&&!local&&select('电脑补位',{0:'不补位',1:'最多 1 名',2:'最多 2 名',3:'最多 3 名'},view.config.ai);
+      const info=document.createElement('p');info.className='club-rule-note';
+      mode.onchange=()=>{
+        info.textContent=pool?(mode.value==='duel'?'双人黑八 · 合法打进第一颗彩球分组，打进本组续杆，打完本组再进黑八。母球落袋、空杆或先碰错球换人，违规打进黑八判负。':'单人清台 · 先打完所有彩球再进黑八。母球落袋或提前打进黑八时自动复位。')
+          :(mode.value==='qiao'?'敲麻 · 春夏秋冬、梅兰竹菊亮出并从牌尾补牌，中发白是字牌。通常先敲再胡，敲后锁手，点炮胡至少一花，底花 1，20 分一勒。':'清混碰 · 八张花牌亮出后从牌尾补。不用敲，以清一色、混一色、碰碰胡等大牌为目标。底花 2，10 分一勒。');
+      };
+      mode.onchange();body.replaceChildren(fields,info);
+      if(pool){poolTerminalControls(body,mode,view,send);return;}
+      if(!playing)body.append(worldButton('保存设置',()=>send({config:pool?{mode:mode.value}:{variant:mode.value,clock:clock.value,ai:local?3:Number(ai.value)}})));
+      else{
+        if(!clubSeated)body.append(worldButton(view.paused?'继续本局':'暂停本局',()=>send({paused:!view.paused})));
+        body.append(worldButton('结束游戏',()=>openMahjongConfirm('end')));
+      }
+      return;
+    }
+    $('world-panel-title').textContent='日本麻将 · 本桌设置';
+    const playing=view.phase==='playing', controls=document.createElement('div');
+    const rules=window.MahjongRules.create(controls,view.config,{clocks:protocol.RIICHI_CLOCKS,disabled:playing,showAI:!state.conn?.practiceMahjong});
+    const info=document.createElement('p');info.className='hint';info.textContent=playing?'请结束本局后调整规则。':'储备时间由本局所有行动共用，耗尽后自动摸切或跳过响应。';
+    body.replaceChildren(controls,info);
+    const send=(props)=>{sendWs({type:protocol.CLIENT_MSG.MAHJONG_CONFIG,floorId:socialFloor,...props});worldPanel.close();};
+    if(!playing)body.append(worldButton('保存牌桌设置',()=>{
+      const config=rules.read();
+      if(config!==null)send({config});
+    }));
+    if(playing){
+      if(!clubSeated)body.append(worldButton(view.paused?'继续本局':'暂停本局',()=>send({paused:!view.paused})));
+      body.append(worldButton('结束游戏',()=>openMahjongConfirm('end')));
+    }
+  }
+  function openFloorTablePanel() {
+    stopWalkingInput();releaseWalkPointerLock();worldPanelState={panel:'table',floor:socialFloor,game:socialGame};renderWorldPanel();
+    if(!worldPanel.open)worldPanel.showModal();
+    syncClubInput();
+  }
+  let liftFocus=null,liftPitch=0,liftSentAt=-Infinity,liftClickConsumed=false,liftAimFrame=0;
+  let liftCallNotice=null;
+  let activeLiftAim=null,liftTarget=0,liftPending=0,liftAimTime=null,liftCursor=null;
+  function clearLiftLook(){
+    liftPending=0;liftTarget=liftPitch;liftAimTime=null;liftCursor=null;
+  }
+  function callLiftIndex(){
+    const f=state.walkFrame,i=f?.nearLift;
+    return !liftTravelling&&isWalking()&&i!=null&&f.atLiftCall&&f.lifts?.[i]?.phase==='idle'?i:null;
+  }
+  const liftReticle=$('lift-reticle'),liftHint=$('lift-hint');
+  function liftIndex(){
+    const f=state.walkFrame,i=f?.nearLift;
+    if(liftTravelling||!isWalking()||i==null)return null;
+    const phase=f.lifts?.[i]?.phase;
+    return f.atKeypad&&phase==='open'?i:null;
+  }
+  function refreshLiftControls(){
+    const lift=liftIndex();
+    if(lift!==activeLiftAim){
+      activeLiftAim=lift;liftFocus=null;liftPitch=0;clearLiftLook();
+    }
+    if(lift!=null&&!liftAimFrame)liftAimFrame=requestAnimationFrame(updateLiftAim);
+    liftReticle.hidden=lift==null||!canControlWalker();
+    liftReticle.classList.toggle('targeted',liftFocus!=null);
+    const dest=clubSnapshot?.floors.find(f=>f.id===liftFocus);
+    const call=callLiftIndex();
+    const called=lift!=null?false:liftCallNotice?.floor===socialFloor&&liftCallNotice.index===state.walkFrame?.nearLift&&state.walkFrame?.lifts?.[liftCallNotice.index]?.phase==='open';
+    const hint=call!=null?'E  ·  呼叫电梯':called?'已呼叫电梯':liftFocus==='add'?'E  ·  新建楼层':dest?`E  ·  前往 ${dest.number??dest.id}F · ${dest.label}`:'';
+    liftHint.classList.toggle('inside-lift',lift!=null);
+    liftHint.hidden=!canControlWalker()||!hint;
+    if(hint&&liftHint.textContent!==hint)liftHint.textContent=hint;
+    state.scene3d?.setLiftControls?.({lift:lift??call,atCall:call!=null,focus:call!=null?'call':liftFocus,pitch:liftPitch,floors:clubSnapshot?.floors});
+  }
+  function updateLiftAim(now){
+    liftAimFrame=0;
+    const lift=liftIndex(),locked=hasWalkPointerLock(),canAim=canControlWalker();
+    if(lift!=null&&lift===activeLiftAim&&canAim){
+      if(locked&&!walkLockNeedsClick&&!walkUnlockPending){
+        const next=logic.stepLiftLook(liftPitch,liftTarget,liftPending,liftAimTime==null?1000/60:now-liftAimTime);
+        liftPitch=next.pitch;liftTarget=next.target;liftPending=0;liftAimTime=now;
+      }
+      const cursor=locked?null:liftCursor;
+      liftFocus=cursor||locked?hitLiftKey(cursor):null;
+    }else{clearLiftLook();liftFocus=null;}
+    refreshLiftControls();
+  }
+  function hitLiftKey(event){
+    const lift=liftIndex();if(lift==null)return null;
+    const r=el.scene3dMount.getBoundingClientRect();if(!r.width||!r.height)return null;
+    const cursor=event&&!hasWalkPointerLock();
+    if(cursor&&(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom))return null;
+    const x=cursor?2*(event.clientX-r.left)/r.width-1:0;
+    const y=cursor?1-2*(event.clientY-r.top)/r.height:0;
+    return state.scene3d?.pickLiftKey?.(lift,x,y)??null;
+  }
+  function activateLiftKey(id){
+    const lift=liftIndex();if(lift==null||id==null)return false;
+    if(!state.walkFrame.atKeypad)return false;
+    const choice=id==='add'&&clubSnapshot.floors.length<8?{create:true}:
+      id!==socialFloor&&clubSnapshot.floors.some(f=>f.id===id)?{floor:id}:null;
+    if(!choice)return false;
+    if(performance.now()-liftSentAt<420)return true;
+    liftSentAt=performance.now();stopWalkingInput();
+    sendWs({type:protocol.CLIENT_MSG.LIFT_SELECT,lift,...choice});return true;
+  }
+  $('world-panel-close').onclick=()=>worldPanel.close();
+  worldPanel.addEventListener('close',()=>{
+    if(worldPanel.open)return;
+    worldPanelState=null;
+    const desk=$('poker-desk-settings');
+    if(worldPanel.contains(desk))$('new-game-options').before(desk);
+    syncClubInput();
+  });
+  function rulesEditor(prefix){
+    const trigger=$(prefix+'-riichi-presentation').querySelector('button');
+    let saved={ai:3,clock:'standard',length:'east',startPoints:25000,targetPoints:30000,bust:true,red:true,open:true};
+    const panel=document.createElement('dialog');panel.className='club-panel mj-lobby-dialog';panel.id=prefix+'-mj-rules';
+    panel.setAttribute('aria-label','麻将桌规');document.body.append(panel);
+    trigger.onclick=()=>{
+      const heading=document.createElement('h2'),body=document.createElement('div'),footer=document.createElement('footer');
+      heading.textContent=prefix==='ai'?'练习桌规 · 三名电脑':'好友房间 · 日本麻将';
+      const ui=window.MahjongRules.create(body,saved,{compact:true,clocks:protocol.RIICHI_CLOCKS,showAI:prefix==='create'});
+      const cancel=worldButton('取消',()=>panel.close());
+      const apply=worldButton('确定',()=>{
+        const next=ui.read();if(!next)return;
+        saved=next;
+        const time=protocol.RIICHI_CLOCKS[next.clock];
+        trigger.textContent=({east:'东风',single:'一局',south:'半庄'})[next.length]+' · '+(time.reserve?time.base+'+'+time.reserve+' 秒':time.label);
+        panel.close();
+      });
+      cancel.classList.remove('champagne');footer.append(cancel,apply);
+      panel.replaceChildren(heading,body,footer);panel.showModal();
+    };
+    return {read:()=>({...saved})};
+  }
+  const practiceRules=rulesEditor('ai'),friendRules=rulesEditor('create');
+  function readGameRules(game,prefix){
+    if(game==='shanghai')return {variant:$(prefix+'-variant').value,ai:prefix==='ai'?3:Number($('create-shanghai-ai').value),clock:$(prefix+'-shanghai-clock').value};
+    if(game==='riichi')return (prefix==='ai'?practiceRules:friendRules).read();
+  }
+  async function startMahjongPractice() {
+    const button=el.btnAiStart;
+    if (button.disabled || el.btnJoin.disabled || el.btnCreate.disabled) return;
+    const club=practiceGame==='empty';
+    const mahjongConfig=club?undefined:readGameRules(practiceGame,'ai');if(!club&&!mahjongConfig)return;
+    button.disabled=true;setLobbyError('');
+    try {
+      if (!window.holdlab?.createRoom) throw new Error('请在 Windows 客户端运行');
+      const info = await window.holdlab.createRoom({ port: 0, walkEnabled: true, enableP2p: false, allowCoach: true, autoStart: false,
+        startGame:practiceGame, ...(club?{clubPractice:true,aiCount:3}:{flatTable:true,practiceGame,mahjongConfig,aiCount:0}) });
+      if (!info?.localUrl) throw new Error(info?.error || '无法创建练习桌');
+      state.isHost = true; state.roomInfo = { ...info, enableP2p: false };
+      state.welcome = null; state.view = null;
+      connectWs({ wsUrl: info.localUrl, roomCode: info.roomCode, hostKey: info.hostKey,
+        nickname: $('ai-nick').value.trim() || '牌手', avatar: $('ai-avatar').value, walkEnabled: true,
+        practiceMahjong: !club, clubPractice:club });
+    } catch (err) { setLobbyError(`启动练习失败：${err.message}`); }
+    finally { button.disabled = false; }
+  }
+  let practiceGame='empty';
+  function lobbyGame(prefix){return $(prefix+'-presentation').value==='walk'?'empty':$(prefix+'-game').value;}
+  function syncLobbyGame(prefix){
+    const game=lobbyGame(prefix),club=game==='empty';
+    $(prefix+'-game-field').hidden=club;
+    $(prefix+'-game').disabled=club;
+    $(prefix+'-club-hint').hidden=!club;
+    $(prefix+'-riichi-presentation').hidden=game!=='riichi';
+    $(prefix+'-shanghai-options').hidden=game!=='shanghai';
+    for(const input of $(prefix+'-shanghai-options').querySelectorAll('select'))input.disabled=game!=='shanghai';
+    $(prefix+'-riichi-presentation').querySelector('button').disabled=game!=='riichi';
+    if(prefix==='ai'){
+      practiceGame=game;
+      el.formAi.classList.toggle('riichi-practice',game!=='poker');
+      el.formAi.noValidate=game!=='poker';
+      el.btnAiStart.textContent=club?'进入练习会所':game!=='poker'?'开始'+protocol.CLUB_GAMES[game].label+'练习':$('ai-table-mode').value==='sng'?'开始 AI 锦标赛':'开始德扑练习';
+    }else el.btnCreate.textContent=club?'创建并进入会所':'创建并进入牌桌';
+  }
+  for(const prefix of ['ai','create']){
+    const clock=$(prefix+'-shanghai-clock');
+    clock.replaceChildren(...Object.entries(protocol.RIICHI_CLOCKS).map(([key,v])=>new Option(v.label,key,key==='standard',key==='standard')));
+    const select=$(prefix+'-game');
+    select.replaceChildren(...['poker','riichi','shanghai'].map(game=>new Option(protocol.CLUB_GAMES[game].label,game)));
+    select.addEventListener('change',()=>syncLobbyGame(prefix));
+    $(prefix+'-presentation').addEventListener('change',()=>syncLobbyGame(prefix));
+    syncLobbyGame(prefix);
+  }
+
   function currentRoomCode() {
-    const roomCode = state.view?.roomCode || state.welcome?.roomCode || state.conn?.roomCode;
+    const roomCode = state.roomInfo?.roomCode || state.welcome?.roomCode || state.conn?.roomCode || state.view?.roomCode;
     if (!roomCode) return '—';
     if (state.roomInfo?.shareCode) return state.roomInfo.shareCode;
     let port = state.roomInfo?.port ?? state.conn?.p2p?.targetPort;
@@ -1313,6 +1736,84 @@
     return protocol.formatRoomShareCode(roomCode, port);
   }
 
+  let roomFloorSelection=null, renderedFloors='';
+  const roomSettings=$('room-settings');
+  const roomSaves=window.createRoomSaves(lobby=>{
+    if(lobby)return {ownerUid:clientUid};
+    if(!state.roomInfo||!state.welcome||!isWsOpen()||!(clubSnapshot?.isHost??amRoomHost()))return null;
+    return {ownerUid:state.welcome.clientUid,roomId:state.welcome.roomId,
+      playerToken:state.welcome.playerToken,hostKey:state.roomInfo.hostKey};
+  },info=>{
+    returnToLobby();
+    state.roomInfo=info;state.isHost=true;state.dealerAvatar=info.dealerAvatar||DEALER_LIST[0].id;
+    connectWs({wsUrl:info.localUrl,roomCode:info.roomCode,hostKey:info.hostKey,playerToken:info.playerToken,
+      nickname:info.nickname,avatar:info.avatar,walkEnabled:info.walkEnabled,practiceMahjong:info.practiceMahjong,
+      clubPractice:info.clubPractice,flatTable:info.flatTable,fromSave:true});
+  });
+  function selectFloorToDelete(floor, trigger=null){
+    roomFloorSelection=floor?{floor,trigger}:null;
+    $('room-floor-confirm').hidden=!floor;
+    if(floor){
+      $('room-floor-question').textContent=`永久删除 ${floor.number??floor.id}F · ${floor.label}？该层牌桌记录不会保留。`;
+      $('room-floor-cancel').focus();
+    }
+  }
+  $('room-floor-cancel').onclick=()=>{
+    const trigger=roomFloorSelection?.trigger;selectFloorToDelete(null);trigger?.focus();
+  };
+  $('room-floor-delete').onclick=()=>{
+    const floor=roomFloorSelection?.floor;
+    if(floor&&sendWs({type:protocol.CLIENT_MSG.FLOOR_DELETE,targetFloor:floor.id,instance:floor.instance})){
+      selectFloorToDelete(null);$('close-room').focus();
+    }
+  };
+  roomSettings.addEventListener('close',()=>{
+    selectFloorToDelete(null);$('room-floor-status').hidden=true;
+  });
+  function renderRoomFloors(){
+    const visible=!!clubSnapshot?.canManageFloors;
+    $('room-floors').hidden=!visible;
+    const floors=visible?clubSnapshot.floors:[];
+    const active=isWsOpen()&&!liftTravelling;
+    const signature=JSON.stringify([active,floors.map(f=>[f.id,f.instance,f.number,f.label,f.people,f.deleteBlocked])]);
+    if(signature===renderedFloors)return;
+    renderedFloors=signature;
+    const focusedId=document.activeElement?.dataset.floorDelete;
+    const target=roomFloorSelection?.floor;
+    if(target&&(!active||!floors.some(f=>f.instance===target.instance&&!f.deleteBlocked))){
+      selectFloorToDelete(null);if(roomSettings.open)$('close-room').focus();
+    }
+    $('room-floor-list').replaceChildren(...floors.map(f=>{
+      const li=document.createElement('li'), name=document.createElement('span');
+      name.textContent=`${f.number??f.id}F · ${f.label} · ${f.people} 人`;
+      li.append(name);
+      if(f.deleteBlocked){const hint=document.createElement('small');hint.textContent=f.deleteBlocked;li.append(hint);}
+      else {
+        const button=worldButton('删除',()=>selectFloorToDelete(f,button));
+        button.className='btn small ghost';button.dataset.floorDelete=f.id;button.disabled=!active;
+        button.setAttribute('aria-label',`删除 ${f.number??f.id}F · ${f.label}`);li.append(button);
+      }
+      return li;
+    }));
+    if(focusedId&&roomSettings.open)($('room-floor-list').querySelector(`[data-floor-delete="${focusedId}"]`)||$('close-room')).focus();
+  }
+  function updateRoomSettings(){
+    roomSaves.refresh();
+    renderRoomFloors();
+    el.roomCode.textContent=currentRoomCode();el.btnCopyRoomCode.disabled=el.roomCode.textContent==='—';
+    renderNetworkMode();
+    renderWalkRules(clubSnapshot||state.view,clubSnapshot?.isHost??amRoomHost(),isWsOpen());
+    const b=$('btn-table-options');
+    const awaitingTable=socialGame==='poker'&&!state.view;
+    b.hidden=socialGame==='pool'||awaitingTable||!(clubSnapshot?.canManageTable??amRoomHost());b.disabled=awaitingTable||liftTravelling||!isWsOpen();
+    b.textContent=socialGame==='empty'?'指定本层游戏':'牌桌设置';
+  }
+  document.querySelectorAll('[data-room-settings]').forEach(button=>button.addEventListener('click',()=>{
+    if(liftTravelling)return;
+    stopWalkingInput();releaseWalkPointerLock();updateRoomSettings();roomSaves.open(false);roomSettings.showModal();
+  }));
+  $('close-room').onclick=()=>$('room-settings').close();
+  $('room-settings').addEventListener('close',()=>syncWalkPointerLock());
   function renderNetworkMode() {
     let text = '局域网直连';
     let error = '';
@@ -1408,7 +1909,7 @@
   }
 
   function canManageSeats(view) {
-    return amRoomHost(view) && !state.hostHandoff && betweenHands(view) && isWsOpen() &&
+    return (isFloorPoker()?view?.canManageTable:amRoomHost(view)) && !state.hostHandoff && betweenHands(view) && isWsOpen() &&
       (!view?.sng || view.sng.phase === 'waiting');
   }
 
@@ -3089,7 +3590,7 @@
     const sng = view?.sng;
     const available = !!sng?.canReenter && !sng.reentryQueued;
     if (!available) buyInLater = false;
-    const visible = Number.isInteger(view?.viewerSeat) && (sng ? available : betweenHands && !!seat?.needsRebuy);
+    const visible = !isWalking() && Number.isInteger(view?.viewerSeat) && (sng ? available : betweenHands && !!seat?.needsRebuy);
     el.rebuyAmount.hidden = Boolean(sng);
     el.rebuyPrompt.hidden = el.btnRebuy.hidden = buyInLater;
     $('btn-sng-resume').hidden = !buyInLater;
@@ -3175,7 +3676,7 @@
     updateTournamentNotice(view);
     const sng = view?.sng;
     $('sng-panel').hidden = $('hud-sng-badge').hidden = !sng;
-    $('ledger-title').textContent = sng ? '比赛排名' : '买入与盈亏';
+
     if (!sng) return;
     $('sng-level').textContent = sng.phase === 'waiting' ? '等待房主开赛' : `第 ${sng.level} 级`;
     const scheduled = protocol.blindLevel(view.config, sng.level).bb;
@@ -3198,46 +3699,6 @@
     updateSngTimers();
   }
 
-  function renderLedger(view) {
-    $('ledger-panel').hidden = !!view?.sng;
-    $('floating-ranks').hidden = !view?.sng;
-    if (view?.sng) {
-      const ordered = [...view.sng.rows].sort((a, b) => Number(a.out) - Number(b.out) ||
-        ((a.rank ?? Infinity) - (b.rank ?? Infinity)) || b.stack - a.stack || a.seatIndex - b.seatIndex);
-      const rows = ordered.map((entry, index) => {
-        const row = createEl('li', 'ledger-row sng-ranking-row');
-        row.classList.toggle('is-self', entry.isSelf);
-        row.classList.toggle('is-out', entry.out);
-        const rank = entry.rank ?? index + 1;
-        row.append(
-          createEl('span', 'sng-rank', String(rank)),
-          createEl('strong', 'ledger-name', entry.nickname + (entry.isSelf ? '（你）' : '')),
-          createEl('span', 'ledger-buy-in', `买入 ${entry.entriesUsed} / ${view.config.sng.entries}`),
-          createEl('span', 'ledger-stack', entry.rank === 1 && view.sng.phase === 'finished' ? '冠军'
-            : entry.out ? '已出局' : `筹码 ${entry.stack}`)
-        );
-        return row;
-      });
-      $('rank-list').replaceChildren(...rows);
-      return;
-    }
-    const rows = (view?.seats || []).filter(seat => seat && !Number.isInteger(seat.movedToSeat)).map((seat) => {
-      const count = (seat.rebuyCount || 0) + 1;
-      const total = seat.totalBuyIn ?? view.config?.startingStack ?? seat.stack;
-      const profit = seat.netProfit ?? seat.stack - total;
-      const profitClass = profit > 0 ? 'pos' : profit < 0 ? 'neg' : 'zero';
-      const row = createEl('li', 'ledger-row');
-      row.append(
-        createEl('strong', 'ledger-name', seat.nickname || `座位 ${seat.seatIndex + 1}`),
-        createEl('span', 'ledger-buy-in', `买入 ${total}（×${count}）`),
-        createEl('span', 'ledger-stack', `筹码 ${seat.stack}`),
-        createEl('span', `ledger-profit ${profitClass}`, profit > 0 ? `+${profit}` : String(profit))
-      );
-      return row;
-    });
-    el.ledgerList.replaceChildren(...rows);
-  }
-
   function nextHandWaitMs(view) {
     if (view?.phase !== protocol.PHASES.HAND_OVER) return 0;
     if (Number.isFinite(view.nextHandRemainingMs)) {
@@ -3252,6 +3713,7 @@
     const view = state.view;
     const tournament = view?.sng;
     const finished = tournament?.phase === 'finished';
+    const floorDesk=isFloorPoker();
     const automatic = view?.phase === protocol.PHASES.HAND_OVER && !finished;
     const eligible = (view?.seats || []).filter(seat =>
       seat && (!automatic || seat.isAI || seat.connected) && (seat.stack > 0 || (seat.isAI && !tournament)));
@@ -3259,11 +3721,11 @@
     const ready = eligible.length >= 2 && (tournament || seatedHuman || (!automatic && !state.welcome?.walk));
     const online = state.mode === 'online' && isWsOpen() && !state.hostHandoff;
     const wait = nextHandWaitMs(view);
-    const host = amRoomHost(view);
+    const host = floorDesk ? view?.canManageTable : amRoomHost(view);
     const restartWait = finished ? Math.max(wait, state.payoutEndsAt - Date.now()) : 0;
     const manual = view?.phase === protocol.PHASES.WAITING || finished;
 
-    el.waitingCta.hidden = !Number.isInteger(view?.viewerSeat) || !manual || !host || !el.rebuyCta.hidden;
+    el.waitingCta.hidden = isWalking() || !Number.isInteger(view?.viewerSeat) || !manual || !host || !el.rebuyCta.hidden;
     el.btnStart.disabled = !manual || !host || !online || view?.paused || (!finished && !ready) || restartWait > 0;
     el.btnStart.textContent = restartWait > 0 ? '结算中' : finished ? '再来一场'
       : tournament?.phase === 'waiting' ? '设置并开赛' : '开始游戏';
@@ -3291,10 +3753,7 @@
     renderNetworkMode();
     if (el.blindsText) el.blindsText.textContent = blindsStr;
     if (el.handText) el.handText.textContent = handStr;
-    el.coachStatus.textContent = view || state.welcome
-      ? (coachDisabled(view) ? '已禁用' : isWalking() ? '入座后可用' : '可用')
-      : '—';
-    renderLedger(view);
+    window.HoldLabPokerLedger.render(view,isWalking(),socialGame);
 
     const settlement = logic.describeSettlement(view);
     el.settlementPanel.hidden = !settlement;
@@ -3304,28 +3763,32 @@
     }
 
     const amHost = state.mode === 'online' && amRoomHost(view);
+    const floorDesk=isFloorPoker();
+    const canManageTable=floorDesk?view?.canManageTable:amHost;
     renderRebuy(view, derived.me, !view || betweenHands(view));
     renderSng(view);
-    const hostControlsEnabled = amHost && !state.hostHandoff && isWsOpen();
-    $('btn-table-options').hidden = !amHost || !view;
-    $('btn-table-options').disabled = !hostControlsEnabled;
+    const hostControlsEnabled = canManageTable && !state.hostHandoff && isWsOpen();
+    $('btn-table-options').hidden = !canManageTable || !view;
+    $('btn-table-options').disabled = !canManageTable || !!state.hostHandoff || !isWsOpen();
     if ($('table-options').open) {
       if (!hostControlsEnabled || canConfigure(view) === $('new-game-options').hidden) $('table-options').close();
       else refreshStartOption();
     }
-    el.btnPauseToggle.hidden = el.turnLimitWrap.hidden = !amHost;
-    el.btnPauseToggle.disabled = el.turnLimitSelect.disabled = !hostControlsEnabled;
+    el.turnLimitWrap.hidden = !canManageTable;
+    el.btnPauseToggle.hidden = !canManageTable || !view || (view.phase===protocol.PHASES.WAITING&&!view.paused);
+    el.turnLimitSelect.disabled = !hostControlsEnabled;
+    el.btnPauseToggle.disabled = !canManageTable || !!state.hostHandoff || !isWsOpen() || !!(view?.paused && view.waitReason);
     el.btnPauseToggle.textContent = view?.paused ? '继续牌局' : '暂停';
     el.btnPauseToggle.classList.toggle('is-paused', view?.paused === true);
     el.turnLimitSelect.value = String(turnTimeLimit(view));
     renderWalkRules(view, amHost, hostControlsEnabled);
-    el.settlementTimes.hidden = !amHost || !view?.settlementTimes;
+    el.settlementTimes.hidden = !canManageTable || !view?.settlementTimes;
     el.settlementTimes.disabled = !hostControlsEnabled;
     if (!el.settlementTimes.hidden) {
       renderSettlementTimes(view.settlementTimes);
     }
     updateStartButtons();
-    el.dealerPickerWrap.hidden = !amRoomHost();
+    el.dealerPickerWrap.hidden = !canManageTable;
     el.dealerSelect.disabled = !hostControlsEnabled;
 
     // Action log
@@ -3341,6 +3804,8 @@
   }
 
   function renderTable() {
+    if(isClubTable(socialGame)){renderWalkHud();return;}
+    if($('table-options').open)renderTerminalSeats(state.view);
     const view = state.view;
     if (view && view.dealerAvatar && view.dealerAvatar !== state.dealerAvatar) {
       set3DDealer(view.dealerAvatar);
@@ -3355,10 +3820,10 @@
     if (avatar) el.myAvatarSelect.value = avatar;
 
     if (el.phaseLabel) el.phaseLabel.textContent = derived.phaseLabel;
-    const hideTurnText = view?.paused || (isWalking() && view.phase === protocol.PHASES.WAITING);
+    const hideTurnText = view?.paused || (isWalking() && view?.phase === protocol.PHASES.WAITING);
     el.turnText.textContent = view?.allInRunout ? '全下摊牌 · 逐街发牌' : hideTurnText ? '' : derived.turnText;
     el.pausedStatus.hidden = !view?.paused && !view?.sng?.waitingForSeats;
-    el.pausedStatus.textContent = view?.paused ? '牌局已暂停' : '比赛暂停 · 等待玩家回座';
+    el.pausedStatus.textContent = view?.waitReason || (view?.paused ? '牌局已暂停' : '比赛暂停 · 等待玩家回座');
     const settled = view?.phase === protocol.PHASES.HAND_OVER && view.settlement;
     const winners = settled ? logic.describeSettlementWinners(view) : [];
     const winningCardsBySeat = new Map(winners.map(({ seatIndex, bestFive }) => [seatIndex, new Set(bestFive)]));
@@ -3378,7 +3843,7 @@
     el.btnStandUp.disabled = unavailable;
     $('btn-return-seat').hidden = !canReturn || !!state.welcome?.walk;
     $('btn-return-seat').disabled = unavailable;
-    $('btn-sng-withdraw').hidden = !Number.isInteger(view?.viewerSeat) || !sng?.canWithdraw;
+    $('btn-sng-withdraw').hidden = isWalking() || !Number.isInteger(view?.viewerSeat) || !sng?.canWithdraw;
     $('btn-sng-withdraw').disabled = unavailable || !!view?.paused || state.pending;
     renderWalkHud();
     if (state.addAiSeatIndex !== null &&
@@ -3427,7 +3892,7 @@
   }
 
   function isWalking() {
-    return state.mode === 'online' && state.welcome?.walk === true && state.view?.viewerSeat === null;
+    return state.mode === 'online' && state.welcome?.walk === true && !isFlatClubTable() && (socialFloor ? !clubSeated || carryingCue() : state.view?.viewerSeat === null);
   }
 
   function syncWalkScene() {
@@ -3448,14 +3913,45 @@
       stopWalkingInput();
       walkYaw = null;
     }
-    el.walkHud.hidden = !walking;
-    el.walkControls.hidden = !state.welcome?.walk;
+    el.tableScreen.classList.toggle('inside-lift',walking&&(liftTravelling||state.walkFrame?.insideLift===true));
+    refreshLiftControls();
+    if (walking) {
+      el.waitingCta.hidden = el.rebuyCta.hidden = $('btn-sng-withdraw').hidden = true;
+    }
+    el.walkHud.hidden = !walking || liftTravelling;
+    el.walkControls.hidden = !state.welcome?.walk||isFlatClubTable();
     el.stageWrap.classList.toggle('is-walking', walking);
+    if (walking && walkYaw === null && state.walkFrame) syncWalkScene();
     syncWalkPointerLock();
     if (!walking) return;
     const selfUid = state.welcome?.clientUid ?? clientUid;
     const actor = state.walkFrame?.players?.find((player) => player.clientUid === selfUid);
     const nearSeat = state.walkFrame?.nearSeat;
+    const frame=state.walkFrame;
+    el.walkStamina.closest('.walk-stamina').hidden=(carryingCue()||canPickUpCue())&&actor?.stamina===100;
+    $('walk-primary').textContent=playingPoolWithCue()?'近白球瞄准，其他时候挥杆':carryingCue()?'挥杆':'攻击';
+    const interactionKey=el.btnWalkSit.querySelector('kbd');
+    interactionKey.textContent='E';
+    if(carryingCue()||isClubTable(socialGame)||!state.view||frame?.nearLift!=null||frame?.nearTerminal){
+      el.walkBat.textContent=carryingCue()||socialGame==='pool'?'取放球杆':'取放物品';
+      const cabin=frame?.nearLift!=null?frame.lifts?.[frame.nearLift]:null;
+      const canPickFloor=cabin?.phase==='open'&&frame.atKeypad;
+      const canCall=cabin?.phase==='idle'&&frame.atLiftCall;
+      const canSet=!cabin&&frame?.nearTerminal;
+      const canTakeCue=canPickUpCue()||canReturnCue();
+      if(canTakeCue)interactionKey.textContent='F';
+      const canSit=!carryingCue()&&!cabin&&!canSet&&socialGame!=='pool'&&nearSeat!=null;
+      const control=canSet?'设置':canTakeCue?(carryingCue()?'还杆':'取杆'):canSit?'入座':'';
+      const status=canPickFloor||canCall?'':canSet?(socialGame==='empty'?'按 E 为本层指定游戏':'按 E 打开牌桌设置'):canTakeCue?'球杆架':canSit?'按 E 入座':cabin?'':carryingCue()?
+        (!playingPoolWithCue()?'持杆中 · 回 '+floorNumber(clubSnapshot.cueFloor)+'F 的球杆架还杆':mahjongView?.phase!=='playing'?'到壁画下的操作台按 E 开始比赛':''):
+        socialGame==='empty'?'走到壁画下的终端选择游戏':socialGame==='pool'?'走到左侧球杆架按 F 取杆':'';
+      el.walkStatus.textContent=status; el.walkStamina.value=actor?.stamina??100;
+      el.btnWalkSit.hidden=!control||liftTravelling;
+      el.btnWalkSit.disabled=el.btnWalkSit.hidden;
+      $('walk-interaction').textContent=canPickFloor?'选层':canCall?'呼叫':control;
+      return;
+    }
+    el.btnWalkSit.hidden=false;
     const { sng, seats } = state.view;
     const reserved = state.view.returnSeat ?? sng?.returnSeat;
     const openSeats = state.view.joinSeats ?? sng?.joinSeats;
@@ -3502,8 +3998,8 @@
   }
 
   function canControlWalker() {
-    return isWalking() && walkYaw !== null && isWsOpen() && !state.hostHandoff && !document.hidden &&
-      !$('table-options').open && !gameSettings?.open && !el.tableScreen.inert && !el.updateModal.open && !el.aiSettingsModal.open &&
+    return !liftTravelling && !mahjongDialog.open && !worldPanel.open && isWalking() && walkYaw !== null && isWsOpen() && !state.hostHandoff && !document.hidden &&
+      !$('room-settings').open && !$('table-options').open && !gameSettings?.open && !el.tableScreen.inert && !el.updateModal.open && !el.aiSettingsModal.open &&
       !el.handRanksModal.open && !el.standUpModal.open &&
       el.addAiModal.hidden && el.tagModal.hidden && el.leaveConfirmModal.hidden;
   }
@@ -3527,13 +4023,22 @@
   function releaseWalkPointerLock() {
     if (!hasWalkPointerLock() || walkUnlockPending) return;
     walkUnlockPending = true;
+    clearLiftLook();
     document.exitPointerLock();
   }
 
   function syncWalkPointerLock(fromClick = false) {
     const locked = hasWalkPointerLock();
+    if(liftTravelling&&isWalking()&&!walkLockNeedsClick)return;
     const canMove = canControlWalker();
-    const canLock = canMove && document.hasFocus();
+    const focused=document.hasFocus()&&!document.hidden;
+    // Walk frames can temporarily lack movement data. Keep an existing lock unless
+    // the user opens UI, leaves walking, or the window actually loses focus.
+    if(locked&&focused&&isWalking()&&!walkLockNeedsClick&&!el.tableScreen.inert&&
+      el.leaveConfirmModal.hidden&&el.addAiModal.hidden&&el.tagModal.hidden&&!document.querySelector('dialog[open]')){
+      el.walkLockHint.hidden=true;return;
+    }
+    const canLock = canMove && focused;
     if (!isWalking()) {
       walkLockNeedsClick = false;
     }
@@ -3541,7 +4046,7 @@
       // The blur event clears pressed keys once. Passive room updates only sync the cursor.
       if (!canMove) stopWalkingInput();
       releaseWalkPointerLock();
-    } else if (!locked && !walkLockPending && !walkUnlockPending) {
+    } else if (!document.pointerLockElement && !walkLockPending && !walkUnlockPending) {
       walkLockNeedsClick = false;
       walkLockPending = true;
       try {
@@ -3571,19 +4076,36 @@
     state.scene3d?.setWalkYaw?.(walkYaw);
   }
 
+  // Local hidden-window smoke fixture; production does not expose scene state.
+  if(new URLSearchParams(location.search).has('smoke-lift')){
+    window.__holdlabLiftSmoke={
+      face(yaw){if(walkYaw!==null)turnWalker(yaw-walkYaw);},
+      frame(){const i=liftIndex();return i==null?null:state.scene3d?.liftTestFrame?.(i);},
+      pitch(v){liftPitch=v;clearLiftLook();refreshLiftControls();},
+      look(){return liftPitch;},
+      hit(){return hitLiftKey();},
+      call(){return callLiftIndex();}
+    };
+  }
+  // Open collapsed optional inputs before Chromium focuses a failed constraint.
+  $('lobby').addEventListener('invalid',event=>{
+    for(let detail=event.target.closest('details');detail;detail=detail.parentElement.closest('details'))detail.open=true;
+  },true);
+
   function sendWalkInput({ attack = false, jump = false, pickup = false } = {}) {
     if (!isWalking() || walkYaw === null) return;
     const forward = walkKeyDirection('KeyW', 'ArrowUp', 'KeyS', 'ArrowDown');
     const right = walkKeyDirection('KeyD', 'ArrowRight', 'KeyA', 'ArrowLeft');
     const magnitude = Math.max(1, Math.hypot(forward, right));
-    const sin = Math.sin(walkYaw);
-    const cos = Math.cos(walkYaw);
+    const yaw=poolUi?.movementYaw??walkYaw;
+    const sin = Math.sin(yaw);
+    const cos = Math.cos(yaw);
     if (sendWs({
       type: protocol.CLIENT_MSG.WALK_INPUT,
       dx: (forward * sin - right * cos) / magnitude,
       dz: (forward * cos + right * sin) / magnitude,
-      yaw: walkYaw, attack, jump, pickup,
-      sprint: state.walkKeys.has('ShiftLeft') || state.walkKeys.has('ShiftRight')
+      yaw, attack, jump, pickup:!carryingCue()&&pickup,
+      sprint: (state.walkKeys.has('ShiftLeft') || state.walkKeys.has('ShiftRight'))
     })) {
       lastWalkSendTime = performance.now();
       walkYawChanged = false;
@@ -3610,6 +4132,7 @@
   }
 
   function stopWalkingInput() {
+    clearLiftLook();
     const shouldSend = state.walkKeys.size > 0 || walkYawChanged;
     state.walkKeys.clear();
     if (walkInputFrame !== null) cancelAnimationFrame(walkInputFrame);
@@ -3637,8 +4160,37 @@
     return isWalking() && Number.isInteger(index) && seat?.inHand && !seat.leftTable ? index : null;
   }
 
+  function canPickUpCue(){
+    const frame=state.walkFrame;
+    return socialGame==='pool'&&!carryingCue()&&frame?.nearPoolCue&&frame.nearLift==null&&!frame.nearTerminal;
+  }
+  function canReturnCue(){return playingPoolWithCue()&&state.walkFrame?.nearPoolReturn===true;}
+  function useNearbyItem(){
+    if(!canControlWalker())return;
+    if(carryingCue()){
+      if(canReturnCue())sendWs({type:protocol.CLIENT_MSG.WORLD_INTERACT,poolCue:false});
+      else showToast('请到 '+floorNumber(clubSnapshot.cueFloor)+'F 的球杆架旁按 F 还杆');
+      return;
+    }
+    if(canPickUpCue())sendWs({type:protocol.CLIENT_MSG.WORLD_INTERACT,floorId:socialFloor,poolCue:true});
+    else sendWalkInput({pickup:true});
+  }
   function sitNearby() {
-    if (!canControlWalker() || el.btnWalkSit.disabled) return;
+    if (!canControlWalker()) return;
+    const call=callLiftIndex();
+    if(call!=null){
+      if(sendWs({type:protocol.CLIENT_MSG.WORLD_INTERACT,liftCall:call})){
+        const notice={floor:socialFloor,index:call};liftCallNotice=notice;
+        setTimeout(()=>{if(liftCallNotice===notice){liftCallNotice=null;refreshLiftControls();}},1400);
+      }
+      return;
+    }
+    if(liftIndex()!=null){activateLiftKey(hitLiftKey());return;}
+    if(state.walkFrame?.nearLift!=null)return;
+    if(carryingCue()&&!playingPoolWithCue()&&!state.walkFrame?.nearTerminal){showToast('请先回桌球层归还球杆，再入座');return;}
+    if(socialGame==='pool'&&!state.walkFrame?.nearTerminal)return;
+    if (socialGame!=='poker' || state.walkFrame?.nearTerminal) {sendWs({type:protocol.CLIENT_MSG.WORLD_INTERACT});return;}
+    if (el.btnWalkSit.disabled) return;
     const seatIndex = peekTarget();
     if (seatIndex !== null) {
       if (peekRequest) {
@@ -3861,7 +4413,7 @@
   }
 
   function requestStartHand() {
-    if (state.mode !== 'online' || state.view?.paused || !amRoomHost() || state.hostHandoff ||
+    if (state.mode !== 'online' || state.view?.paused || !(isFloorPoker()?state.view?.canManageTable:amRoomHost()) || state.hostHandoff ||
         !isWsOpen() || (state.view?.phase !== protocol.PHASES.WAITING && state.view?.sng?.phase !== 'finished') ||
         nextHandWaitMs(state.view) > 0) return;
     sendWs({ type: state.view?.sng?.phase === 'finished' ? protocol.CLIENT_MSG.SNG_RESTART : protocol.CLIENT_MSG.START_HAND });
@@ -4042,6 +4594,7 @@
 
   function connectWs(conn, { onJoinFailure } = {}) {
     closeWs();
+    el.tableScreen.classList.toggle('club-pending',!!(conn.walkEnabled||conn.flatTable||conn.fromSave));
     state.conn = { ...conn };
     state.closingIntentionally = false;
     state.mode = 'online';
@@ -4144,14 +4697,67 @@
           }
           setConnectionStatus(msg.reconnected ? '已重连' : '已连接', false, 'online');
           setLobbyError('');
-          showScreen('table');
-          if (msg.reconnected) {
+          if (!msg.walk) {
+            el.tableScreen.classList.remove('club-pending');
+            showScreen('table');
+          }
+          if (state.conn.fromSave) {
+            state.conn.fromSave=false;showToast('已恢复房间，进行中的对局已暂停');
+          } else if (msg.reconnected) {
             showToast(msg.seatIndex == null ? '已重新连接房间' : '已重新连接并恢复原座位');
           }
-          renderTable();
+          if(!msg.walk)renderTable();
           break;
         }
+        case protocol.SERVER_MSG.NICKNAME_UPDATED:
+          if(state.conn&&msg.nickname){
+            nicknameInput.value=state.conn.nickname=el.createNick.value=el.joinNick.value=msg.nickname;
+            if(el.aiNick)el.aiNick.value=msg.nickname;
+            finishRename('昵称已保存');
+          }
+          break;
+        case protocol.SERVER_MSG.FLOOR_STATE:
+          clubSnapshot = msg;
+          setSocialFloor(msg.floor, msg.seated, msg.game);
+          el.tableScreen.classList.remove('club-pending');
+          voice.setScope(msg.crossFloor === true, msg.isHost === true);
+          voice.setMembers(msg.members,state.welcome?.clientUid);
+          updateRoomSettings();refreshLiftControls();
+          voice.retain(new Set(msg.members.filter(m => msg.crossFloor || m.floor === msg.floor).map(m => m.uid)));
+          break;
+        case protocol.SERVER_MSG.FLOOR_NOTICE:
+          if(roomSettings.open){$('room-floor-status').textContent=msg.message;$('room-floor-status').hidden=false;}
+          else showToast(msg.message);
+          break;
+        case protocol.SERVER_MSG.WORLD_PANEL:
+          if(msg.floor===socialFloor&&msg.panel==='table'&&!liftTravelling&&state.walkFrame?.nearLift==null)openTableOptions();
+          break;
+        case protocol.SERVER_MSG.LIFT_RIDE:
+          liftTravelling=msg.phase!=='arrived';
+
+          if(liftTravelling){stopWalkingInput();if(worldPanel.open)worldPanel.close();}
+          updateRoomSettings();renderWalkHud();
+          window.HoldLabAudio?.playLift?.(!liftTravelling);
+          break;
+        case protocol.SERVER_MSG.POOL_STATE:
+        case protocol.SERVER_MSG.MAHJONG_STATE:
+          if (socialFloor !== msg.floorId || !isClubTable(socialGame) || (msg.type===protocol.SERVER_MSG.POOL_STATE)!==(socialGame==='pool')) break;
+          mahjongView = msg;
+          if(worldPanel.open&&socialGame==='pool')worldPanelState?.updatePool?.(msg);
+          if(socialGame==='pool')updatePoolButtons();
+          else $('mj-end').hidden=!(msg.canManage&&msg.phase==='playing');
+          if(mahjongDialog.open&&(!msg.canManage||msg.phase!=='playing'||msg.roundId!==mahjongConfirm?.roundId))mahjongDialog.close('cancel');
+          mahjongUi?.update(msg);
+          poolUi?.update(msg);
+          if(carryingCue()&&!msg.moving)renderWalkHud();
+          syncFloorScene();
+          if(!msg.moving)voice.update();
+          break;
+        case protocol.SERVER_MSG.VOICE_FRAME:
+          voice.receive(msg);
+          break;
         case protocol.SERVER_MSG.STATE: {
+          if (socialGame !== 'poker' || (msg.floorId ?? 1) !== (socialFloor || 1)) break;
           state.pending = false;
           if (msg.view.phase === protocol.PHASES.WAITING && state.view?.phase !== msg.view.phase) clearPeek();
           playTableAudio(state.view, msg.view);
@@ -4161,13 +4767,14 @@
           state.isHost = Boolean(state.view?.isHost ?? state.view?.seats?.[state.view.viewerSeat]?.isHost);
           showScreen('table');
           renderTable();
-          if (state.conn.startPracticeSng && state.isHost && state.view.sng?.phase === 'waiting') {
+          if (state.conn.startPracticeSng && state.isHost && state.view.viewerSeat!==null && state.view.sng?.phase === 'waiting') {
             state.conn.startPracticeSng = false;
             requestStartHand();
           }
           break;
         }
         case protocol.SERVER_MSG.PEEK_CARDS:
+          if(msg.floorId!=null&&msg.floorId!==(socialFloor||1))break;
           if (!peekRequest || msg.handId !== peekRequest.handId || msg.handId !== state.view?.handId) break;
           if (peekTarget() !== msg.seatIndex || msg.seatIndex !== peekRequest.seatIndex ||
               !Array.isArray(msg.cards) || msg.cards.length !== 2) {
@@ -4179,12 +4786,16 @@
           renderWalkHud();
           break;
         case protocol.SERVER_MSG.WALK_STATE:
+          if ((msg.floor || 1) !== (socialFloor || 1)) break;
           state.walkFrame = msg;
+          poolUi?.updateWalk(msg);
+          voice.update();
           playWalkAudio(msg);
           syncWalkScene();
           renderWalkHud();
           break;
         case protocol.SERVER_MSG.GIFT_EVENT:
+          if(msg.floorId!=null&&msg.floorId!==(socialFloor||1))break;
           playGiftEffect(msg);
           break;
         case protocol.SERVER_MSG.HOST_HANDOFF:
@@ -4199,6 +4810,7 @@
           showToast('房间已关闭');
           break;
         case protocol.SERVER_MSG.ERROR: {
+          if(msg.request===protocol.CLIENT_MSG.SET_NICKNAME){finishRename(msg.message||'昵称未保存');break;}
           if (submittedRules) editWalkRules();
           state.pending = false;
           const errText = msg.message || msg.code || '操作失败';
@@ -4229,9 +4841,14 @@
       }
     });
 
-    ws.addEventListener('close', () => {
+    ws.addEventListener('close', async () => {
       clearTimeout(joinTimeout);
+      // The old server terminates its sockets before loadRoomSlot resolves.
+      // Don't tear down the dialog (and invalidate its IPC result) mid-swap.
+      if (state.ws === ws && roomSaves.loading) await roomSaves.loading;
       if (state.ws !== ws) return;
+      if (isFloorPoker() || socialGame!=='poker') showScreenAfterFloorDisconnect();
+      else setSocialFloor(0);
       stopPing();
       stopTurnCountdown();
       state.ws = null;
@@ -4286,12 +4903,13 @@
     const avatar = (el.aiAvatar && el.aiAvatar.value) || 'shiba';
     const aiCount = Math.max(1, Math.min(protocol.MAX_SEATS - 1, Math.floor(Number(el.aiCount ? el.aiCount.value : 3))));
     const aiDifficulty = (el.aiDifficulty && el.aiDifficulty.value) || 'standard';
-    const dealerAvatar = (el.aiDealer && el.aiDealer.value) || DEALER_LIST[0].id;
+    const dealerAvatar = DEALER_LIST[0].id;
     const blinds = updateBlinds(el.aiBb, el.aiBlindsHint, true);
     if (!el.formAi.reportValidity()) return;
     const tournament = readAiTournament(blinds);
     if (!tournament) return;
-    const turnTimeLimitSec = protocol.normalizeTurnTimeLimit(el.aiTurnLimit.value);
+    const turnTimeLimitSec = protocol.DEFAULT_CONFIG.turnTimeLimitSec;
+    const walkEnabled = $('ai-presentation').value==='walk';
     const startingStack = Math.floor(Number(el.aiStack ? el.aiStack.value : 2000));
 
     if (startingStack < blinds.bigBlind) {
@@ -4315,8 +4933,8 @@
         aiDifficulty,
         dealerAvatar,
         ...tournament,
-        walkEnabled: false,
-        allowCoach: el.aiAllowCoach.checked,
+        walkEnabled,
+        allowCoach: true,
         enableP2p: false,
         autoStart: true
       });
@@ -4328,14 +4946,13 @@
       state.dealerAvatar = dealerAvatar;
       if (el.dealerSelect) el.dealerSelect.value = dealerAvatar;
 
-      showScreen('table');
       connectWs({
         wsUrl: info.localUrl || `ws://127.0.0.1:${info.port}`,
         roomCode: info.roomCode,
         nickname,
         avatar,
         startPracticeSng: tournament.mode === 'sng',
-        walkEnabled: false,
+        walkEnabled,
         hostKey: info.hostKey
       });
     } catch (err) {
@@ -4480,9 +5097,14 @@
 
     const nickname = el.createNick.value.trim().slice(0, 20) || '房主';
     const avatar = (el.createAvatar && el.createAvatar.value) || 'bear';
-    const maxSeats = Number(el.createMaxSeats.value);
-    const turnTimeLimitSec = protocol.normalizeTurnTimeLimit(el.createTurnLimit.value);
-    const dealerAvatar = (el.createDealer && el.createDealer.value) || DEALER_LIST[0].id;
+    const maxSeats = protocol.CLUB_GAMES.poker.capacity;
+    const turnTimeLimitSec = 30;
+    const startGame = lobbyGame('create');
+    const mahjongConfig=readGameRules(startGame,'create');
+    if(mahjongConfig===null)return;
+    const flatTable = isClubTable(startGame);
+    const walkEnabled = flatTable || startGame==='empty';
+    const dealerAvatar = DEALER_LIST[0].id;
     if (!el.formCreate.reportValidity()) return;
     if (!window.holdlab || typeof window.holdlab.createRoom !== 'function') {
       setLobbyError('当前环境不支持创建本地房间，请在桌面客户端中运行');
@@ -4494,10 +5116,11 @@
     try {
       const info = await window.holdlab.createRoom({
         turnTimeLimitSec,
+        startGame, mahjongConfig, flatTable,
         maxSeats,
         dealerAvatar,
-        walkEnabled: $('create-presentation').value === 'walk',
-        allowCoach: el.createAllowCoach.checked,
+        walkEnabled,
+        allowCoach: true,
         enableP2p,
         p2pPeers: el.createP2pPeers.value.trim(),
         autoStart: false
@@ -4510,13 +5133,12 @@
       state.dealerAvatar = dealerAvatar;
       if (el.dealerSelect) el.dealerSelect.value = dealerAvatar;
 
-      showScreen('table');
       connectWs({
         wsUrl: info.localUrl || `ws://127.0.0.1:${info.port}`,
         roomCode: info.roomCode,
         nickname,
         avatar,
-        walkEnabled: $('create-presentation').value === 'walk',
+        walkEnabled,
         hostKey: info.hostKey
       });
     } catch (err) {
@@ -4598,12 +5220,21 @@
 
   function setLeaveConfirmOpen(open, restoreFocus = false) {
     setOverlayOpen(el.leaveConfirmModal, open);
-    el.tableScreen.inert = open;
+    const mahjong=!$('mahjong-floor').hidden;
+    $('mahjong-floor').inert = open && mahjong;
+    el.tableScreen.inert = open || mahjong;
     if (open) el.btnLeaveCancel.focus();
-    else if (restoreFocus) el.btnLeave.focus();
+    else if (restoreFocus) (mahjong?$('mj-leave'):el.btnLeave).focus();
+  }
+
+  function showScreenAfterFloorDisconnect() {
+    setSocialFloor(0);
+    showScreen('table');
+    showToast('楼层连接已断开，请重新连接房间');
   }
 
   function returnToLobby() {
+    el.tableScreen.classList.remove('club-pending');
     closeWs();
     if ($('table-options').open) $('table-options').close();
     if (el.standUpModal.open) el.standUpModal.close('cancel');
@@ -4639,8 +5270,8 @@
   async function leaveTable() {
     if (state.hostHandoff || state.leaving) return;
     const view = state.view;
-    const otherHumansOnline = typeof view?.onlineHumanCount === 'number' ? view.onlineHumanCount > 1 :
-      view?.seats?.some((seat) => seat && !seat.isAI && seat.connected && seat.seatIndex !== view.viewerSeat);
+    const otherHumansOnline = clubSnapshot?.members?.length > 1 || (typeof view?.onlineHumanCount === 'number' ? view.onlineHumanCount > 1 :
+      view?.seats?.some((seat) => seat && !seat.isAI && seat.connected && seat.seatIndex !== view.viewerSeat));
     const localRoom = Boolean(state.roomInfo);
     const sent = sendWs({ type: protocol.CLIENT_MSG.LEAVE_ROOM });
     state.leaving = true;
@@ -4693,7 +5324,7 @@
   });
   updateAudioToggle();
 
-  if (el.formAi) el.formAi.addEventListener('submit', handleAiQuickStart);
+  if (el.formAi) el.formAi.addEventListener('submit',event=>{ if(practiceGame==='empty'||isClubTable(practiceGame)){event.preventDefault();void startMahjongPractice();}else void handleAiQuickStart(event); });
   if (el.formCreate) el.formCreate.addEventListener('submit', handleCreateSubmit);
   if (el.formJoin) el.formJoin.addEventListener('submit', handleJoinSubmit);
   el.btnJoinCancel.addEventListener('click', cancelJoin);
@@ -4727,6 +5358,7 @@
   const ranks = $('floating-ranks');
 
   function canConfigure(view) {
+    if(isFloorPoker())return !!view?.canConfigureGame;
     return view?.phase === protocol.PHASES.WAITING || view?.sng?.phase === 'finished';
   }
 
@@ -4736,9 +5368,46 @@
       ($('create-mode').value === 'cash' && state.welcome?.walk && !players.some(p => !p.isAI && p.connected));
   }
 
+  function renderTerminalSeats(view) {
+    const target=$('poker-terminal-seats');
+    if(!view?.seats)return;
+    target.replaceChildren(...view.seats.map((s,i)=>{
+      const row=document.createElement('div'),text=document.createElement('span');text.textContent=`${i+1} 号位 · ${s?.nickname||'空位'}`;row.append(text);
+      if(!s||s.isAI){const b=worldButton(s?'移除 AI':'添加 AI',()=>{
+        if(s)sendWs({type:protocol.CLIENT_MSG.REMOVE_AI,seatIndex:i});
+        else { $('table-options').close();openAddAiModal(i); }
+      });b.disabled=!canManageSeats(view);row.append(b);}
+      return row;
+    }));
+  }
+  for(let n=2;n<=protocol.MAX_SEATS;n++)$('desk-capacity').add(new Option(`${n} 人桌`,String(n)));
+  function syncDeskCapacity(view){
+    const select=$('desk-capacity');
+    const humans=view.seats.filter(seat=>seat&&!seat.isAI).length;
+    select.disabled=!!(view.sng&&view.sng.phase!=='waiting');
+    for(const option of select.options)option.disabled=Number(option.value)<humans&&Number(option.value)!==view.config.maxSeats;
+    $('desk-capacity-hint').textContent=view.pendingDeskSettings?`已预约 ${view.pendingDeskSettings.maxSeats} 人桌，本手结算后生效。`:betweenHands(view)?'保留真人座位；缩桌时会移除放不下的 AI。':'本手结算后调整，真人无需离桌。';
+  }
+  function fillDeskSettings(view){
+    $('desk-capacity').value=view.pendingDeskSettings?.maxSeats??view.config.maxSeats;
+    syncDeskCapacity(view);
+    $('desk-coach').checked=view.allowCoach!==false;
+    el.turnLimitSelect.value=String(turnTimeLimit(view));
+    el.dealerSelect.value=view.dealerAvatar;
+    if(view.settlementTimes)renderSettlementTimes(view.settlementTimes);
+  }
+  $('apply-desk').onclick=()=>{
+    if(sendWs({type:protocol.CLIENT_MSG.DESK_CONFIG,maxSeats:Number($('desk-capacity').value),allowCoach:$('desk-coach').checked})){
+      if(tableOptions.open)tableOptions.close();if(worldPanel.open)worldPanel.close();
+    }
+  };
   function openTableOptions() {
+    if(liftTravelling)return;
+    if(socialGame==='pool'&&!state.walkFrame?.nearTerminal){showToast('走近壁画下的操作台，按 E 设置比赛');return;}
+    if(socialGame!=='poker'){if(clubSnapshot?.canManageTable)openFloorTablePanel();return;}
+    renderTerminalSeats(state.view);
     const view = state.view;
-    if (!view || !amRoomHost(view) || !isWsOpen()) return;
+    if (!view || !(isFloorPoker()?view.canManageTable:amRoomHost(view)) || !isWsOpen()) return;
     const setup = canConfigure(view);
     const { sng, bigBlind, startingStack } = view.config;
     $('options-error').hidden = true;
@@ -4782,6 +5451,7 @@
       $('active-game-hint').textContent = timed ? '从当前级别起生效，保留本级已用时间。' :
         (view.sng ? '当前为每手升一级。' : '') + '结束本场后，可在同一房间更换玩法和盲注。';
     }
+    $('new-game-options').before($('poker-desk-settings'));fillDeskSettings(view);
     tableOptions.showModal();
     syncWalkPointerLock();
   }
@@ -4894,13 +5564,18 @@
       sendWs({ type: protocol.CLIENT_MSG.STAND_UP });
     }
   });
-  el.btnWalkSit.addEventListener('click', sitNearby);
-  document.addEventListener('pointerlockerror', onWalkPointerLockError);
+  el.btnWalkSit.addEventListener('click',()=>canPickUpCue()||canReturnCue()?useNearbyItem():sitNearby());
+  document.addEventListener('pointerlockerror',()=>{if(walkLockPending)onWalkPointerLockError();});
+  let wasWalkLocked=false;
   document.addEventListener('pointerlockchange', () => {
     const locked = hasWalkPointerLock();
     const releasing = walkUnlockPending;
+    if(!locked&&!wasWalkLocked&&!releasing){if(isWalking())syncWalkPointerLock();return;}
+    if(!locked)poolUi?.dismiss();
+    wasWalkLocked=locked;
     walkLockPending = false;
     walkUnlockPending = false;
+    clearLiftLook();
     if (locked) {
       firstLockedMove = true;
       if (canControlWalker() && !walkLockNeedsClick) walkStage.focus({ preventScroll: true });
@@ -4912,9 +5587,18 @@
   });
   document.addEventListener('contextmenu', event => { if (isWalking()) event.preventDefault(); });
   document.addEventListener('mousemove', event => {
-    if (!hasWalkPointerLock() || walkLockNeedsClick || walkUnlockPending || !canControlWalker()) return;
-    const turn = logic.accumulateWalkTurn(frameTurn, event.movementX,
-      window.HoldLabSettings?.sensitivity ?? 1, firstLockedMove);
+    if(!canControlWalker())return;
+    const liftAim=liftIndex()!=null, locked=hasWalkPointerLock();
+    const ordinary=window.HoldLabSettings?.sensitivity??1;
+    const sensitivity=ordinary*(liftAim?(window.HoldLabSettings?.liftSensitivity??.45):1);
+    if(liftAim){
+      if(locked&&!walkLockNeedsClick&&!walkUnlockPending)
+        liftPending=logic.accumulateLiftLook(liftPending,event.movementY,sensitivity,firstLockedMove);
+      else if(!locked)liftCursor={clientX:event.clientX,clientY:event.clientY};
+    }
+    if (!locked || walkLockNeedsClick || walkUnlockPending) return;
+    if(poolUi&&!firstLockedMove&&poolUi.mouseMove(event.movementX,event.movementY,event.shiftKey))return;
+    const turn = logic.accumulateWalkTurn(frameTurn, event.movementX,sensitivity,firstLockedMove);
     firstLockedMove = false;
     turnWalker(turn - frameTurn);
     frameTurn = turn;
@@ -4922,6 +5606,15 @@
   });
   document.addEventListener('mousedown', event => {
     if (!canControlWalker()) return;
+    if(event.button===0){
+      const target=hitLiftKey(event);
+      liftClickConsumed=activateLiftKey(target)||((liftIndex()!=null||callLiftIndex()!=null)&&hasWalkPointerLock());
+      if(liftClickConsumed){event.preventDefault();return;}
+    }
+    if(playingPoolWithCue()&&poolUi&&hasWalkPointerLock()&&!walkLockNeedsClick&&!walkUnlockPending&&
+        (event.button===2||event.button===0&&poolUi.canAimNow())&&poolUi.mouseDown(event.button)){
+      event.preventDefault();return;
+    }
     if (event.button === 2) {
       walkLockNeedsClick = true;
       stopWalkingInput();
@@ -4932,15 +5625,71 @@
       sendWalkInput({ attack: true });
     }
   });
+  window.addEventListener('mouseup',event=>{
+    if(!poolUi)return;
+    if(!canControlWalker()||!hasWalkPointerLock()||walkLockNeedsClick||walkUnlockPending)poolUi.dismiss();
+    else if(poolUi.mouseUp(event.button))event.preventDefault();
+  });
   walkStage.addEventListener('click', event => {
+    if(liftClickConsumed){liftClickConsumed=false;event.preventDefault();return;}
     if (event.button === 0 && canControlWalker() && !hasWalkPointerLock()) syncWalkPointerLock(true);
   });
-  window.addEventListener('holdlab-settings-open', () => {
-    if (isWalking()) walkLockNeedsClick = true;
-    syncWalkPointerLock();
+  const nicknameInput=$('my-nickname'), nicknameSave=$('save-nickname');
+  let renameTimer=null;
+  function finishRename(message){
+    clearTimeout(renameTimer);renameTimer=null;
+    $('nickname-status').textContent=message;
+    nicknameSave.disabled=nicknameInput.disabled=!isWsOpen()||!!state.hostHandoff||liftTravelling;
+  }
+  function saveNickname(){
+    if(renameTimer||!state.conn||nicknameInput.disabled)return;
+    const nickname=nicknameInput.value.trim();
+    if(!nickname||nickname.length>16||/[\x00-\x1f\x7f]/.test(nickname)){
+      finishRename('请输入 1 至 16 个字符的昵称');nicknameInput.focus();return;
+    }
+    if(state.hostHandoff||liftTravelling||!sendWs({type:protocol.CLIENT_MSG.SET_NICKNAME,nickname})){
+      finishRename('暂时无法保存，请稍后重试');return;
+    }
+    nicknameSave.disabled=nicknameInput.disabled=true;
+    $('nickname-status').textContent='正在保存…';
+    renameTimer=setTimeout(()=>finishRename('未收到确认，请重试'),5000);
+  }
+  nicknameSave.onclick=saveNickname;
+  nicknameInput.addEventListener('keydown',event=>{
+    if(event.key!=='Enter'||event.isComposing||event.keyCode===229)return;
+    event.preventDefault();if(!event.repeat)saveNickname();
   });
-  window.addEventListener('holdlab-settings-close', () => syncWalkPointerLock());
-  const walkModalObserver = new MutationObserver(() => syncWalkPointerLock());
+  nicknameInput.addEventListener('input',()=>{$('nickname-status').textContent='';});
+  window.addEventListener('holdlab-settings-open', () => {
+    if(!renameTimer){
+      nicknameInput.value=clubSnapshot?.members.find(m=>m.uid===state.welcome?.clientUid)?.nickname
+        ??state.view?.seats?.[state.view.viewerSeat]?.nickname??state.conn?.nickname??'';
+      finishRename('');
+    }
+    if (socialFloor && state.conn?.avatar) {
+      el.avatarPickerWrap.hidden = false;
+      el.myAvatarSelect.disabled = !!state.hostHandoff || liftTravelling || !isWsOpen();
+      el.myAvatarSelect.value = state.conn.avatar;
+    }
+    syncClubInput();
+  });
+  function clubMenuOpen(){
+    return !!document.querySelector('dialog[open]')||!el.leaveConfirmModal.hidden||!el.tagModal.hidden||!el.addAiModal.hidden;
+  }
+  function syncClubInput(){
+    poolUi?.setUiBlocked(clubMenuOpen());
+    syncWalkPointerLock();
+  }
+  window.addEventListener('holdlab-settings-close',syncClubInput);
+  window.addEventListener('keydown',event=>{
+    if(event.code!=='KeyG'||event.defaultPrevented||event.repeat||event.ctrlKey||event.altKey||event.metaKey||
+       event.target.closest?.('input,select,textarea,[contenteditable=true]')||clubMenuOpen())return;
+    const toolbar=canControlWalker()?el.connBar:isClubMahjongSeated()||isFlatClubTable()?$('mj-toolbar'):null;
+    if(!toolbar)return;
+    event.preventDefault();toolbar.querySelector('[data-game-settings]').click();
+  });
+  const walkModalObserver = new MutationObserver(syncClubInput);
+  walkModalObserver.observe(document.body,{attributes:true,subtree:true,attributeFilter:['open']});
   for (const element of [$('table-options'), el.updateModal, el.aiSettingsModal, el.handRanksModal, el.standUpModal,
     el.tableScreen, el.addAiModal, el.tagModal, el.leaveConfirmModal]) {
     walkModalObserver.observe(element, { attributes: true, attributeFilter: ['open', 'inert', 'hidden'] });
@@ -4969,7 +5718,7 @@
 
   if (el.dealerSelect) {
     el.dealerSelect.addEventListener('change', () => {
-      if (!amRoomHost() || state.hostHandoff || !isWsOpen()) return;
+      if (!clubSnapshot?.canManageTable || state.hostHandoff || !isWsOpen()) return;
       const dealerAvatar = el.dealerSelect.value;
       set3DDealer(dealerAvatar);
       if (!el.dealerSpeech.hidden) syncStageAnchors();
@@ -4980,7 +5729,7 @@
   }
 
   el.myAvatarSelect.addEventListener('change', () => {
-    if (el.myAvatarSelect.disabled) return;
+    if (el.myAvatarSelect.disabled || !state.conn || liftTravelling) return;
     const avatar = el.myAvatarSelect.value;
     if (!sendWs({ type: protocol.CLIENT_MSG.SET_AVATAR, avatar })) {
       const previousAvatar = state.view?.seats?.[state.view.viewerSeat]?.avatar ?? state.conn?.avatar;
@@ -5032,7 +5781,7 @@
   }
 
   function renderWalkRules(view, host, enabled) {
-    const rules = view?.walkRules;
+    const rules = clubSnapshot?.walkRules??view?.walkRules;
     walkRulePanel.hidden = !host || !state.welcome?.walk || !rules;
     walkRulePanel.disabled = !enabled;
     if (walkRulePanel.hidden) {
@@ -5080,7 +5829,7 @@
       syncRuleButtons();
     }
   });
-  gameSettings.addEventListener('close', () => {
+  $('room-settings').addEventListener('close', () => {
     editedRules = false;
     if (state.view?.walkRules && !submittedRules) displayWalkRules(state.view.walkRules);
     syncRuleButtons();
@@ -5106,7 +5855,7 @@
   }
 
   function applySettlementTimes(foldMs, showdownMs) {
-    if (el.settlementTimes.disabled || !amRoomHost() ||
+    if (el.settlementTimes.disabled || !clubSnapshot?.canManageTable ||
         !protocol.isSettlementMs(foldMs) || !protocol.isSettlementMs(showdownMs)) return;
     sendWs({ type: protocol.CLIENT_MSG.SET_SETTLEMENT_TIMES, foldMs, showdownMs });
   }
@@ -5119,7 +5868,7 @@
   }
   el.settlementTimes.addEventListener('click', event => {
     const button = event.target.closest('[data-settlement-step]');
-    if (!button || button.disabled || el.settlementTimes.disabled || !amRoomHost()) return;
+    if (!button || button.disabled || el.settlementTimes.disabled || !clubSnapshot?.canManageTable) return;
     const input = $(button.dataset.for);
     input.stepUp(Number(button.dataset.settlementStep));
     showSettlementSeconds(input);
@@ -5201,6 +5950,11 @@
         !canControlWalker()) return;
     if (event.target instanceof Element &&
         event.target.closest('input, select, textarea, [contenteditable="true"]')) return;
+    if(liftIndex()!=null&&!event.repeat){
+      const digit=/^[1-8]$/.test(event.key)?Number(event.key):null;
+      const id=digit?clubSnapshot?.floors.find(f=>(f.number??f.id)===digit)?.id:(['+','='].includes(event.key)?'add':null);
+      if(activateLiftKey(id)){event.preventDefault();event.stopImmediatePropagation();return;}
+    }
     if (WALK_KEYS.has(event.code)) {
       event.preventDefault();
       if (!state.walkKeys.has(event.code)) {
@@ -5214,7 +5968,7 @@
       if (event.repeat) return;
       if (event.code === 'KeyE') sitNearby();
       else if (event.code === 'Space') sendWalkInput({ jump: true });
-      else sendWalkInput({ pickup: true });
+      else useNearbyItem();
     }
   });
 
@@ -5224,17 +5978,23 @@
     sendWalkInput();
   });
   window.addEventListener('blur', () => {
+    poolUi?.dismiss();
     if (isWalking()) walkLockNeedsClick = true;
     stopWalkingInput();
     releaseWalkPointerLock();
   });
   window.addEventListener('focus', () => syncWalkPointerLock());
-  document.addEventListener('visibilitychange', () => syncWalkPointerLock());
+  document.addEventListener('visibilitychange', () => {if(document.hidden)poolUi?.dismiss();syncWalkPointerLock();});
   setInterval(updateSngTimers, 250);
 
   window.addEventListener('keydown', (ev) => {
     if (ev.key !== 'Escape') return;
-    if ($('table-options').open || gameSettings?.open || el.aiSettingsModal.open || el.handRanksModal.open) return;
+    if (document.querySelector('dialog[open]')) return;
+    if(isClubTable(socialGame)){
+      if(!el.leaveConfirmModal.hidden)setLeaveConfirmOpen(false,true);
+      else (poolUi||mahjongUi)?.dismiss();
+      return;
+    }
     if (state.giftPicker) {
       closeGiftPicker(true);
     } else if (!el.leaveConfirmModal.hidden) {

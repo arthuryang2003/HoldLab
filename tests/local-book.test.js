@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const { PHASES, computePotOdds } = require('../src/shared/protocol');
-const { analyzeLocalBookStrategy } = require('../src/engine/localBookStrategy');
+const { analyzeLocalBookStrategy } = require('../src/games/poker/engine/localBookStrategy');
 
 function makeBaseView(overrides = {}) {
   return {

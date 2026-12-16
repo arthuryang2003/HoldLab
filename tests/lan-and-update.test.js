@@ -99,6 +99,10 @@ test('compares SemVer precedence and picks installer or portable release assets'
   assert.equal(pickReleaseAsset(assets, { preferPortable: true }), assets[2]);
   assert.equal(pickReleaseAsset(assets.slice(0, 2)), assets[1]);
   assert.equal(pickReleaseAsset(assets.slice(0, 1)), null);
+  const setup = { name: 'HoldLab-Setup-v0.41.0.exe' };
+  const portable = { name: 'HoldLab-v0.41.0.exe' };
+  assert.equal(pickReleaseAsset([portable, ...assets, setup]), setup);
+  assert.equal(pickReleaseAsset([setup, ...assets, portable], { preferPortable: true }), portable);
 });
 
 async function listen(t, handler) {

@@ -4039,3 +4039,70 @@ button.seat-avatar:hover,
 #rank-list .is-self { background: #fcd58018; color: #ffe6a3; }
 #rank-list .is-out { opacity: .64; }
 .is-walking .rebuy-cta { z-index: 19; }
+
+.riichi-practice .poker-practice-field,.riichi-practice #ai-sng { display:none!important; }
+.speaking-hud { position:fixed; z-index:32; top:83px; right:16px; max-width:min(530px,68vw); padding:7px 12px; border:1px solid #83c8ac99; border-radius:11px; color:#ccffe8; background:#132e27eb; font:600 13px system-ui; pointer-events:none; }
+.speaking-hud::before { content:'◖))  正在讲话  '; color:#84d6b6; margin-right:4px; }
+.speaking-hud[hidden] { display:none; }
+.is-speaking { outline:1px solid #a3f5ca; box-shadow:0 0 12px #64d69f77; }
+
+/* Club lobby: the join counter and two independent game entries. */
+#lobby {
+  --club-ink:#fcf0db; --club-muted:#bdcabe; --club-gold:#e5bc7b;
+  justify-content:safe center; gap:22px; padding:clamp(21px,5vh,49px) clamp(18px,5vw,70px);
+  color:var(--club-ink);
+  background:radial-gradient(ellipse at 78% 0%,#25493c 0%,transparent 56%),linear-gradient(155deg,#102c26,#0c1a17 78%);
+}
+#lobby .brand,#lobby .lobby-grid,#lobby .lobby-error {width:min(1090px,100%);}
+#lobby .lobby-error:empty {display:none;}
+#lobby .brand {padding:0 0 17px;gap:12px 20px;border-color:#b8966055;align-items:center;}
+#lobby .brand h1 {color:var(--club-ink);margin:0;font-size:clamp(23px,3vw,34px);line-height:1.1;text-shadow:none;}
+#lobby .club-kicker {color:var(--club-gold);font:700 10px system-ui;letter-spacing:.3em;}
+#lobby .club-brand-name {display:flex;align-items:center;gap:13px;}
+#lobby .club-mark {display:grid;place-items:center;width:51px;height:51px;background:#dfb978;color:#223b2e;border-radius:13px;font:32px Georgia;}
+#lobby #lobby-client-uid,#lobby #app-version-pill {border:0;background:none;color:var(--club-muted);padding:2px 5px;}
+#lobby .lobby-grid {grid-template-columns:minmax(0,.85fr) minmax(0,1.15fr);align-items:start;gap:17px;}
+#lobby .card {height:auto;min-width:0;padding:clamp(17px,2.4vw,29px);gap:15px;border:1px solid #c3a6792b;border-radius:17px;background:#182f28;box-shadow:0 12px 30px #07150f42;}
+#lobby #form-create {background:linear-gradient(144deg,#2a4a3a,#1d392f 78%);}
+#lobby .card-head {display:flex;gap:13px;align-items:center;margin:0;padding:0;border:0;min-height:0;}
+#lobby .card-head h2 {margin:0;color:var(--club-ink);font-size:23px;line-height:1.17;}
+#lobby .hint {margin:4px 0 0;color:var(--club-muted);}
+#lobby .lobby-emblem {display:grid;place-items:center;flex:none;width:43px;height:52px;background:#e8d7b1;color:#26473b;border-bottom:4px solid #a78c60;border-radius:6px;font:29px Georgia;transform:rotate(-7deg);}
+#lobby .create-emblem {color:#8e373b;border-bottom-color:#729284;transform:rotate(7deg);font:800 25px system-ui;}
+#lobby #form-join {grid-column:1/-1;display:grid;grid-template-columns:minmax(180px,.85fr) minmax(200px,1.3fr) auto;align-items:end;padding-block:16px;gap:9px 18px;background:#152923;}
+#lobby #form-join .card-head {display:block;align-self:center;}
+#lobby #form-join .card-head h2 {font-size:20px;}
+#lobby #join-status,#lobby #form-join>.lobby-more {grid-column:1/-1;margin:0;}
+#lobby .join-actions {margin:0;}
+#lobby .row {gap:9px;}
+#lobby label {min-width:0;gap:4px;}
+#lobby input:not([type=checkbox]):not([type=range]):not([type=hidden]),#lobby select {min-height:42px;min-width:0;width:100%;padding:6px 9px;background:#10261e;color:var(--club-ink);border-color:#94ac8755;}
+#lobby .lobby-game-picker {font-weight:700;}
+#lobby .lobby-game-row {grid-template-columns:repeat(2,minmax(0,1fr));}
+#lobby .lobby-fields [hidden] {display:none!important;}
+#lobby .lobby-fields .mj-open-rules {width:100%;min-height:38px;}
+#lobby .lobby-game-row [hidden],#lobby .riichi-friend .friend-poker-field {display:none!important;}
+#lobby .lobby-cta,#lobby .join-actions .btn {min-height:44px;margin:0;white-space:nowrap;font-weight:750;}
+#lobby #btn-create {background:#dfbc7d;color:#173025;}
+#lobby #btn-ai-start {background:#cee0c7;color:#173025;}
+#lobby .lobby-more {border-top:1px solid #baaa7c30;padding-top:8px;}
+#lobby .lobby-more summary {width:fit-content;cursor:pointer;color:var(--club-muted);font-size:13px;line-height:1.65;}
+#lobby .lobby-fields {display:grid;gap:9px;margin-top:9px;}
+#lobby .avatar-grid {grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;}
+#lobby .avatar-option {min-height:40px;padding:4px;}
+#lobby :is(button,input,select,summary):focus-visible {outline:2px solid #ffdc98;outline-offset:3px;}
+@media(max-width:735px) {
+  #lobby .lobby-grid {grid-template-columns:1fr;}
+  #lobby #form-join {grid-template-columns:minmax(0,1fr) auto;}
+  #lobby #form-join .card-head {grid-column:1/-1;}
+}
+@media(max-width:450px) { #lobby .join-actions {flex-wrap:wrap;} #lobby #form-join {grid-template-columns:minmax(0,1fr);} }
+
+.floor-desk-actions {display:flex;flex-wrap:wrap;gap:8px;}
+.floor-desk-actions .hint {flex-basis:100%;margin:0;}
+
+/* The sight is aligned to the canvas; never intercept a button click. */
+#lift-reticle {position:absolute;z-index:15;left:50%;top:50%;transform:translate(-50%,-50%);width:9px;height:9px;border:1.5px solid #fff0d4;border-radius:50%;box-shadow:0 0 2px 1px #251d18;pointer-events:none;}
+#lift-reticle.targeted {width:15px;height:15px;border-color:#ffe692;box-shadow:0 0 4px 2px #251d18, inset 0 0 2px #c8762a;}
+
+#lift-hint {position:absolute;left:50%;top:calc(50% + 23px);transform:translateX(-50%);padding:9px 19px;z-index:18;pointer-events:none;background:#081b19e8;border:1px solid #dfc58a;border-radius:30px;box-shadow:0 4px 17px #0006;color:#fff0c9;font-size:15px;font-weight:700;white-space:nowrap;}

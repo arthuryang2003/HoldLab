@@ -11,11 +11,11 @@ const {
   inferSeatPositions,
   solvePreflopGto,
   getPreflopFrequencies
-} = require('../src/engine/gtoPreflopData');
+} = require('../src/games/poker/engine/gtoPreflopData');
 const {
   solvePostflopGto,
   MULTIWAY_LIMITATIONS
-} = require('../src/engine/gtoPostflopSolver');
+} = require('../src/games/poker/engine/gtoPostflopSolver');
 
 function makePreflopView({
   holeCards = ['Ah', 'Ks'],
@@ -400,7 +400,7 @@ test('Nine-handed postflop uses eight opponents and can simulate a nine-player p
 });
 
 test('gtoWorker.js runs in worker_threads and returns DCFR+ solution', async () => {
-  const workerPath = path.join(__dirname, '..', 'src', 'engine', 'gtoWorker.js');
+  const workerPath = path.join(__dirname, '..', 'src', 'games', 'poker', 'engine', 'gtoWorker.js');
   const view = makePostflopView({
     phase: 'river',
     board: ['Ks', '7s', '2s', '4d', '9c'],

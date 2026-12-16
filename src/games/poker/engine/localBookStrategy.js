@@ -8,7 +8,7 @@ const {
   DEFAULT_CONFIG,
   computePotOdds,
   computeBetPreview
-} = require('../shared/protocol');
+} = require('../../../shared/protocol');
 
 const DECK = createDeck();
 const STRAIGHT_MASKS = [0x100f, ...Array.from({ length: 9 }, (_, i) => 31 << i)];

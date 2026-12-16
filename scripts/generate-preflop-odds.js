@@ -2,7 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { CAT, HAND_CATEGORIES, evaluateCategory } = require('../src/engine/handOdds');
+const { CAT, HAND_CATEGORIES, evaluateCategory } = require('../src/games/poker/engine/handOdds');
 
 const RANKS = '23456789TJQKA';
 
@@ -128,7 +128,7 @@ function main() {
     };
   }
 
-  const outPath = path.join(__dirname, '..', 'src', 'engine', 'preflopOddsTable.json');
+  const outPath = path.join(__dirname, '..', 'src', 'games', 'poker', 'engine', 'preflopOddsTable.json');
   fs.writeFileSync(outPath, JSON.stringify(result), 'utf8');
 
   const elapsed = ((Date.now() - startMs) / 1000).toFixed(2);

@@ -1,0 +1,60 @@
+.mj-rule-form {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 10px 12px 12px;
+  border: 1px solid #a58b625e;
+  border-radius: 10px;
+  background: linear-gradient(145deg, #172c43, #101d30);
+  color: #f2ebdf;
+  color-scheme: dark;
+}
+.mj-rule-form > legend { padding-inline: 5px; color: #efd1a0; font-size: 13px; font-weight: 750; }
+.mj-rule-fields { display: flex; flex-wrap: wrap; align-items: end; gap: 9px; }
+.mj-rule-form .mj-rule-length {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  flex: 1 1 160px;
+  gap: 3px;
+  min-inline-size: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.mj-rule-form :is(.mj-rule-length legend, .mj-rule-field > span) { margin-bottom: 5px; font-size: 12px; color: #c8d8ea; }
+.mj-rule-form .mj-rule-field { display: flex; flex: 1 1 107px; flex-direction: column; gap: 0; min-width: 0; }
+.mj-rule-form .mj-rule-length button,
+#lobby .mj-rule-form :is(input[type=number], select),
+.mj-rule-form :is(input[type=number], select) {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 36px;
+  padding: 4px 6px;
+  border: 1px solid #7491ae62;
+  border-radius: 5px;
+  background: #0f1d2e;
+  color: #f2ebdf;
+  font-size: 13px;
+}
+.mj-rule-form .mj-rule-length button { cursor: pointer; white-space: nowrap; }
+.mj-rule-form .mj-rule-length button[aria-pressed=true] { background: #e4bf7b; color: #201812; border-color: #ffe0a5; font-weight: 750; }
+.mj-rule-form .mj-rule-length button:hover:not(:disabled):not([aria-pressed=true]) { background: #294461; }
+.mj-rule-form details { margin-top: 9px; padding-top: 8px; border-top: 1px solid #a58b6247; }
+.mj-rule-form summary { width: fit-content; color: #e7c891; cursor: pointer; font-size: 13px; }
+.mj-rule-form details .mj-rule-fields, .mj-rule-toggles { margin-top: 10px; }
+.mj-rule-toggles { display: flex; flex-wrap: wrap; gap: 6px 15px; }
+.mj-rule-form .mj-rule-toggles > label { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; font-size: 13px; }
+.mj-rule-form .mj-rule-toggles input { width: 16px; height: 16px; margin: 0; accent-color: #e4bf7b; }
+.mj-rule-error { margin: 8px 0 0; font-size: 12px; color: #ffb5ab; }
+.mj-rule-form [aria-invalid=true] { outline: 1px solid #ffb5ab; }
+.mj-rule-form :is(button, input, select, summary):focus-visible { outline: 2px solid #ffdc98; outline-offset: 2px; }
+.mj-rule-form:disabled :is(button, input, select) { opacity: .68; cursor: default; }
+.mj-rule-form.is-compact { padding-block: 7px 8px; }
+.mj-rule-form.is-compact .mj-rule-length { flex: 1 0 100%; }
+
+#lobby button.mj-open-rules{width:100%;min-height:40px;padding:4px 9px;background:#192e28;color:#ffdb98;border:1px solid #b397645e;border-radius:7px;text-align:left;font:inherit;cursor:pointer}
+#lobby .mj-open-rules::after{content:'›';float:right}
+#lobby .mj-open-rules:hover{border-color:#efc179}
+.mj-lobby-dialog{max-height:90vh;background:linear-gradient(145deg,#162e46,#0b1829);overflow:auto}
+.mj-lobby-dialog h2{font-size:20px;color:#f6d297;margin:0 0 15px}
+.mj-lobby-dialog footer{display:flex;justify-content:flex-end;gap:12px;margin-top:14px}
+.mj-lobby-dialog footer button{min-width:87px}

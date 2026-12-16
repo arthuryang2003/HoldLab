@@ -4,10 +4,10 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const WebSocket = require('ws');
-const { PokerEngine } = require('../src/engine/game');
-const { stackedDeck } = require('../src/engine/deck');
+const { PokerEngine } = require('../src/games/poker/engine/game');
+const { stackedDeck } = require('../src/games/poker/engine/deck');
 const { RoomServer } = require('../src/server/roomServer');
-const { describeSettlement, describeSettlementWinners } = require('../src/client/clientLogic');
+const { describeSettlement, describeSettlementWinners } = require('../src/games/poker/client/logic');
 const { ACTION_TYPES, CLIENT_MSG, ERROR_CODES, PHASES, SERVER_MSG } = require('../src/shared/protocol');
 
 const { BET, CALL, CHECK, FOLD, RAISE } = ACTION_TYPES;

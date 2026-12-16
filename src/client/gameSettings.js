@@ -16,6 +16,8 @@
     sensitivity: Number.isFinite(saved?.sensitivity)
       ? Math.max(0.1, Math.min(2.5, saved.sensitivity))
       : 1,
+    liftSensitivity: Number.isFinite(saved?.liftSensitivity)
+      ? Math.max(0.1, Math.min(1.5, saved.liftSensitivity)) : 0.45,
     graphics: {
       resolution: resolutions.includes(saved?.graphics?.resolution) ? saved.graphics.resolution : 'auto',
       quality: qualities.includes(saved?.graphics?.quality) ? saved.graphics.quality : oldQuality || 'high',
@@ -47,6 +49,9 @@
         <h2 id="game-settings-title">设置</h2>
         <button type="submit" formnovalidate class="icon-close" aria-label="关闭设置" autofocus>×</button>
       </header>
+      <details class="game-settings-section sound-settings" open>
+        <summary>声音 · 音效与语音</summary>
+        <div id="game-sound-mute"></div>
       <div class="game-settings-row">
         <label for="game-volume">游戏音量</label>
         <div class="game-settings-slider">
@@ -54,6 +59,8 @@
           <output for="game-volume"></output>
         </div>
       </div>
+      <div id="game-voice-settings" class="floor-voice" aria-label="语音控制"></div>
+      </details>
       <div class="game-settings-row">
         <label for="game-sensitivity">鼠标灵敏度</label>
         <div class="game-settings-slider">
@@ -61,6 +68,14 @@
           <output for="game-sensitivity"></output>
         </div>
       </div>
+      <div class="game-settings-row">
+        <label for="game-lift-sensitivity">电梯瞄准灵敏度</label>
+        <div class="game-settings-slider">
+          <input id="game-lift-sensitivity" type="range" min="0.1" max="1.5" step="0.05" aria-describedby="game-lift-sensitivity-hint">
+          <output for="game-lift-sensitivity"></output>
+        </div>
+      </div>
+      <p class="game-settings-hint" id="game-lift-sensitivity-hint">仅影响锁定鼠标时瞄准电梯按钮的速度，不改变桌面光标。</p>
       <div class="game-settings-row">
         <label for="game-resolution">分辨率</label>
         <select id="game-resolution" aria-describedby="game-resolution-info">
@@ -96,13 +111,20 @@
       <div id="game-table-settings" hidden>
         <details class="game-settings-section">
           <summary>操作说明</summary>
-          <p>轮到自己时，在牌桌下方选择行动。加注可拖动筹码滑杆，也可直接输入金额。</p>
+          <p id="game-play-help"></p>
           <div id="game-walk-help"></div>
           <div id="game-hand-ranks"></div>
         </details>
         <details class="game-settings-section">
-          <summary>牌桌选项</summary>
-          <div id="game-table-options"></div>
+          <summary>人物形象</summary>
+          <div id="game-table-options">
+            <div id="nickname-editor">
+              <label for="my-nickname">昵称</label>
+              <input id="my-nickname" maxlength="16" autocomplete="off" aria-describedby="nickname-status">
+              <button type="button" class="btn small champagne" id="save-nickname">保存昵称</button>
+              <small id="nickname-status" role="status"></small>
+            </div>
+          </div>
           <fieldset id="settlement-times" hidden>
             <legend>结算展示时间</legend>
             <div class="game-settings-row settlement-time-row">
@@ -156,7 +178,7 @@
   walkHeading.textContent = '3D 漫游';
   walkControls.prepend(walkHeading);
   const walkHint = document.createElement('p');
-  walkHint.textContent = '走近玩家按 E 可看本手底牌，弃牌后也可查看。再按 E 或离开即可收起。SNG 离座当手不能看牌，下一手起可走近查看。右键释放鼠标，左键点击场景恢复漫游。冲刺、挥拳和挥棒会消耗体力，停下后自动恢复。耗尽后松开 Shift，恢复到 15 点即可再次冲刺。';
+  walkHint.textContent = 'F 取放物品，E 使用终端、入座或乘电梯。德州漫游时走近玩家按 E 可看本手底牌，弃牌后也可查看。再按 E 或离开即可收起。SNG 离座当手不能看牌，下一手起可走近查看。右键释放鼠标，左键点击场景恢复漫游。冲刺、挥拳和挥棒会消耗体力，停下后自动恢复。耗尽后松开 Shift，恢复到 15 点即可再次冲刺。';
   walkControls.append(walkHint);
   dialog.querySelector('#game-walk-help').append(walkControls);
   document.getElementById('walk-hud').append(document.getElementById('walk-lock-hint'));
@@ -165,15 +187,18 @@
   handRanksButton.addEventListener('click', () => dialog.close(), { capture: true });
   for (const id of [
     'avatar-picker-wrap',
-    'dealer-picker-wrap',
-    'turn-limit-wrap',
-    'btn-audio-toggle',
   ]) roomOptions.append(document.getElementById(id));
+  dialog.querySelector('#game-sound-mute').append(document.getElementById('btn-audio-toggle'));
 
+  const deskControls=document.getElementById('desk-controls');
+  for(const id of ['dealer-picker-wrap','turn-limit-wrap','settlement-times'])deskControls.append(document.getElementById(id));
+  document.getElementById('room-rules').append(document.getElementById('walk-rules'));
   const volume = dialog.querySelector('#game-volume');
   const volumeValue = dialog.querySelector('output[for="game-volume"]');
   const sensitivity = dialog.querySelector('#game-sensitivity');
   const sensitivityValue = dialog.querySelector('output[for="game-sensitivity"]');
+  const liftSensitivity=dialog.querySelector('#game-lift-sensitivity');
+  const liftSensitivityValue=dialog.querySelector('output[for="game-lift-sensitivity"]');
   const resolution = dialog.querySelector('#game-resolution');
   const resolutionInfo = dialog.querySelector('#game-resolution-info');
   const resolutionHint = resolutionInfo.textContent;
@@ -198,6 +223,8 @@
     volumeValue.value = `${volume.value}%`;
     sensitivity.value = String(settings.sensitivity);
     sensitivityValue.value = `${Number(sensitivity.value).toFixed(2)}×`;
+    liftSensitivity.value=String(settings.liftSensitivity);
+    liftSensitivityValue.value=`${settings.liftSensitivity.toFixed(2)}×`;
     resolution.value = String(settings.graphics.resolution);
     quality.value = settings.graphics.quality;
     const size = !tableSettings.hidden && window.HoldLab3D?.getResolution?.();
@@ -254,6 +281,13 @@
     audio.setVolume(volume.valueAsNumber / 100);
     volumeValue.value = `${volume.value}%`;
   });
+  liftSensitivity.addEventListener('input',()=>{
+    const value=liftSensitivity.valueAsNumber;
+    if(!Number.isFinite(value))return;
+    settings.liftSensitivity=Math.max(0.1,Math.min(1.5,value));
+    liftSensitivityValue.value=`${settings.liftSensitivity.toFixed(2)}×`;
+    save();
+  });
   sensitivity.addEventListener('input', () => {
     settings.sensitivity = sensitivity.valueAsNumber;
     sensitivityValue.value = `${settings.sensitivity.toFixed(2)}×`;
@@ -275,9 +309,20 @@
   });
   document.addEventListener('fullscreenchange', () => refreshFullscreen());
   document.addEventListener('click', (event) => {
-    const trigger = event.target.closest('[data-game-settings]');
+    const trigger = event.target.closest('[data-game-settings],[data-open-sound]');
     if (!trigger || dialog.open) return;
-    tableSettings.hidden = !trigger.closest('#table-screen');
+    const sound=trigger.hasAttribute('data-open-sound');
+    dialog.classList.toggle('sound-only',sound);
+    dialog.querySelector('.sound-settings').hidden=!sound;
+    dialog.querySelector('.sound-settings').open=true;
+    dialog.querySelector('#game-settings-title').textContent=sound?'声音':'游戏设置';
+    tableSettings.hidden = sound || !trigger.closest('#table-screen,#mahjong-floor');
+    const mahjong=!!trigger.closest('#mahjong-floor'), pool=!!trigger.closest('.pool-room');
+    dialog.querySelector('#game-hand-ranks').hidden = mahjong || pool;
+    dialog.querySelector('#game-walk-help').hidden = mahjong || pool;
+    dialog.querySelector('#game-play-help').textContent=pool ? '在杆架旁按 F 取杆或还杆。持杆走到终端按 E 设置。瞄准时仍可用 WASD 走位、鼠标调视角。按住左键瞄准，按住右键蓄力，松右键出杆；先松左键取消。' : mahjong
+      ? '点一下选牌，再点同一张出牌。选择「吃」后再点一种组合。'
+      : '轮到自己时，在牌桌下方选择行动。加注可拖动筹码滑杆，也可直接输入金额。';
     refreshControls();
     reportStatus();
     dialog.showModal();

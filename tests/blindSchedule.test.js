@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { normalizeTournament, blindLevel } = require('../src/shared/protocol');
-const { SitAndGo } = require('../src/server/sng');
+const { SitAndGo } = require('../src/games/poker/sng');
 test('SNG presets stay anchored to opening BB through migration and use even blinds', () => {
   for(const speed of ['slow','standard','fast']){
     const c = normalizeTournament({ mode:'sng', bigBlind:100, sng:{speed} });

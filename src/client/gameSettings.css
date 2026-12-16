@@ -183,7 +183,8 @@
 #settlement-times legend,
 #walk-rules legend { padding-inline: 6px; color: var(--gold-bright); }
 #settlement-times .settlement-time-row {
-  grid-template-columns: minmax(2em, 1fr) 34px 7ch 34px;
+  display: grid;
+  grid-template-columns: minmax(2em, 1fr) 32px 7ch 32px;
   grid-template-areas: "label minus value plus" "slider slider slider slider";
   gap: 5px 6px;
   padding-block: 8px;
@@ -191,7 +192,7 @@
 #settlement-times label { grid-area: label; }
 #settlement-times input { grid-area: slider; width: 100%; min-width: 0; }
 #settlement-times output { grid-area: value; color: var(--gold-bright); font-variant-numeric: tabular-nums; text-align: center; }
-#settlement-times .settlement-step { min-height: 34px; padding: 0; font-size: 16px; }
+#desk-controls #settlement-times .settlement-step { display:grid; place-items:center; box-sizing:border-box; width:32px; height:32px; min-width:32px; min-height:32px; padding:0; font:600 16px/1 system-ui; }
 #settlement-times [data-settlement-step="-1"] { grid-area: minus; }
 #settlement-times [data-settlement-step="1"] { grid-area: plus; }
 .settlement-footer {
@@ -242,3 +243,47 @@
   justify-content: flex-end;
   gap: 8px;
 }
+
+.sound-settings #game-sound-mute { padding-top:5px; }
+#game-voice-settings { padding:8px 0 3px; gap:7px; }
+#game-voice-settings>small { flex-basis:100%; font-size:12px; max-width:none; }
+.voice-options { display:grid; gap:6px; width:100%; }
+.voice-options label { display:grid; grid-template-columns:minmax(80px,.6fr) minmax(110px,1fr); align-items:center; gap:10px; }
+.voice-options label select { width:100%; }
+.terminal-seats { display:grid; grid-template-columns:repeat(2,minmax(110px,1fr)); gap:6px; }
+.terminal-seats div { display:flex; gap:8px; justify-content:space-between; align-items:center; background:#17312c; padding:5px 7px; border-radius:6px; }
+
+#game-settings-modal.sound-only form > :not(header):not(.sound-settings) {display:none!important}
+#game-settings-modal .sound-settings[hidden] {display:none!important}
+#voice-roster {display:grid;gap:8px;width:100%;padding:12px 0;border-top:1px solid #a58e6355;}
+#voice-roster>div,.mj-room-actions {display:flex;align-items:center;justify-content:space-between;gap:7px;}
+#voice-roster span {max-width:75%;overflow-wrap:anywhere;}
+#room-settings {width:min(560px,92vw);max-height:88vh;overflow:auto;}
+#room-rules fieldset,#desk-controls fieldset {border:1px solid #bc99574f;border-radius:12px;padding:12px;margin:10px 0;}
+#room-rules .walk-rule-row {display:grid;grid-template-columns:1fr 32px 80px 32px;align-items:center;gap:5px;margin:6px 0;}
+
+#desk-controls>label {margin:7px 0;}
+#room-rules .walk-rule-row input {min-width:0;}
+#room-rules .walk-rules-actions {display:flex;justify-content:flex-end;gap:7px;}
+#poker-desk-settings {display:grid;gap:8px;}
+#poker-desk-settings .row {display:flex;flex-wrap:wrap;align-items:end;gap:12px;}
+#poker-desk-settings .row > label {min-width:0;}
+#poker-desk-settings label.desk-check,#world-panel-body label.desk-check {display:flex;flex-direction:row;align-items:center;justify-content:flex-start;gap:8px;min-height:40px;}
+label.desk-check input[type=checkbox] {width:18px;height:18px;min-width:18px;flex:none;appearance:auto;accent-color:#d8b674;margin:0;}
+#leave-confirm-modal {z-index:70;}
+#room-settings {max-height:min(85vh,760px);overflow:auto;}
+#room-floors {border:1px solid #a989565e;border-radius:12px;padding:12px;margin-block:12px;}
+#room-floors h3 {margin:0;}
+#room-floor-list {margin:0;padding:0;list-style:none;}
+#room-floor-list li {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:7px 0;border-bottom:1px solid #a989563a;min-height:39px;}
+#room-floor-list small {color:#dbc39f;}
+#room-floor-confirm {padding:10px;margin-top:8px;background:#331e1bd9;border:1px solid #ca8a67;border-radius:8px;}
+#room-floor-question {margin:0 0 8px;}
+.room-floor-actions {display:flex;justify-content:flex-end;gap:8px;}
+#room-floor-status {margin:8px 0 0;color:#ffe6c5;}
+@media(max-width:620px){.floor-settings-grid {grid-template-columns:1fr;}}
+.mj-room-actions {pointer-events:auto;}
+#rank-list.cash-ledger .ledger-row {grid-template-columns:minmax(0,1fr) auto;grid-template-areas:'name profit' 'entries stack';}
+#rank-list.cash-ledger .ledger-profit {grid-area:profit;font-weight:700;}
+#table-screen.club-upstairs #floating-ranks,#table-screen.club-upstairs #btn-toggle-sidebar,#table-screen.club-upstairs #btn-pause-toggle {display:none!important;}
+@media(max-width:1150px){.conn-bar {gap:4px;flex-wrap:wrap;}.conn-bar .btn.small {font-size:12px;padding-inline:7px;}}

@@ -60,7 +60,46 @@
     return Number.isInteger(value) && value >= 1000 && value <= 30000 && value % 500 === 0;
   }
 
+  const CLUB_GAMES = typeof module === 'object' && module.exports ? require('../games/registry') : globalThis.HoldLabGames;
+  function clubGame(id) {
+    return typeof id === 'string' && Object.hasOwn(CLUB_GAMES, id) ? CLUB_GAMES[id] : null;
+  }
+
+  const RIICHI_CLOCKS = Object.freeze({
+    off: Object.freeze({ base:0, reserve:0, label:'不限时' }),
+    flash: Object.freeze({ base:3, reserve:5, label:'3 秒 + 5 秒' }),
+    quick: Object.freeze({ base:5, reserve:10, label:'5 秒 + 10 秒' }),
+    fixed: Object.freeze({ base:60, reserve:0, label:'60 秒' }),
+    study: Object.freeze({ base:300, reserve:0, label:'300 秒' }),
+    standard: Object.freeze({ base:5, reserve:20, label:'5 秒 + 20 秒' }),
+    relaxed: Object.freeze({ base:10, reserve:30, label:'10 秒 + 30 秒' }),
+    long: Object.freeze({ base:15, reserve:60, label:'15 秒 + 60 秒' })
+  });
+  const CLUB_LAYOUT = Object.freeze({
+    lifts: Object.freeze([-7.92, 7.92]), doorZ: 12, doorHalf: 2.55, cabinBack: 20.65,
+    cabinHalf: 4.62, cabinHeight: 4.86, cabinCenter: 16.32, chair: 3.82,
+    mahjongTable: Object.freeze({ scale: 1.22, halfWidth: 3.07, feltHalf: 2.82 }),
+    roomBack: 11, liftCalls: Object.freeze([-4.79, 4.79]), keypadOffset: 0, keypadDepth: 8.40, keypadReach: 4.2,
+    terminalPoker: Object.freeze({ x: 0, z: 10.35 }),
+    terminalMahjong: Object.freeze({ x: 0, z: 10.35 }),
+    poolTable: Object.freeze({ scale: 3.15, halfWidth: 4.39, halfDepth: 2.35, railHeight: 1.16 }),
+    poolCueRack: Object.freeze({ x: -9, z: 4, halfWidth: .625, halfDepth: .28, spacing: .26, reach: 1.85 })
+  });
+
   const CLIENT_MSG = Object.freeze({
+    FLOOR_CHANGE: 'floor_change',
+    WORLD_INTERACT: 'world_interact',
+    LIFT_SELECT: 'lift_select',
+    FLOOR_ASSIGN: 'floor_assign',
+    FLOOR_DELETE: 'floor_delete',
+    DESK_CONFIG: 'desk_config',
+    VOICE_PRESENCE: 'voice_presence',
+    MAHJONG_SEAT: 'mahjong_seat',
+    MAHJONG_CONFIG: 'mahjong_config',
+    SET_VOICE_SCOPE: 'set_voice_scope',
+    POOL_ACTION: 'pool_action',
+    MAHJONG_ACTION: 'mahjong_action',
+    VOICE_FRAME: 'voice_frame',
     JOIN: 'join',
     START_HAND: 'start_hand',
     CONFIGURE_GAME: 'configure_game',
@@ -70,6 +109,7 @@
     SHOW_CARDS: 'show_cards',
     SEND_GIFT: 'send_gift',
     SET_AVATAR: 'set_avatar',
+    SET_NICKNAME: 'set_nickname',
     SET_DEALER: 'set_dealer',
     SET_PAUSED: 'set_paused',
     SET_TURN_TIME_LIMIT: 'set_turn_time_limit',
@@ -90,6 +130,14 @@
   });
 
   const SERVER_MSG = Object.freeze({
+    FLOOR_STATE: 'floor_state',
+    FLOOR_NOTICE: 'floor_notice',
+    WORLD_PANEL: 'world_panel',
+    LIFT_RIDE: 'lift_ride',
+    POOL_STATE: 'pool_state',
+    NICKNAME_UPDATED: 'nickname_updated',
+    MAHJONG_STATE: 'mahjong_state',
+    VOICE_FRAME: 'voice_frame',
     WALK_STATE: 'walk_state',
     PEEK_CARDS: 'peek_cards',
     WELCOME: 'welcome',
@@ -421,6 +469,10 @@
     PHASE_LABELS,
     ACTION_TYPES,
     SEAT_ANGLE_TEMPLATES,
+    CLUB_LAYOUT,
+    CLUB_GAMES,
+    RIICHI_CLOCKS,
+    clubGame,
     WALK_RULE_DEFAULTS,
     isWalkRules,
     SETTLEMENT_DEFAULTS,

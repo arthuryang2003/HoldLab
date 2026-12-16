@@ -3,11 +3,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { performance } = require('node:perf_hooks');
-const { analyzeSeatView } = require('../src/engine/coach');
-const { CAT, analyzeHandOdds, evaluateCategory } = require('../src/engine/handOdds');
-const preflopOddsTable = require('../src/engine/preflopOddsTable.json');
-const { PokerEngine } = require('../src/engine/game');
-const { stackedDeck } = require('../src/engine/deck');
+const { analyzeSeatView } = require('../src/games/poker/engine/coach');
+const { CAT, analyzeHandOdds, evaluateCategory } = require('../src/games/poker/engine/handOdds');
+const preflopOddsTable = require('../src/games/poker/engine/preflopOddsTable.json');
+const { PokerEngine } = require('../src/games/poker/engine/game');
+const { stackedDeck } = require('../src/games/poker/engine/deck');
 const { DEALER_AVATARS, computeQuickBetTargets } = require('../src/shared/protocol');
 
 function seatView(holes, board = [], extra = {}) {

@@ -5,8 +5,8 @@ const assert = require('node:assert/strict');
 const { once } = require('node:events');
 const WebSocket = require('ws');
 const { RoomServer } = require('../src/server/roomServer');
-const { AI_PERSONAS, chooseAiAction, resolveAiPersona } = require('../src/engine/ai');
-const { createDeck } = require('../src/engine/deck');
+const { AI_PERSONAS, chooseAiAction, resolveAiPersona } = require('../src/games/poker/engine/ai');
+const { createDeck } = require('../src/games/poker/engine/deck');
 const { ACTION_TYPES, CLIENT_MSG, SERVER_MSG, PHASES, computeBetPreview, computePotOdds } = require('../src/shared/protocol');
 
 const EXPECTED_PERSONAS = ['tag', 'lag', 'nit', 'balanced'];

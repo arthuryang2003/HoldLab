@@ -1,9 +1,20 @@
 import * as THREE from './vendor/three.module.js';
+import { CUE_LENGTH } from '../games/pool/client/geometry.mjs';
 
 const HALF_WIDTH = 13;
 const HALF_DEPTH = 12;
 const HEIGHT = 6.25;
+const fallbackCueRack = { x: -9, z: 4, halfWidth: .625, halfDepth: .28, spacing: .26 };
 const unitBox = new THREE.BoxGeometry(1, 1, 1);
+
+export function liftKeyLayout(floors, floor, number) {
+  const keys = floors.slice(0,8).map(item => ({
+    id: item.id, current: item.id===floor,
+    text: `${item.number ?? item.id}F   ${item.label}${item.id===floor?' · 当前':''}`
+  }));
+  if(keys.length<8)keys.push({id:'add',current:false,text:'＋ 新建楼层'});
+  return {keys,sign:String(number ?? floors.find(item=>item.id===floor)?.number ?? floor).padStart(2,'0')};
+}
 
 export function limitWalkCameraBoom(x, z, rearX, rearZ, distance) {
   // Leave room for the projecting wall fixtures and the camera's near plane.
@@ -180,9 +191,29 @@ export function createBaseballBat() {
   return bat;
 }
 
+// A real cue has a slim maple shaft and darker butt; it is not the lounge's baseball bat.
+export function createPoolCue() {
+  const root = new THREE.Group();
+  root.name = 'Billiard cue';
+  const segments = [
+    [.60, .031, .024, 0x4c2b20], [.27, .025, .024, 0x172627], [.027, .024, .023, 0xa78150],
+    [1.31, .023, .010, 0xe2bb83], [.052, .010, .010, 0xf1e9cc], [.022, .010, .010, 0x407e83]
+  ];
+  let y = 0;
+  for (const [length, bottom, top, color] of segments) {
+    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(top, bottom, length, 12), standards(color, .49));
+    mesh.position.y = y + length / 2;
+    root.add(mesh);
+    y += length;
+  }
+  return root;
+}
+
 export function createRoomArt(scene) {
   const room = new THREE.Group();
-  room.name = 'Private poker lounge';
+  const vertical = globalThis.HoldLabProtocol?.CLUB_LAYOUT;
+  const devices = new THREE.Group(); room.add(devices);
+  room.name = 'HoldLab club lounge';
   scene.add(room);
 
   const walnut = standards(0xffffff, 0.52, { map: createWood() });
@@ -193,6 +224,71 @@ export function createRoomArt(scene) {
   const panel = standards(0x62453c);
   const ceilingPaint = standards(0x624a41, 0.8);
   const light = new THREE.MeshBasicMaterial({ color: 0xffd6a0 });
+  function fixture(parent, material, x,y,z,w,h,d) {
+    const mesh=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),material);mesh.position.set(x,y,z);parent.add(mesh);return mesh;
+  }
+  const steel=standards(0x252c31,.39,{metalness:.59}), copper=standards(0x825342,.33,{metalness:.66}), lining=standards(0x302420,.68);
+  const glow=new THREE.MeshBasicMaterial({color:0x9feadd});
+  function deviceSign(parent,w,h,x,y,z,turned=false) {
+    const canvas=document.createElement('canvas');canvas.width=512;canvas.height=128;
+    const tex=new THREE.CanvasTexture(canvas);tex.colorSpace=THREE.SRGBColorSpace;
+    const m=new THREE.MeshBasicMaterial({map:tex,side:THREE.DoubleSide});const o=surface(parent,m,w,h,x,y,z);
+    if(turned)o.rotation.y=Math.PI;
+    let text='';const set=value=>{
+      if(value===text)return;text=value;const c=canvas.getContext('2d');c.fillStyle='#132726';c.fillRect(0,0,512,128);
+      c.strokeStyle='#a97a52';c.lineWidth=5;c.strokeRect(6,6,500,116);c.fillStyle='#a8f3dd';c.font='bold 43px sans-serif';c.textAlign='center';c.textBaseline='middle';c.fillText(value,256,64,477);tex.needsUpdate=true;
+    };set.mesh=o;return set;
+  }
+  const cabins=vertical?.lifts.map((x,i)=>{
+    const g=new THREE.Group();g.position.set(x,0,vertical.doorZ);devices.add(g);
+    const half=vertical.cabinHalf, aperture=vertical.doorHalf, depth=vertical.cabinBack-vertical.doorZ;
+    const h=vertical.cabinHeight, pocket=half-aperture;
+    const stone=standards(0x655a52,.5), satin=standards(0x6a5851,.37,{metalness:.68});
+    fixture(g,walnut,0,h/2,depth,half*2+.18,h,.16);
+    fixture(g,brass,0,1.06,depth-.18,half*2-.40,.052,.092);
+    fixture(g,lining,0,.61,depth-.11,half*2-.20,1.07,.065);
+    fixture(g,stone,0,.012,depth/2,half*2,.024,depth);
+    fixture(g,brass,0,.025,.09,aperture*2,.014,.24);
+    for (const side of [-1,1]){
+      fixture(g,walnut,side*half,h/2,depth/2,.17,h,depth);
+      fixture(g,brass,side*(half-.16),1.06,depth/2,.066,.052,depth-.36);
+      fixture(g,light,side*(half-.17),h-.31,depth/2,.042,.08,depth-.35);
+      fixture(g,panel,side*(aperture+pocket/2),h/2,0,pocket,h,.27);
+      fixture(g,brass,side*aperture,h/2,-.09,.11,h,.20);
+    }
+    fixture(g,lining,0,h+.01,depth/2,2*half+.18,.16,depth+.20);
+    for (const z of [1.75,4.20,6.65])fixture(g,light,0,h-.09,z,half*1.67,.052,.12);
+    const lamp=new THREE.PointLight(0xffdeb5,22,7,2);lamp.position.set(0,h-.48,depth*.57);g.add(lamp);
+    fixture(g,walnut,0,h+.22,-.03,2*half+.13,.48,.32);
+    const sign=deviceSign(g,1.22,.27,0,h+.22,-.205,true);
+    const door=[-1,1].flatMap(side=>[0,1].map(n=>{
+      const item=new THREE.Group();g.add(item);
+      const w=aperture*.5+.012;
+      fixture(item,n?satin:copper,0,h/2,.20+n*.10,w,h-.055,.092);
+      fixture(item,brass,-side*(w*.5-.06),h/2,.147+n*.10,.022,h-.12,.009);
+      return {item,side,n,start:aperture*(.25+n*.5),end:aperture+w*.50+n*.025};
+    }));
+    const call=vertical.liftCalls[i]-x;
+    fixture(g,steel,call,1.67,-.16,.60,.86,.10);
+    const callCap=fixture(g,glow,call,1.67,-.236,.45,.61,.07);
+    const keypad=new THREE.Group();
+    keypad.position.set(vertical.keypadOffset,2.42,vertical.keypadDepth);keypad.rotation.y=Math.PI;g.add(keypad);
+    const backing=fixture(keypad,steel,0,0,0,3.12,1,.16);
+    const keys=[{id:'call',cap:callCap}];
+    // Physical caps are reusable rows. The bound floor IDs may exceed the eight-floor limit.
+    for(let row=0;row<8;row++){
+      const cap=fixture(keypad,lining,0,0,.131,2.82,1,.08);
+      const frame=fixture(keypad,brass,0,0,.100,2.88,1,.035);
+      const label=deviceSign(keypad,2.74,1,0,0,.176);
+      keys.push({row,id:null,cap,frame,label});
+    }
+    return {door,sign,g,opening:0,keys,backing};
+  }) ?? [];
+  const terminal=new THREE.Group();devices.add(terminal);
+  fixture(terminal,steel,0,.06,0,.64,.12,.58);fixture(terminal,copper,0,.68,0,.22,1.25,.24);
+  const head=new THREE.Group();head.position.y=1.33;head.rotation.x=-.35;terminal.add(head);
+  fixture(head,steel,0,0,0,.77,.45,.16);
+  deviceSign(head,.68,.33,0,0,.086)('E  ·  牌桌设置');
   function painting(file, width, height) {
     const map = new THREE.TextureLoader().load(new URL('./assets/' + file, import.meta.url).href);
     map.colorSpace = THREE.SRGBColorSpace;
@@ -243,7 +339,7 @@ export function createRoomArt(scene) {
       box(panel, x, 3.52, 0.075, panelWidth - 0.28, 3.86, 0.06);
       trimFrame(box, walnut, x, 3.52, 0.12, panelWidth - 0.28, 3.86, 0.065, 0.06);
       box(walnut, x + panelWidth * 0.5, 3.57, 0.16, 0.17, 4.42, 0.25);
-      if (section === 0 && art) continue;
+      if (art && (section === 0 || group === south && Math.abs(section) === 1)) continue;
       if (section % 2 !== 0) {
         box(brass, x, 3.15, 0.17, 0.22, 0.78, 0.085);
         box(walnut, x, 3.57, 0.26, 0.40, 0.47, 0.22);
@@ -278,7 +374,16 @@ export function createRoomArt(scene) {
   const south = wall(0, HALF_DEPTH, Math.PI);
   const west = wall(-HALF_WIDTH, 0, Math.PI / 2);
   const east = wall(HALF_WIDTH, 0, -Math.PI / 2);
-  gallery(south, HALF_WIDTH * 2, painting('supper.jpg', 4.36, 2.422));
+  if(vertical){
+    const center=vertical.lifts[1]-vertical.cabinHalf;
+    gallery(south,2*center-.20,painting('supper.jpg',4.36,2.422));
+    for(const x of vertical.lifts){
+      const roofY=vertical.cabinHeight+.45;
+      fixture(south,plaster,-x,(HEIGHT+roofY)/2,0,vertical.cabinHalf*2+.13,HEIGHT-roofY,.25);
+      const edge=(Math.abs(x)+vertical.cabinHalf+HALF_WIDTH)/2;
+      fixture(south,walnut,-Math.sign(x)*edge,HEIGHT/2,0,2*(HALF_WIDTH-edge)+.1,HEIGHT,.28);
+    }
+  }else gallery(south, HALF_WIDTH * 2, painting('supper.jpg', 4.36, 2.422));
   gallery(west, HALF_DEPTH * 2, painting('liberty.png', 3.32, 2.66));
   gallery(east, HALF_DEPTH * 2, painting('creation.jpg', 3.98, 1.776));
 
@@ -419,15 +524,66 @@ export function createRoomArt(scene) {
   const opposite = rack.clone();
   opposite.position.x = 9;
   room.add(opposite);
-  const props = Array.from({ length: 4 }, () => {
-    const bat = createBaseballBat();
-    room.add(bat);
-    return bat;
+  const cueLayout = vertical?.poolCueRack ?? fallbackCueRack;
+  const cueStand = new THREE.Group();
+  cueStand.name = 'Billiard cue stand';
+  cueStand.position.set(cueLayout.x,0,cueLayout.z);
+  cueStand.visible = false;
+  room.add(cueStand);
+  fixture(cueStand, walnut, 0, .095, 0, cueLayout.halfWidth * 2, .19, cueLayout.halfDepth * 2);
+  fixture(cueStand, brass, 0, .16, cueLayout.halfDepth, 1.02, .028, .017);
+  fixture(cueStand, brass, 0, .16, -cueLayout.halfDepth, 1.02, .028, .017);
+  fixture(cueStand, dark, 0, .64, -.12, .13, 1.08, .13);
+  fixture(cueStand, walnut, 0, 1.1, 0, .92, .19, .33);
+  const cueDisplays = [deviceSign(cueStand, .86, .20, 0, 1.23, .132),
+    deviceSign(cueStand, .86, .20, 0, 1.23, -.132, true)];
+  const cues = [0, 1].map(i => {
+    const cue = createPoolCue();
+    cue.scale.y=CUE_LENGTH/new THREE.Box3().setFromObject(cue).max.y;
+    cue.position.set((i * 2 - 1) * cueLayout.spacing, .19, 0);
+    cueStand.add(cue);
+    return cue;
   });
+  const props = new Map();
   const initial = [-9.25, -8.75, 8.75, 9.25].map((x, id) => ({ id, x, y: 0, z: 4, rack: true }));
 
   return {
-    update(camera, bats = initial, walking = false) {
+    liftKeys(index){return cabins[index]?.keys??[];},
+    update(camera, bats = initial, walking = false, floor = 1, liftFrames = [], inside = false, game = 'poker', panelState = {}, poolState = {}) {
+      cueStand.visible = game === 'pool';
+      rack.visible=opposite.visible=!cueStand.visible;
+      if (cueStand.visible) {
+        const { slots = [0, 1], near = false, returning = false } = poolState;
+        cues.forEach((cue, index) => { cue.visible = slots.includes(index); });
+        const text = returning ? 'F · 归还球杆' : near ? 'F · 取球杆' : slots.length ? '球杆架' : '暂无空闲球杆';
+        for (const display of cueDisplays) display(text);
+      }
+      if(vertical){const q=['pool','riichi','shanghai'].includes(game)?vertical.terminalMahjong:vertical.terminalPoker;terminal.position.set(q.x,0,q.z);terminal.rotation.y=Math.PI;}
+      const layout=liftKeyLayout(panelState.floors||[],floor,panelState.floorNumber);
+      const {keys,sign}=layout, pitch=Math.min(.78,3.72/keys.length);
+      cabins.forEach((c,i)=>{
+        const frame=liftFrames[i]||{phase:'idle'};
+        c.opening += ((frame.phase==='open'?1:0)-c.opening)*.15;
+        for(const {item,side,start,end} of c.door)item.position.x=side*THREE.MathUtils.lerp(start,end,c.opening);
+        c.sign(sign);
+        c.backing.scale.y=keys.length*pitch+.17;
+        for(const key of c.keys){
+          const {row,cap,frame:rim,label}=key;
+          if(key.id==='call'){
+            cap.userData.active=panelState.lift===i&&panelState.atCall&&frame.phase==='idle';
+            cap.material=panelState.focus==='call'&&cap.userData.active?light:glow;
+            continue;
+          }
+          const item=keys[row], id=key.id=item?.id??null;
+          cap.visible=rim.visible=label.mesh.visible=Boolean(item);
+          cap.userData.active=Boolean(item&&!item.current&&!panelState.atCall&&panelState.lift===i);
+          if(!item)continue;
+          cap.position.y=rim.position.y=label.mesh.position.y=(row-(keys.length-1)/2)*pitch;
+          cap.scale.y=pitch-.08;rim.scale.y=pitch-.04;label.mesh.scale.y=pitch-.12;
+          rim.material=panelState.lift===i&&panelState.focus===id?glow:brass;
+          label(item.text);
+        }
+      });
       const { x, y, z } = camera.position;
       // Only the fixed table view uses cutaway walls to frame the table.
       south.visible = walking || z < HALF_DEPTH;
@@ -436,10 +592,10 @@ export function createRoomArt(scene) {
       east.visible = walking || x < HALF_WIDTH;
       for (const facade of facades) facade.visible = walking;
       roof.visible = walking || y < HEIGHT - 0.25;
-      for (const prop of props) prop.visible = false;
-      for (const { id, x, y, z, rack: onRack } of bats) {
-        const prop = props[id];
-        if (!prop) continue;
+      for (const prop of props.values()) prop.visible = false;
+      for (const { id, x, y, z, rack: onRack } of cueStand.visible?[]:bats) {
+        let prop = props.get(id);
+        if(!prop){prop=createBaseballBat();room.add(prop);props.set(id,prop);}
         prop.visible = true;
         if (onRack) {
           prop.position.set(x, 0.32, z + 0.10);

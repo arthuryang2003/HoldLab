@@ -5,8 +5,8 @@ const assert = require('node:assert/strict');
 const { once } = require('node:events');
 const WebSocket = require('ws');
 const { RoomServer } = require('../src/server/roomServer');
-const { PokerEngine } = require('../src/engine/game');
-const { stackedDeck } = require('../src/engine/deck');
+const { PokerEngine } = require('../src/games/poker/engine/game');
+const { stackedDeck } = require('../src/games/poker/engine/deck');
 const { CLIENT_MSG, SERVER_MSG, ACTION_TYPES, PHASES, formatRoomShareCode } = require('../src/shared/protocol');
 
 async function startRoom(t, options = {}) {

@@ -1,6 +1,6 @@
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('../shared/protocol'));
+    module.exports = factory(require('../../../shared/protocol'));
   } else {
     root.HoldLabClientLogic = factory(root.HoldLabProtocol);
   }
@@ -81,7 +81,7 @@
   function seatName(view, seatIndex) {
     if (!view || seatIndex === null || seatIndex === undefined) return '';
     const seat = (view.seats || [])[seatIndex];
-    return seat ? seat.nickname : `座位 ${seatIndex + 1}`;
+    return seat?.nickname ?? view.settlement?.seatNames?.[seatIndex] ?? `座位 ${seatIndex + 1}`;
   }
 
   function describeSeatTags(seat) {
@@ -436,6 +436,27 @@
     return Math.max(-limit, Math.min(limit, next));
   }
 
+  const LIFT_LOOK_LIMIT = 2.1;
+  const LIFT_LOOK_LEAD = .18;
+  const clampLift = (value, limit) => Math.max(-limit, Math.min(limit, value));
+
+  function accumulateLiftLook(pending, movementY, sensitivity, first = false) {
+    if (first || !Number.isFinite(movementY) || Math.abs(movementY) >= 160 || !Number.isFinite(sensitivity)) return pending;
+    const delta = clampLift(-movementY * .019 * sensitivity, LIFT_LOOK_LEAD);
+    return clampLift(pending + delta, LIFT_LOOK_LEAD);
+  }
+
+  function stepLiftLook(pitch, target, pending, elapsedMs) {
+    const lag = target - pitch;
+    // A reversal should act on the visible angle, not spend a frame catching up.
+    const base = lag * pending < 0 ? pitch : target;
+    target = clampLift(pitch + clampLift(base + pending - pitch, LIFT_LOOK_LEAD), LIFT_LOOK_LIMIT);
+    const gap = target - pitch;
+    if (Math.abs(gap) < .001) return { pitch: target, target };
+    const follow = -Math.expm1(-Math.max(0, Math.min(50, elapsedMs)) / 30);
+    return { pitch: pitch + clampLift(gap * follow, .10), target };
+  }
+
   function playSwings(frame, listener, audio) {
     if (!audio) return;
     const swings = frame.swings ?? [];
@@ -457,6 +478,8 @@
   return {
     playSwings,
     accumulateWalkTurn,
+    accumulateLiftLook,
+    stepLiftLook,
     revealShift,
     parseJoinInput,
     buildReconnectCode,

@@ -1,0 +1,9 @@
+#pool-stage{position:absolute;inset:0}
+#pool-stage[hidden],.pool-floor :is(#mj-stage,#mj-round,#mj-seats,.mj-console,#mj-coach-toggle,#mj-coach-panel,#mj-match-panel){display:none!important}
+#mahjong-floor.pool-floor{background:#11191e}
+#mj-toolbar button[hidden]{display:none}
+#mj-round .sh-flowers{max-width:12vw;display:flex;flex-wrap:wrap;justify-content:center;gap:2px}
+#mj-round .sh-flowers:empty{display:none}
+.sh-flowers b{display:grid;place-items:center;border-radius:3px;width:1.45em;height:1.82em;color:#9a3a3e;background:linear-gradient(120deg,#fffdf3,#e4d9bc);font:800 clamp(14px,1.4vw,23px) KaiTi,serif;box-shadow:0 2px 0 #ad8249}
+.sh-flowers b:nth-child(even){color:#206c63}
+.club-rule-note{margin:0}

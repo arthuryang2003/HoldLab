@@ -1,0 +1,359 @@
+/* Shared club chrome. Load after the game styles; leave table play and art to each game. */
+:root {
+  --club-bg: #081913;
+  --club-panel: rgb(17 38 31 / 96%);
+  --club-line: rgb(222 194 138 / 32%);
+  --club-text: #faf2df;
+  --club-muted: #b8c9bf;
+  --club-accent: #edcc8c;
+  --club-focus: #a9edc9;
+  --club-danger: #ffb5a1;
+  --club-radius: 14px;
+  --club-gap: 12px;
+  --club-control: #15352a;
+  --club-control-hover: #21483b;
+  --club-control-line: #65877a;
+  --club-subtle: rgb(174 214 193 / 7%);
+  --club-shadow: 0 10px 26px rgb(0 10 7 / 36%);
+}
+
+/* Lobby: one full-width join counter and two equal game entry cards. */
+#lobby {
+  --club-ink: var(--club-text);
+  --club-gold: var(--club-accent);
+  --club-muted: inherit;
+  padding: clamp(18px, 4.2dvh, 46px) clamp(14px, 4.5vw, 62px);
+  gap: clamp(14px, 2.5dvh, 23px);
+  color: var(--club-text);
+  background: radial-gradient(ellipse at 78% 0%, #25493d, transparent 55%), linear-gradient(155deg, #132c24, var(--club-bg) 76%);
+  scrollbar-gutter: stable both-edges;
+}
+
+#lobby :is(.brand, .lobby-grid, .lobby-error) { max-inline-size: 1090px; }
+#lobby .brand { border-color: var(--club-line); }
+#lobby .brand h1 { color: var(--club-text); letter-spacing: .045em; }
+#lobby .club-kicker { color: var(--club-accent); }
+#lobby .club-mark { color: #14332a; background: var(--club-accent); box-shadow: inset 0 0 0 1px #fff1ce80; }
+#lobby .lobby-identity { flex-wrap: wrap; gap: 6px; }
+#lobby :is(#lobby-client-uid, #app-version-pill) {
+  padding: 3px 8px;
+  border: 1px solid var(--club-line);
+  border-radius: 99px;
+  background: var(--club-subtle);
+  color: var(--club-muted);
+  font-variant-numeric: tabular-nums;
+}
+#lobby #lobby-client-uid { white-space: normal; overflow-wrap: anywhere; }
+#lobby .lobby-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(12px, 1.6vw, 19px); }
+#lobby .card {
+  padding: clamp(16px, 2.4vw, 28px);
+  gap: 14px;
+  border: 1px solid var(--club-line);
+  border-radius: calc(var(--club-radius) + 2px);
+  background: linear-gradient(145deg, #203c32, #132e25 70%);
+  box-shadow: var(--club-shadow), inset 0 1px rgb(255 244 208 / 6%);
+}
+#lobby #form-create { background: linear-gradient(145deg, #223f35, #142f25 70%); }
+#lobby #form-join {
+  grid-template-columns: minmax(166px, .85fr) minmax(0, 1.45fr) auto;
+  padding-block: clamp(13px, 2dvh, 18px);
+  gap: 8px clamp(11px, 1.8vw, 20px);
+  background: var(--club-panel);
+}
+#lobby .card-head h2 { color: var(--club-text); }
+#lobby :is(.hint, .field-label, label, .lobby-more summary) { color: var(--club-muted); }
+#lobby .lobby-more { border-color: var(--club-line); }
+#lobby .lobby-more summary:hover { color: var(--club-focus); }
+#lobby .lobby-error { color: var(--club-danger); }
+#lobby .lobby-game-row:not(:has(label[id$="-game-field"]:not([hidden]))) { grid-template-columns: minmax(0, 1fr); }
+#lobby .lobby-game-row > .hint { grid-column: 1 / -1; }
+#lobby .lobby-game-row > label { min-inline-size: 0; }
+#lobby .lobby-game-row select { text-overflow: ellipsis; }
+#lobby :is(.lobby-cta, .join-actions .btn) { min-block-size: 42px; }
+#lobby :is(#btn-ai-start, #btn-create) { color: #292117; background: var(--club-accent); border-color: #ffebbd; }
+
+/* Both game top bars and optional overlay toolbars use the same rhythm. */
+:is(#conn-bar, #mj-toolbar, .club-toolbar) {
+  --toolbar-control-height: 30px;
+  --toolbar-font-size: 13px;
+  min-inline-size: 0;
+  gap: 5px 7px;
+  padding: 5px 8px;
+  border: 1px solid var(--club-line);
+  border-radius: 10px;
+  background: var(--club-panel);
+  color: var(--club-text);
+  box-shadow: 0 4px 16px rgb(2 13 9 / 31%);
+}
+.club-toolbar { display: flex; flex-wrap: wrap; align-items: center; }
+:is(#conn-bar, #mj-toolbar, .club-toolbar) :is(.conn-pill, .conn-ping, .hud-pill) {
+  min-block-size: var(--toolbar-control-height);
+  padding: 0 9px;
+  border: 1px solid var(--club-line);
+  border-radius: 99px;
+  background: var(--club-subtle);
+  color: var(--club-text);
+  font-size: var(--toolbar-font-size);
+  font-variant-numeric: tabular-nums;
+}
+:is(#conn-bar, #mj-toolbar, .club-toolbar) .hud-pill { color: var(--club-accent); }
+:is(#conn-bar, #mj-toolbar, .club-toolbar) .conn-ping { flex: 0 0 auto; }
+:is(#conn-bar, #mj-toolbar, .club-toolbar) .btn.small {
+  min-block-size: var(--toolbar-control-height);
+  padding: 0 9px;
+  border-radius: 8px;
+  font-size: var(--toolbar-font-size);
+}
+:is(#conn-bar, #mj-toolbar, .club-toolbar) > .spacer { min-inline-size: 0; }
+:is(#conn-bar, #mj-toolbar, #walk-hud) :is(#mj-desk, #mj-yaku, #btn-table-options, [aria-expanded="true"], [aria-pressed="true"]) {
+  border-color: var(--club-control-line);
+  color: var(--club-focus);
+}
+#mj-toolbar #mj-floor-number { letter-spacing: .025em; }
+#conn-bar .walk-lock-hint { margin-block-start: 4px; color: var(--club-accent); }
+
+/* Panels: defaults for shared chrome, without setting game state or layout modes. */
+:is(.club-panel, #game-settings-modal, #table-options, #update-modal, #stand-up-modal, #hand-ranks-modal, .leave-confirm-card, .mj-match-panel) {
+  border: 1px solid var(--club-line);
+  border-radius: var(--club-radius);
+  background: var(--club-panel);
+  color: var(--club-text);
+  box-shadow: 0 20px 56px rgb(1 10 7 / 58%);
+}
+:is(dialog.club-panel, #game-settings-modal, #table-options, #update-modal, #stand-up-modal, #hand-ranks-modal) {
+  max-inline-size: calc(100% - 24px);
+  max-block-size: calc(100dvh - 24px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  color-scheme: dark;
+}
+dialog.club-panel { padding: clamp(14px, 2.8vw, 22px); }
+#game-settings-modal { padding: clamp(14px, 2.7vw, 22px); }
+:is(dialog.club-panel, #game-settings-modal, #table-options, #update-modal, #stand-up-modal, #hand-ranks-modal)::backdrop {
+  background: rgb(3 12 8 / 72%);
+  backdrop-filter: blur(3px);
+}
+#table-options .card { padding: clamp(14px, 2.5vw, 22px); border: 0; background: transparent; box-shadow: none; }
+:is(.club-panel, #game-settings-modal, #table-options) :is(header > h2, .modal-head h2) {
+  margin: 0;
+  color: var(--club-accent);
+  font-size: clamp(17px, 2.1vw, 21px);
+  line-height: 1.3;
+}
+#world-panel-title { margin-block: 3px 0; color: var(--club-accent); font-size: clamp(18px, 2.1vw, 23px); }
+#world-panel header small { color: var(--club-muted); letter-spacing: .17em; }
+#world-panel-body { max-block-size: none; overflow: visible; gap: var(--club-gap); }
+#world-panel-body > .btn { min-block-size: 38px; justify-content: flex-start; white-space: normal; }
+:is(.club-panel, #table-options, #game-settings-modal) :is(.hint, .kv > :first-child, #game-renderer, #game-resolution-info) {
+  color: var(--club-muted);
+  line-height: 1.55;
+}
+:is(.club-panel, #game-settings-modal, #table-options) :is(fieldset, .game-settings-row, .game-settings-section) { border-color: var(--club-line); }
+:is(.club-panel, #game-settings-modal, #table-options) :is(legend, summary, output) { color: var(--club-accent); }
+:is(.club-panel, #game-settings-modal, #table-options) :is(.modal-actions, .room-floor-actions, .floor-desk-actions) { flex-wrap: wrap; gap: 8px; }
+:is(.club-panel, #table-options) :is(.floor-seat-controls > div, .floor-settings-grid label, .terminal-seats div, #room-floor-list > li, #room-panel) {
+  border-color: var(--club-line);
+  background: var(--club-subtle);
+  border-radius: 8px;
+}
+.floor-seat-controls > div { padding-inline: 8px; }
+.floor-seat-controls > div > span { overflow-wrap: anywhere; }
+.club-panel .club-rule-note {
+  padding: 10px 12px;
+  border-inline-start: 2px solid var(--club-control-line);
+  background: var(--club-subtle);
+  color: var(--club-muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+:is(#room-code-text, #room-floor-confirm, #end-game-confirm) { overflow-wrap: anywhere; }
+:is(#room-floor-confirm, #end-game-confirm, #options-error) { color: var(--club-danger); }
+#room-floor-status { color: var(--club-text); }
+.mj-match-panel { padding: var(--club-gap); font-size: 13px; line-height: 1.55; }
+
+/* Walk prompts are visual only. Keep game-specific positions and pointer rules. */
+#walk-hud {
+  inline-size: min(418px, calc(100% - 24px));
+  padding: 9px 11px;
+  border: 1px solid var(--club-line);
+  border-radius: var(--club-radius);
+  background: var(--club-panel);
+  color: var(--club-text);
+  box-shadow: var(--club-shadow);
+}
+#walk-hud .walk-hud-main { gap: 7px; }
+#walk-status { overflow-wrap: anywhere; line-height: 1.35; }
+#walk-hud .walk-stamina:not(.is-low) { color: var(--club-muted); }
+#walk-hud .walk-stamina:not(.is-low):not(.is-running) progress { accent-color: var(--club-focus); }
+:is(#lift-hint, .club-prompt) {
+  max-inline-size: calc(100% - 24px);
+  padding: 6px 11px;
+  border: 1px solid var(--club-line);
+  border-radius: 10px;
+  background: var(--club-panel);
+  color: var(--club-text);
+  box-shadow: 0 5px 14px rgb(1 11 7 / 41%);
+  font-size: clamp(12px, 1.2vw, 14px);
+  font-weight: 650;
+  line-height: 1.4;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#lift-hint { inline-size: max-content; text-align: center; }
+:is(#lift-hint, .club-prompt, #walk-hud, #walk-controls) kbd {
+  display: inline-grid;
+  place-items: center;
+  min-inline-size: 1.65em;
+  min-block-size: 1.65em;
+  padding-inline: .27em;
+  border: 1px solid var(--club-control-line);
+  border-block-end-width: 2px;
+  border-radius: 5px;
+  background: #0c251c;
+  color: var(--club-focus);
+  font: 700 .9em/1 var(--font-mono, monospace);
+  vertical-align: middle;
+  white-space: nowrap;
+  opacity: 1;
+}
+#walk-hud .btn.champagne kbd { color: var(--club-text); }
+
+/* Component states. Never target game actions, cards, tiles, canvas, or hand panels. */
+:is(#lobby, #conn-bar, #mj-toolbar, .club-toolbar, #walk-hud, dialog.club-panel, #game-settings-modal, #table-options, #update-modal, #stand-up-modal, .leave-confirm-card)
+:is(.btn, .btn.small, .icon-close) {
+  --club-button-bg: var(--club-control);
+  --club-button-text: var(--club-text);
+  --club-button-border: var(--club-control-line);
+  background: var(--club-button-bg);
+  color: var(--club-button-text);
+  border-color: var(--club-button-border);
+  text-shadow: none;
+  box-shadow: none;
+}
+:is(#lobby, #conn-bar, #mj-toolbar, .club-toolbar, #walk-hud, dialog.club-panel, #game-settings-modal, #table-options, #update-modal, #stand-up-modal, .leave-confirm-card)
+:is(.btn.champagne, .btn.gold-btn) {
+  --club-button-bg: var(--club-accent);
+  --club-button-text: #2b2215;
+  --club-button-border: #ffe8b6;
+}
+:is(#lobby, #conn-bar, #mj-toolbar, .club-toolbar, #walk-hud, dialog.club-panel, #game-settings-modal, #table-options, #update-modal, #stand-up-modal, .leave-confirm-card)
+:is(.btn.danger, #confirm-end, #btn-leave-confirm) {
+  --club-button-bg: #71382e;
+  --club-button-text: #fff1e7;
+  --club-button-border: #d68d79;
+}
+:is(#world-panel, #mj-toolbar, #table-options) :is(.floor-end-game, #mj-end, #end-game):not(.danger) {
+  --club-button-bg: #492e29;
+  --club-button-text: var(--club-danger);
+  --club-button-border: #a76f60;
+  color: var(--club-button-text);
+}
+:is(#conn-bar, #mj-toolbar, #walk-hud) :is(#mj-desk, #mj-yaku, #btn-table-options, [aria-expanded="true"], [aria-pressed="true"]) { --club-button-text: var(--club-focus); }
+:is(#conn-bar, #mj-toolbar) :is(#btn-pause-toggle, #mj-pause).is-paused {
+  --club-button-bg: #443b29;
+  --club-button-text: var(--club-accent);
+  --club-button-border: #c9a669;
+}
+:is(#lobby, #conn-bar, #mj-toolbar, .club-toolbar, #walk-hud, dialog.club-panel, #game-settings-modal, #table-options, #update-modal, #stand-up-modal, .leave-confirm-card)
+:is(.btn, .btn.small, .icon-close):hover:not(:disabled):not([aria-disabled="true"]) {
+  background: color-mix(in srgb, var(--club-button-bg) 85%, white);
+  transform: none;
+}
+#lobby :is(#btn-ai-start, #btn-create):hover:not(:disabled) { background: #f8dfa9; }
+:is(#lobby, #conn-bar, #mj-toolbar, .club-toolbar, #walk-hud, dialog.club-panel, #game-settings-modal, #table-options, #update-modal, #stand-up-modal, .leave-confirm-card)
+:is(button, input, select, summary, a, [tabindex]):focus-visible {
+  outline: 2px solid var(--club-focus);
+  outline-offset: 3px;
+}
+:is(#lobby, #conn-bar, #mj-toolbar, .club-toolbar, #walk-hud, dialog.club-panel, #game-settings-modal, #table-options, #update-modal, #stand-up-modal, .leave-confirm-card)
+:is(button, input, select):is(:disabled, [aria-disabled="true"]) { opacity: .58; cursor: not-allowed; filter: none; transform: none; }
+:is(#lobby, #conn-bar, #mj-toolbar, dialog.club-panel, #game-settings-modal, #table-options)
+:is(select, input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="hidden"])) {
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  background: #102a21;
+  border-color: var(--club-control-line);
+  color: var(--club-text);
+  color-scheme: dark;
+}
+:is(#lobby, dialog.club-panel, #game-settings-modal, #table-options) :is(input, progress) { accent-color: var(--club-focus); }
+
+@media (max-width: 980px) {
+  #lobby .lobby-game-row:has(label[id$="-game-field"]:not([hidden])) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  :is(#conn-bar, #mj-toolbar, .club-toolbar) { gap: 4px 5px; }
+  :is(#conn-bar, #mj-toolbar, .club-toolbar) :is(.btn.small, .hud-pill, .conn-pill) { padding-inline: 7px; }
+}
+@media (max-width: 735px) {
+  #lobby .lobby-grid { grid-template-columns: minmax(0, 1fr); }
+  #lobby #form-join { grid-template-columns: minmax(0, 1fr) auto; }
+  #lobby #form-join .card-head { grid-column: 1 / -1; }
+}
+@media (max-width: 480px) {
+  #lobby #form-join, #lobby .lobby-game-row:has(label[id$="-game-field"]:not([hidden])) { grid-template-columns: minmax(0, 1fr); }
+  #world-panel-body .floor-settings-grid { grid-template-columns: minmax(0, 1fr); }
+  :is(#room-rules, #desk-controls) :is(.walk-rule-row, .settlement-time-row) { display: flex; flex-wrap: wrap; }
+  :is(#room-rules, #desk-controls) :is(.walk-rule-row, .settlement-time-row) label { flex: 1 1 100%; }
+  #room-rules .walk-rule-row input { inline-size: 5.5ch; text-align: center; }
+  #desk-controls .settlement-time-row input { inline-size: min(100%, 150px); }
+  #walk-hud .walk-hud-main { flex-wrap: wrap; }
+  #walk-status { flex: 1 1 88px; }
+}
+@media (max-height: 680px) {
+  #lobby { padding-block: clamp(12px, 3dvh, 20px); gap: 12px; }
+  #lobby .brand { padding-block-end: 10px; }
+  #lobby .card { padding-block: 14px; gap: 10px; }
+  #lobby #form-join { padding-block: 12px; }
+}
+@media (max-height: 560px) {
+  #lobby { justify-content: flex-start; }
+  #walk-hud { bottom: 9px; padding-block: 7px; }
+  #walk-hud .walk-stamina { margin-block-start: 5px; }
+  :is(#conn-bar, #mj-toolbar, .club-toolbar) { --toolbar-control-height: 27px; padding-block: 4px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(#lobby, #conn-bar, #mj-toolbar, .club-toolbar, #walk-hud, .club-prompt, #lift-hint, dialog.club-panel, #game-settings-modal, #table-options)
+  :is(.btn, .icon-close, summary, kbd) { animation: none; transition: none; transform: none; }
+}
+
+/* Seated club HUD floats above the existing world, never a second room. */
+#table-screen.mahjong-seated .table-main > :not(#stage-wrap),
+#table-screen.mahjong-seated #stage-wrap > :not(#scene3d-mount),
+#table-screen.mahjong-seated .sidebar {display:none!important}
+#table-screen.mahjong-seated #stage-wrap {position:fixed;inset:0;width:100%;height:100%;margin:0}
+#table-screen.holding-cue .walk-hud:has(#walk-status:empty):not(:has(#btn-walk-sit:not([hidden]),#walk-lock-hint:not([hidden]))) {display:none}
+#nickname-editor {display:grid;grid-template-columns:auto minmax(5em,1fr) auto;align-items:center;gap:6px 12px;grid-column:1/-1;width:100%}
+#nickname-editor input {min-width:0;padding:8px 10px;border-radius:8px;background:#0c1c20;color:#fff3da;border:1px solid #af9864; font:inherit}
+#nickname-editor input:focus-visible {outline:2px solid #efd393;outline-offset:2px}
+#nickname-status {grid-column:2/-1;color:#e6cc93}
+#nickname-status:empty {display:none}
+#game-table-options #nickname-editor > label {display:block;white-space:nowrap}
+
+#room-settings.load-only :is(#room-panel,#room-floors,#room-rules),#room-saves[hidden],#save-confirm[hidden]{display:none!important}
+#room-saves{padding:12px 0;border-top:1px solid #ffffff21}
+#room-saves h3,#room-saves p{margin:0 0 8px}
+#save-slots>div{display:flex;align-items:center;gap:8px;padding:9px 10px;background:#ffffff08;border-radius:9px;margin-top:5px;flex-wrap:wrap}
+#save-slots>div>div{flex:1 1 155px;font-weight:600}
+#save-slots small{display:block;font-size:12px;color:#b2c9ce;font-weight:400;margin-top:3px}
+#save-confirm{padding:10px;border:1px solid #ecba7566;border-radius:8px;margin-top:8px}
+#room-saves #save-status:not(:empty){margin:8px 0 0;color:#f0cb8d}
+#lift-hint.inside-lift{top:14%;left:50%;transform:translateX(-50%)}
+
+#lobby .lobby-restore{display:flex;align-items:center;justify-content:space-between;gap:4px 12px;flex-wrap:wrap;width:100%;border:1px solid #bda77b66;padding:10px 13px;color:#f5d59c;background:#102a23;font-weight:650}
+#lobby .lobby-restore:hover{background:#214b3e;border-color:#dec188}
+#lobby .lobby-restore small{font-size:12px;color:#c1d4cb;font-weight:400;white-space:normal}
+#save-slots small{white-space:pre-line;overflow-wrap:anywhere;line-height:1.55}
+
+/* Keep poker-only controls out of the first paint until the floor is known. */
+#table-screen.club-pending{visibility:hidden;pointer-events:none}
+#lobby :is(#form-create,#form-ai)>.lobby-more{margin-block-start:auto}
+#lobby .lobby-restore{min-height:42px;text-align:left}
+:is(#room-settings,#world-panel,#table-options) .btn{border-radius:8px;line-height:1.35;white-space:normal}
+:is(#conn-bar,#mj-toolbar) .btn.small{border-radius:7px;line-height:1.3;min-block-size:30px}
+#desk-controls #settlement-times .settlement-time-row{display:grid;align-items:center;gap:6px 8px;padding-block:5px}
+#desk-controls #settlement-times .settlement-time-row input{width:100%;inline-size:100%;min-width:0;margin:0}
+#table-options :is(#new-game-actions,.modal-actions),#world-panel .floor-desk-actions{display:flex;justify-content:flex-end;align-items:center;gap:8px;flex-wrap:wrap}
+#table-options .terminal-seats>div{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:40px;overflow-wrap:anywhere}
+#table-options .terminal-seats button{flex:none}
+#world-panel-body>[role=status]{margin:0;color:var(--club-muted);line-height:1.55}
+#room-settings #save-slots button{min-inline-size:58px}

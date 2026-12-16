@@ -3,9 +3,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { createDeck, stackedDeck, isValidCard } = require('../src/engine/deck');
-const { CATEGORY, evaluateFive, evaluateHand, compareScores } = require('../src/engine/evaluator');
-const { PokerEngine } = require('../src/engine/game');
+const { createDeck, stackedDeck, isValidCard } = require('../src/games/poker/engine/deck');
+const { CATEGORY, evaluateFive, evaluateHand, compareScores } = require('../src/games/poker/engine/evaluator');
+const { PokerEngine } = require('../src/games/poker/engine/game');
 const protocol = require('../src/shared/protocol');
 
 const { PHASES, ACTION_TYPES, ERROR_CODES } = protocol;

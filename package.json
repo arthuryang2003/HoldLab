@@ -1,6 +1,6 @@
 {
   "name": "holdlab",
-  "version": "0.40.1",
+  "version": "0.56.0",
   "description": "HoldLab - 德州扑克好友教学桌首版联机原型",
   "author": "arthuryang2003",
   "license": "UNLICENSED",
@@ -16,6 +16,7 @@
     "build:win": "electron-builder --win nsis portable"
   },
   "dependencies": {
+    "@kobalab/majiang-core": "1.4.1",
     "three": "^0.187.0",
     "ws": "^8.23.1"
   },
@@ -34,24 +35,46 @@
       "package.json"
     ],
     "extraResources": [
-      { "from": "vendor/easytier/easytier-core.exe", "to": "easytier/easytier-core.exe" },
-      { "from": "vendor/easytier/Packet.dll", "to": "easytier/Packet.dll" },
-      { "from": "build/icon.ico", "to": "build/icon.ico" },
-      { "from": "build/icon.png", "to": "build/icon.png" }
+      {
+        "from": "vendor/easytier/easytier-core.exe",
+        "to": "easytier/easytier-core.exe"
+      },
+      {
+        "from": "vendor/easytier/Packet.dll",
+        "to": "easytier/Packet.dll"
+      },
+      {
+        "from": "build/icon.ico",
+        "to": "build/icon.ico"
+      },
+      {
+        "from": "build/icon.png",
+        "to": "build/icon.png"
+      }
     ],
     "asarUnpack": [
-      "src/engine/**/*",
+      "src/games/poker/engine/**/*",
       "src/shared/**/*"
     ],
     "win": {
       "icon": "build/icon.ico",
       "target": [
-        { "target": "nsis", "arch": ["x64"] },
-        { "target": "portable", "arch": ["x64"] }
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
       ]
     },
     "nsis": {
-      "artifactName": "HoldLab-Setup.exe",
+      "artifactName": "HoldLab-Setup-v${version}.exe",
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
@@ -64,7 +87,7 @@
       "language": "2052"
     },
     "portable": {
-      "artifactName": "HoldLab.exe"
+      "artifactName": "HoldLab-v${version}.exe"
     }
   }
 }

@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const { once } = require('node:events');
 const WebSocket = require('ws');
 const { RoomServer } = require('../src/server/roomServer');
-const { stackedDeck } = require('../src/engine/deck');
+const { stackedDeck } = require('../src/games/poker/engine/deck');
 const { CLIENT_MSG, SERVER_MSG, ACTION_TYPES, ERROR_CODES, PHASES } = require('../src/shared/protocol');
 
 async function openRoom(t, options = {}) {

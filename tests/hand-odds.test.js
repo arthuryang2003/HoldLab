@@ -8,8 +8,8 @@ const {
   bestHandUsingHole,
   analyzeHandOdds,
   analyzeDraws
-} = require('../src/engine/handOdds');
-const preflopTable = require('../src/engine/preflopOddsTable.json');
+} = require('../src/games/poker/engine/handOdds');
+const preflopTable = require('../src/games/poker/engine/preflopOddsTable.json');
 
 test('canonicalHandKey formats pairs, suited, and offsuit consistently', () => {
   assert.equal(canonicalHandKey(['As', 'Ah']), 'AA');
@@ -150,7 +150,7 @@ test('analyzeDraws identifies gutshot, double gutshot, and ignores board-only dr
 });
 
 test('board-only pairs/two-pairs/trips/quads do not count as hero made pair/two-pair when hole cards are just kickers', () => {
-  const { bestHandUsingHole } = require('../src/engine/handOdds');
+  const { bestHandUsingHole } = require('../src/games/poker/engine/handOdds');
   // Board has 7-7 and 7-7-2-2 while AK only acts as kicker -> 0 (HIGH_CARD)
   assert.equal(bestHandUsingHole(['As', 'Kd'], ['7c', '7h', '2s']), 0);
   assert.equal(bestHandUsingHole(['As', 'Kd'], ['7c', '7h', '2s', '2d', '9c']), 0);

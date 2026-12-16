@@ -489,7 +489,7 @@ test('Swing sounds are emitted once per accepted action, including misses, never
 });
 
 test('Swing audio is local-first, attenuated by distance and schedules contact only on hits', () => {
-  const { playSwings } = require('../src/client/clientLogic');
+  const { playSwings } = require('../src/games/poker/client/logic');
   const calls = [];
   const audio = Object.fromEntries(['playPunch', 'playBatSwing', 'playImpact'].map(name =>
     [name, (...args) => calls.push([name, ...args])]));

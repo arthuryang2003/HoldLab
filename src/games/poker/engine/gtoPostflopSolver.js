@@ -1,6 +1,6 @@
 'use strict';
 
-const protocol = require('../shared/protocol');
+const protocol = require('../../../shared/protocol');
 const { createDeck } = require('./deck');
 const { CATEGORY, evaluateFive, evaluateHand } = require('./evaluator');
 const { canonicalHandKey, getPreflopFrequencies } = require('./gtoPreflopData');

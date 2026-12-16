@@ -5,8 +5,8 @@ const assert = require('node:assert/strict');
 const { once } = require('node:events');
 const { setTimeout: delay } = require('node:timers/promises');
 const WebSocket = require('ws');
-const { stackedDeck } = require('../src/engine/deck');
-const { PokerEngine } = require('../src/engine/game');
+const { stackedDeck } = require('../src/games/poker/engine/deck');
+const { PokerEngine } = require('../src/games/poker/engine/game');
 const { RoomServer } = require('../src/server/roomServer');
 
 const config = { smallBlind: 10, bigBlind: 20, startingStack: 100, allowCoach: false };

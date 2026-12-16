@@ -188,7 +188,78 @@
     tone(start, duration * 0.32, level * 0.09, frequency * 3, { attack: 0.002 });
   }
 
+  function tileTap(start, level, pitch = 1) {
+    woodKnock(start, level * 0.42);
+    ceramicClick(start + 0.002, level, pitch);
+  }
+
+  const mahjongSounds = {
+    discard(start) {
+      tileTap(start, 0.17);
+    },
+    chi(start) {
+      tileTap(start, 0.16, 0.81);
+      tileTap(start + 0.045, 0.19, 1.12);
+      pluck(start + 0.071, 0.15, 0.13, 587.33);
+    },
+    pon(start) {
+      tileTap(start, 0.22, 0.88);
+      tileTap(start + 0.081, 0.23, 0.74);
+      pluck(start + 0.083, 0.19, 0.15, 293.66);
+    },
+    kan(start) {
+      for (const [index, pitch] of [0.77, 0.90, 1.04, 0.70].entries()) {
+        tileTap(start + index * 0.047, 0.19, pitch);
+      }
+      pluck(start + 0.144, 0.29, 0.14, 220);
+    },
+    riichi(start) {
+      tileTap(start, 0.23, 0.86);
+      pluck(start + 0.070, 0.19, 0.12, 493.88);
+      pluck(start + 0.172, 0.36, 0.14, 739.99);
+    },
+    ron(start) {
+      woodKnock(start, 0.26);
+      pluck(start + 0.025, 0.28, 0.13, 392);
+      pluck(start + 0.100, 0.30, 0.14, 587.33);
+      pluck(start + 0.195, 0.46, 0.15, 783.99);
+      pluck(start + 0.195, 0.41, 0.075, 987.77);
+    },
+    tsumo(start) {
+      tileTap(start, 0.20, 1.07);
+      pluck(start + 0.034, 0.25, 0.12, 523.25);
+      pluck(start + 0.112, 0.28, 0.13, 659.25);
+      pluck(start + 0.190, 0.34, 0.14, 880);
+      pluck(start + 0.294, 0.48, 0.14, 1046.50);
+    },
+    draw(start) {
+      pluck(start, 0.28, 0.085, 440);
+      pluck(start + 0.134, 0.39, 0.10, 329.63);
+    },
+    score(start) {
+      pluck(start, 0.16, 0.08, 587.33);
+      pluck(start + 0.057, 0.24, 0.085, 880);
+    },
+  };
+
   window.HoldLabAudio = {
+    playPool(event, level = 1) {
+      emitCombat(level, .19, (start, gain) => {
+        if (event === 'pocket') {
+          tone(start, .126, gain * .22, 236, {endFrequency: 94});
+          noise(start + .045, .136, {level: gain * .18, type: 'lowpass', frequency: 680, q: .7, attack: .003});
+          tone(start + .072, .078, gain * .13, 153, {endFrequency: 113});
+          return;
+        }
+        const cue = event === 'cue';
+        noise(start, .017, {level: gain * .21, type: 'bandpass', frequency: cue ? 1600 : 2900, q: .94, attack: .001});
+        tone(start, .034, gain * .16, cue ? 803 : 1770, {attack: .0008});
+        tone(start, .056, gain * .1, cue ? 405 : 2980, {attack: .001});
+      });
+    },
+    playMahjong(action) {
+      if (Object.hasOwn(mahjongSounds, action)) emit(mahjongSounds[action]);
+    },
     playPunch(level = 1) {
       emitCombat(level, 0.080, (start, intensity) => {
         noise(start, 0.080, {
@@ -270,6 +341,12 @@
           level: 0.25, type: 'lowpass', frequency: 900, q: 0.6, attack: 0.012,
           sweep: [[0.09, 320]],
         });
+      });
+    },
+    playLift(arrived) {
+      emit(start => {
+        if(arrived){pluck(start,.32,.065,659);pluck(start+.13,.41,.053,880);}
+        else noise(start,.87,{level:.09,type:'lowpass',frequency:175,q:.7,attack:.15,soft:true,sweep:[[.71,90]]});
       });
     },
     playWin() {

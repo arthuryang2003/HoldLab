@@ -1,6 +1,6 @@
 'use strict';
 
-const protocol = require('../shared/protocol');
+const protocol = require('../../../shared/protocol');
 const { createShuffledDeck } = require('./deck');
 const { computeAllInEquities } = require('./equity');
 const { CATEGORY, evaluateHand, compareScores } = require('./evaluator');
@@ -144,6 +144,7 @@ class PokerEngine {
     this.handId = 0;
     this.phase = PHASES.WAITING;
     this.buttonSeat = null;
+    this.nextButtonAnchor = null;
     this.sbSeat = null;
     this.bbSeat = null;
     this.actingSeat = null;
@@ -155,6 +156,8 @@ class PokerEngine {
     this.fullRaiseCount = 0;
     this.streetRaiseCount = 0;
     this.settlement = null;
+    this.settledSeatLayout = null;
+    this.projectSettledSeats = false;
     this.actionLog = [];
     this.handActions = [];
     this.preflopAggressorSeat = null;
@@ -211,6 +214,41 @@ class PokerEngine {
     return this.seats[seatIndex];
   }
 
+  // Desk settings own the placement policy. The engine only moves the live
+  // players and tracks how the last settled hand projects onto the new layout.
+  resizeSeats(maxSeats, mapping) {
+    if (this.isHandInProgress()) throw new Error('手牌进行中，不能调整座位');
+    const originalButton = this.nextButtonAnchor ?? this.buttonSeat;
+    const mappedButton = this.buttonSeat === null ? null : mapping.get(this.buttonSeat) ?? null;
+    let nextButtonAnchor = null;
+    if (originalButton !== null && (this.nextButtonAnchor !== null || mappedButton === null)) {
+      const successor = this.nextSeat(originalButton, player => mapping.has(player.seatIndex));
+      if (successor !== null) nextButtonAnchor = mapping.get(successor) - 1;
+    }
+    if (this.settlement) {
+      // Older snapshots may not yet have an explicit hand-to-table mapping.
+      this.settledSeatLayout ??= Object.keys(this.settlement.netChange).map(key => {
+        const seat = this.seats[key];
+        return { seatIndex: seat?.inHand ? Number(key) : null, nickname: seat?.inHand ? seat.nickname : `座位 ${Number(key) + 1}`, handSeat: Number(key) };
+      });
+      this.settledSeatLayout = this.settledSeatLayout.map(entry => ({ ...entry, seatIndex: mapping.get(entry.seatIndex) ?? null }));
+      this.projectSettledSeats = true;
+    }
+    const seats = new Array(maxSeats).fill(null);
+    for (const [from, to] of mapping) {
+      const player = this.seats[from];
+      if (!player) continue;
+      player.seatIndex = to;
+      seats[to] = player;
+    }
+    this.seats = seats;
+    this.config.maxSeats = maxSeats;
+    this.buttonSeat = mappedButton;
+    this.nextButtonAnchor = nextButtonAnchor;
+    this.sbSeat = mapping.get(this.sbSeat) ?? null;
+    this.bbSeat = mapping.get(this.bbSeat) ?? null;
+  }
+
   setDealerAvatar(avatarId) {
     if (typeof avatarId !== 'string' || !VALID_DEALER_IDS.has(avatarId)) {
       return fail(ERROR_CODES.BAD_MESSAGE, `无效的荷官形象: ${avatarId}`);
@@ -246,6 +284,8 @@ class PokerEngine {
     if (this.isHandInProgress()) throw new Error('手牌进行中，不能移除玩家');
     const player = this.seats[seatIndex];
     if (player && this.onPlayerRemoved) this.onPlayerRemoved(player);
+    const handSeat = this.settledSeatLayout?.find(entry => entry.seatIndex === seatIndex);
+    if (handSeat) handSeat.seatIndex = null;
     this.seats[seatIndex] = null;
   }
 
@@ -358,6 +398,8 @@ class PokerEngine {
     this.handId += 1;
     this.board = [];
     this.settlement = null;
+    this.settledSeatLayout = null;
+    this.projectSettledSeats = false;
     this.allInRunout = false;
     this.allInEquities = null;
     this.handActions = [];
@@ -404,7 +446,8 @@ class PokerEngine {
     }
 
     // Advance clockwise from the old button, or start with the lowest active seat.
-    this.buttonSeat = this.nextSeat(this.buttonSeat ?? this.seats.length - 1, (p) => p.inHand);
+    this.buttonSeat = this.nextSeat(this.nextButtonAnchor ?? this.buttonSeat ?? this.seats.length - 1, (p) => p.inHand);
+    this.nextButtonAnchor = null;
     const players = this.seats.filter((p) => p && p.inHand).map((p) => p.seatIndex);
     if (players.length === 2) {
       this.sbSeat = this.buttonSeat;
@@ -730,6 +773,9 @@ class PokerEngine {
       if (p.stack > 0) p.allIn = false;
     }
     this.settlement = { handId: this.handId, reason, pots, payouts, netChange, showdown };
+    this.settledSeatLayout = this.seats.flatMap(p => p?.inHand ? [{
+      handSeat: p.seatIndex, seatIndex: p.leftTable ? null : p.seatIndex, nickname: p.nickname
+    }] : []);
     this.allInRunout = false;
     this.allInEquities = null;
     this.phase = PHASES.HAND_OVER;
@@ -964,6 +1010,27 @@ class PokerEngine {
 
   // ---------------------------------------------------------------- views
 
+  settledHandView() {
+    const settlement = this.settlement ? clone(this.settlement) : null;
+    const handActions = this.handActions.map(action => ({ ...action }));
+    if (!settlement || !this.projectSettledSeats) return { settlement, handActions };
+
+    // Removed participants still own their past results. Give them view-only
+    // indexes outside the chair range, never the live seat of another player.
+    const indexes = new Map(this.settledSeatLayout.map(({ handSeat, seatIndex }) => [handSeat, seatIndex]));
+    const at = index => indexes.get(index) ?? protocol.MAX_SEATS + index;
+    const bySeat = entries => Object.fromEntries(Object.entries(entries).map(([index, amount]) => [at(Number(index)), amount]));
+    settlement.seatNames = Object.fromEntries(this.settledSeatLayout.map(({ handSeat, nickname }) => [at(handSeat), nickname]));
+    settlement.payouts = bySeat(settlement.payouts);
+    settlement.netChange = bySeat(settlement.netChange);
+    settlement.pots = settlement.pots.map(pot => ({ ...pot,
+      winners: pot.winners.map(at), eligibleSeats: pot.eligibleSeats.map(at), payouts: bySeat(pot.payouts)
+    }));
+    settlement.showdown = settlement.showdown.map(hand => ({ ...hand, seatIndex: at(hand.seatIndex) }));
+    for (const action of handActions) action.seatIndex = at(action.seatIndex);
+    return { settlement, handActions };
+  }
+
   getSeatView(viewerSeat, meta = {}) {
     const revealShowdown =
       this.settlement && this.settlement.reason === 'showdown' && this.settlement.handId === this.handId;
@@ -1047,9 +1114,8 @@ class PokerEngine {
       myHandStrength: describeCurrentHand(viewerHoleCards, this.board),
       seats,
       legalActions: viewerSeat === null ? null : this.computeLegalActions(viewerSeat),
-      settlement: this.settlement ? clone(this.settlement) : null,
       actionLog: this.actionLog.slice(-VIEW_LOG).map((e) => ({ ...e })),
-      handActions: this.handActions.map((e) => ({ ...e }))
+      ...this.settledHandView()
     };
     view.coach = viewerSeat === null ? { available: false } : this.config.allowCoach
       ? coach.analyzeSeatView({ ...view, seats: seats.map((p) => p?.inHand ? p : null) })
@@ -1086,6 +1152,9 @@ class PokerEngine {
       ...clone({
         deckPos: this.deckPos,
         streetRaiseCount: this.streetRaiseCount,
+        nextButtonAnchor: this.nextButtonAnchor,
+        settledSeatLayout: this.settledSeatLayout,
+        projectSettledSeats: this.projectSettledSeats,
         handActions: this.handActions,
         preflopAggressorSeat: this.preflopAggressorSeat,
         flopCbetSeat: this.flopCbetSeat,
@@ -1100,6 +1169,9 @@ class PokerEngine {
     const fields = {
       allInRunout: false,
       allInEquities: null,
+      nextButtonAnchor: null,
+      settledSeatLayout: null,
+      projectSettledSeats: false,
       ...state
     };
     for (const p of fields.seats) {

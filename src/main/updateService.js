@@ -52,7 +52,11 @@ function compareVersions(left, right) {
 function pickReleaseAsset(assets, { preferPortable = false } = {}) {
   if (!Array.isArray(assets)) return null
   const preferred = preferPortable ? 'holdlab.exe' : 'holdlab-setup.exe'
-  return assets.find((asset) => asset?.name?.toLowerCase() === preferred)
+  const versioned = preferPortable
+    ? /^holdlab-v\d+\.\d+\.\d+(?:[-+][\w.+-]+)?\.exe$/i
+    : /^holdlab-setup-v\d+\.\d+\.\d+(?:[-+][\w.+-]+)?\.exe$/i
+  return assets.find((asset) => versioned.test(asset?.name))
+    ?? assets.find((asset) => asset?.name?.toLowerCase() === preferred)
     ?? assets.find((asset) => /\.exe$/i.test(asset?.name))
     ?? null
 }

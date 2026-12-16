@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const protocol = require('../src/shared/protocol');
 const { SAMPLE_RAISE_80_VIEW } = require('../src/shared/sampleViews');
-const L = require('../src/client/clientLogic');
+const L = require('../src/games/poker/client/logic');
 
 const clone = (o) => JSON.parse(JSON.stringify(o));
 

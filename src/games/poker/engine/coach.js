@@ -1,7 +1,7 @@
 'use strict';
 
 const { isValidCard } = require('./deck');
-const { PHASES, DEFAULT_CONFIG, computePotOdds } = require('../shared/protocol');
+const { PHASES, DEFAULT_CONFIG, computePotOdds } = require('../../../shared/protocol');
 const { analyzeHandOdds, analyzeDraws } = require('./handOdds');
 const { solvePreflopGto } = require('./gtoPreflopData');
 const { analyzeLocalBookStrategy } = require('./localBookStrategy');

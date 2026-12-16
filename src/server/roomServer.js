@@ -6,13 +6,19 @@ const protocol = require('../shared/protocol');
 const network = require('./network');
 const { LanDiscoveryResponder } = require('./lanDiscovery');
 const { WalkRoom } = require('./walk');
-const { SitAndGo } = require('./sng');
+const { SitAndGo } = require('../games/poker/sng');
+const { flushDeskSettings } = require('../games/poker/deskSettings');
+const { SocialFloors } = require('./socialFloors');
+const { SAVE_VERSION, copyJson, decodeSave } = require('./roomSave');
 
 const { ERROR_CODES, CLIENT_MSG, SERVER_MSG, DEFAULT_CONFIG, DEFAULT_PORT, AVATARS, AI_DIFFICULTIES, PHASES, GIFT_TYPES } = protocol;
 const PORT_RETRIES = 10;
 const HANDOFF_TIMEOUT_MS = 10_000;
 const MIGRATION_SHUTDOWN_MS = 250;
 const MAX_NICKNAME = 16;
+const NICKNAME_FIELDS = new Set(['type', 'nickname', 'floorId']);
+// Reject line/bidi/format controls; joiners are valid within a visible name.
+const NICKNAME_CONTROL = /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]|(?![\u200c\u200d])\p{Cf}/u;
 const DEFAULT_AI_DELAY_MS = 1000;
 const GIFT_COOLDOWN_MS = 450;
 const VALID_AVATAR_IDS = new Set(AVATARS.map((a) => a.id));
@@ -43,6 +49,7 @@ function sanitizeDifficulty(raw, fallback = 'standard') {
 class RoomServer {
   constructor(opts = {}) {
     this.opts = opts;
+    this.social = new SocialFloors(this, opts.mahjongDelayMs);
     const snapshot = opts.snapshot;
     this.enableP2p = Boolean(opts.enableP2p ?? snapshot?.enableP2p);
     this.p2pPeers = opts.p2pPeers ?? snapshot?.p2pPeers ?? '';
@@ -53,6 +60,10 @@ class RoomServer {
     this.roomShutdownTimer = null;
     this.hostSeatReserved = !snapshot;
     this.hostHasConnected = false;
+    this.saveCredentials = null;
+    this.saveProfiles = null;
+    this.saveSeatHold = null;
+    this.saveManualStart = false;
     this.host = opts.host || undefined;
     this.requestedPort = opts.port === undefined || opts.port === null ? DEFAULT_PORT : Number(opts.port);
 
@@ -77,7 +88,10 @@ class RoomServer {
     this.offlineTimers = new Map();
     this.autoStart = Boolean(opts.autoStart ?? snapshot?.autoStart);
     this.walkModeLocked = snapshot?.walkModeLocked ?? (typeof opts.walkEnabled === 'boolean');
-    this.walkEnabled = Boolean(snapshot?.walkEnabled ?? opts.walkEnabled);
+    this.startGame = this.social.startGame;
+    this.pendingDeskSettings = snapshot?.pendingDeskSettings ?? null;
+    this.walkEnabled = this.startGame!=='poker' || Boolean(snapshot?.walkEnabled ?? opts.walkEnabled);
+    if(this.startGame!=='poker')this.walkModeLocked=true;
     this.aiRng = typeof opts.aiRng === 'function' ? opts.aiRng : null;
 
     const requestedMaxSeats = Math.floor(Number(opts.maxSeats) || DEFAULT_CONFIG.maxSeats);
@@ -104,8 +118,8 @@ class RoomServer {
     this.roomId = snapshot?.roomId || network.generateRoomId();
 
     // Lazy require so network helpers can be used without the engine.
-    const { PokerEngine } = require('../engine/game');
-    const { chooseAiAction } = require('../engine/ai');
+    const { PokerEngine } = require('../games/poker/engine/game');
+    const { chooseAiAction } = require('../games/poker/engine/ai');
     this.chooseAiAction = chooseAiAction;
     this.departedPlayers = new Map(structuredClone(snapshot?.departedPlayers ?? []));
     const engineOpts = {
@@ -142,6 +156,8 @@ class RoomServer {
     this.info = null;
     this.aiTimer = null;
     this.runoutTimer = null;
+    this.runoutDeadlineMs = null;
+    this.pausedRunoutMs = null;
     const restoredHandOver = snapshot && this.engine.phase === PHASES.HAND_OVER;
     this.cooldownHandId = restoredHandOver ? this.engine.handId : null;
     this.nextHandAllowedAt = restoredHandOver ? snapshot.nextHandAllowedAt || 0 : 0;
@@ -158,6 +174,36 @@ class RoomServer {
     this._stopped = false;
 
     if (!snapshot) this._seatAiPlayers();
+  }
+
+  /** Instantiate a local disk checkpoint without listening, dealing, or running clocks. */
+  static fromSave(data, options = {}) {
+    const { owner, snapshot, club, credentials } = decodeSave(data);
+    const { host, port, disableLanDiscovery, enableP2p, p2pPeers, onRoomEmpty, mahjongDelayMs, liftTimes } = options;
+    delete snapshot.roomId;
+    snapshot.nextHandAllowedAt = null;
+    const { phase } = snapshot.engine;
+    snapshot.paused ||= phase !== PHASES.WAITING && snapshot.sng?.phase !== 'finished';
+    let room;
+    try {
+      room = new RoomServer({ host, port, disableLanDiscovery, enableP2p, p2pPeers, onRoomEmpty, mahjongDelayMs, liftTimes,
+        snapshot, aiCount: snapshot.clubPracticeAiCount ?? undefined, turnTimeLimitMs: snapshot.turnTimeLimitMs,
+        allInRunoutDelayMs: snapshot.allInRunoutDelayMs,
+        steppedAllInRunout: snapshot.steppedAllInRunout });
+      room.saveCredentials = credentials;
+      room.saveProfiles = new Map([...room.players.values()].filter(player => !player.isAI).map(player => [player.clientUid, player]));
+      for (const profile of room.walkProfiles.values()) room.saveProfiles.set(profile.clientUid, profile);
+      room.saveSeatHold = new Set(room._remainingHumans().map(player => player.clientUid));
+      room.saveManualStart = phase === PHASES.WAITING;
+      room.pausedRunoutMs = snapshot.pausedRunoutMs;
+      room.social.restoreSave(club);
+      if (room._currentHost()?.clientUid !== owner.clientUid) throw new Error('存档房主与房间身份不一致');
+    } catch (error) {
+      room?.social.close();
+      room?.walk.stop();
+      throw new Error(`无法恢复存档：${error.message}`);
+    }
+    return room;
   }
 
   _seatAiPlayers() {
@@ -211,12 +257,12 @@ class RoomServer {
     }
     if (!this.httpServer) throw lastErr || new Error('无法监听端口');
 
-    this.wss = new WebSocketServer({ server: this.httpServer });
+    this.wss = new WebSocketServer({ server: this.httpServer, maxPayload: 64 * 1024 });
     this.wss.on('connection', (ws) => this._onConnection(ws));
     this.wss.on('error', () => {});
-    this._completeSeatMoves();
+    if (!this.saveCredentials) this._completeSeatMoves();
     this._scheduleHandOverCooldown();
-    this._syncSng();
+    if (!this.saveCredentials || !this.paused) this._syncSng();
     for (const player of this._remainingHumans()) {
       if (!player.ws) this._scheduleOfflineLeave(player);
     }
@@ -293,8 +339,51 @@ class RoomServer {
     }
   }
 
+  exportSave(ownerUid) {
+    const owner = this._currentHost();
+    if (!owner || owner.clientUid !== ownerUid || owner.ws?.readyState !== WebSocket.OPEN ||
+        this._memberOf(owner.ws) !== owner || this.social.members.get(owner.ws)?.player !== owner) {
+      throw new Error('只有已连接的房主可以保存房间');
+    }
+    if (this.pendingHandoff || this.roomClosing || this._stopped) throw new Error('房间正在迁移或关闭，暂时无法保存');
+    const savedAt = Date.now();
+    const club = this.social.exportSave();
+    const snapshot = this._snapshot(savedAt);
+    // All admitted spectators (including the 2D chooser) are recoverable via
+    // token. Never serialize a live socket or a historical UID-only claim.
+    const profiles = new Map(this.walkProfiles);
+    for (const player of this.spectators.values()) profiles.set(player.clientUid, player);
+    snapshot.walkProfiles = [...profiles.values()].map(({ ws, ...profile }) => ({
+      ...profile, seatIndex: null, avatar: sanitizeAvatar(profile.avatar)
+    }));
+    const recoverable = new Set([...snapshot.players, ...snapshot.walkProfiles].map(player => player.clientUid));
+    snapshot.departedPlayers = snapshot.departedPlayers.filter(([uid]) => recoverable.has(uid));
+    snapshot.clubPracticeAiCount = Number.isInteger(this.opts.aiCount) ? this.aiCount : null;
+    snapshot.turnTimeLimitMs = this.turnTimeLimitMs;
+    snapshot.allInRunoutDelayMs = this.allInRunoutDelayMs;
+    snapshot.steppedAllInRunout = this.engine.steppedAllInRunout;
+    snapshot.pausedTurn = this.timedTurn ?? snapshot.pausedTurn;
+    snapshot.pausedRemainingMs = this.turnDeadlineMs === null ? this.pausedRemainingMs : Math.max(0, this.turnDeadlineMs - savedAt);
+    snapshot.pausedHandOverMs = this.engine.phase === PHASES.HAND_OVER
+      ? this.pausedHandOverMs ?? Math.max(0, this.nextHandAllowedAt - savedAt) : null;
+    snapshot.pausedRunoutMs = this.engine.allInRunout
+      ? this.pausedRunoutMs ?? (this.runoutDeadlineMs === null ? this.allInRunoutDelayMs : Math.max(0, this.runoutDeadlineMs - savedAt)) : null;
+    snapshot.nextHandAllowedAt = null;
+    const { clientUid, nickname, avatar, playerToken } = owner;
+    const floor = this.social.floors.get(this.social.members.get(owner.ws).floor);
+    const phase = floor.table?.phase ?? (this.social.isBasePoker(floor.id) ? this.engine.phase : PHASES.WAITING);
+    const summary = { game: floor.game, floorNumber: floor.number, floorCount: club.floors.length, phase,
+      roomCode: this.roomCode, playerCount: club.members.length,
+      floors: club.floors.map(({ number, game }) => ({ number, game })) };
+    return copyJson({ version: SAVE_VERSION, savedAt, owner: { clientUid, nickname, avatar, playerToken }, snapshot, club, summary });
+  }
+
   exportSnapshot() {
     this._scheduleHandOverCooldown();
+    return this._snapshot(Date.now());
+  }
+
+  _snapshot(now) {
     return {
       roomId: this.roomId,
       roomCode: this.roomCode,
@@ -305,11 +394,20 @@ class RoomServer {
       enableP2p: this.enableP2p,
       p2pPeers: Array.isArray(this.p2pPeers) ? [...this.p2pPeers] : this.p2pPeers,
       engine: this.engine.exportSnapshot(),
-      ...(this.sng ? { sng: this.sng.snapshot(Date.now()) } : {}),
+      ...(this.sng ? { sng: this.sng.snapshot(now) } : {}),
       aiDelayMs: this.aiDelayMs,
       handOverCooldownOverrideMs: this.handOverCooldownOverrideMs,
       ...(this.walkEnabled ? { walkRules: { ...this.walkRules } } : {}),
       settlementTimes: { ...this.settlementTimes },
+      voiceCrossFloor: this.social.crossFloor,
+      startGame: this.startGame,
+      startFloorInstance: this.social.floors.get(1).instance,
+      nextFloorId: this.social.nextFloorId,
+      ...(this.social.practiceGame ? { practiceGame: this.social.practiceGame } : {}),
+      clubPractice: this.social.clubPractice,
+      flatTable: this.social.flatTable,
+      ...(this.social.flatTable ? { flatTableConfig: { ...this.social.floors.get(1).table.config } } : {}),
+      pendingDeskSettings: this.pendingDeskSettings ? { ...this.pendingDeskSettings } : null,
       nextHandAllowedAt: this._nextHandAllowedAt(),
       pausedHandOverMs: this.pausedHandOverMs,
       departedPlayers: structuredClone([...this.departedPlayers]),
@@ -323,6 +421,7 @@ class RoomServer {
 
   async stop() {
     this._stopped = true;
+    this.social.close();
     this.walk.stop();
     clearTimeout(this.walkEmptyTimer);
     this.walkEmptyTimer = null;
@@ -370,6 +469,7 @@ class RoomServer {
       onlineHumanCount: this._onlineHumans().length,
       nextHandAllowedAt: this._nextHandAllowedAt(),
       nextHandRemainingMs: this._nextHandRemainingMs(),
+      ...(this._savedPokerWaiting() ? { waitReason: '请等待存档中的玩家回到原座' } : {}),
       ...(this.walkEnabled ? { walkRules: { ...this.walkRules } } : {}),
       settlementTimes: { ...this.settlementTimes }
     };
@@ -381,8 +481,8 @@ class RoomServer {
     }
   }
 
-  _sendError(ws, code, message) {
-    this._send(ws, { type: SERVER_MSG.ERROR, code, message });
+  _sendError(ws, code, message, request) {
+    this._send(ws, { type: SERVER_MSG.ERROR, code, message, ...(request ? { request } : {}) });
   }
 
   _sendState(seatIndex, meta = this._meta()) {
@@ -393,6 +493,7 @@ class RoomServer {
 
   _seatView(seatIndex, meta) {
     const view = this.engine.getSeatView(seatIndex, meta);
+    view.pendingDeskSettings = this.pendingDeskSettings ? { ...this.pendingDeskSettings } : null;
     for (const [index, player] of this.players) {
       const seat = view.seats[index];
       if (!seat) continue;
@@ -433,24 +534,39 @@ class RoomServer {
   _broadcast() {
     this._completeSeatMoves();
     this._pruneDepartedSeats();
-    this._syncSng();
+    const deskChange = flushDeskSettings(this, this.walk);
+    if (deskChange) {
+      const host = this._currentHost();
+      if (host?.ws && deskChange.message) this.social.notice(host.ws, deskChange.message);
+      this.social.publishFloors();
+    }
+    if (!this.saveSeatHold || !this.paused) this._syncSng();
     this._scheduleHandOverCooldown();
     this._scheduleHumanTurn();
-    const meta = this._meta();
-    for (const seatIndex of this.players.keys()) this._sendState(seatIndex, meta);
-    if (this.spectators.size > 0) {
-      const view = this._seatView(null, meta);
-      for (const [ws, spectator] of this.spectators) {
-        this._send(ws, { type: SERVER_MSG.STATE, view: { ...view, ...this._memberMeta(spectator, meta) } });
-      }
-    }
+    this._publishPokerViews();
     this._scheduleAiTurn();
     this._scheduleRunoutStep();
     this.walk.sync();
   }
 
+  _publishPokerViews() {
+    const meta = this._meta();
+    for (const seatIndex of this.players.keys()) this._sendState(seatIndex, meta);
+    if (this.spectators.size > 0) {
+      const view = this._seatView(null, meta);
+      for (const [ws, spectator] of this.spectators) {
+        if (this.social.isUpstairs(ws)) continue;
+        this._send(ws, { type: SERVER_MSG.STATE, view: { ...view, ...this._memberMeta(spectator, meta) } });
+      }
+    }
+  }
+
+  hasPoolCue(clientUid) {
+    return this.social.hasPoolCue?.(clientUid) === true;
+  }
+
   canJoinSngSeat(clientUid, seatIndex) {
-    if (!this._vacantSeat(seatIndex)) return false;
+    if (this.hasPoolCue(clientUid) || !this._vacantSeat(seatIndex)) return false;
     if (!this.sng || this.sng.state.phase === 'waiting') return true;
     if (this.sng.state.phase === 'finished') return Boolean(this.walkProfiles.get(clientUid)?.isHost);
     return !this.sng.state.rows.some(row => row.clientUid === clientUid);
@@ -553,7 +669,7 @@ class RoomServer {
   _completeSngReentry(row) {
     const seatPlayer = this.players.get(row.seatIndex);
     const spectator = seatPlayer?.leftTable ? this.walkProfiles.get(row.clientUid) : null;
-    if (!(spectator ?? seatPlayer)?.ws) return null;
+    if (!(spectator ?? seatPlayer)?.ws || (spectator && this.hasPoolCue(row.clientUid))) return null;
     const result = this.engine.rebuyPlayer(row.seatIndex);
     if (!result.ok) return result;
     row.reentryPending = false;
@@ -570,6 +686,10 @@ class RoomServer {
       return;
     }
     if (accept) {
+      if (this.hasPoolCue(player.clientUid)) {
+        this._sendError(ws, ERROR_CODES.CANNOT_REBUY, '请先归还球杆，再回到德州座位');
+        return;
+      }
       if (row.reentryQueued) return;
       row.reentryQueued = true;
       const result = this.engine.isHandInProgress() ? null : this._completeSngReentry(row);
@@ -649,13 +769,16 @@ class RoomServer {
     this._clearSngTimer();
     this._clearRunoutTimer();
     this._clearOfflineTimers();
+    this.pendingDeskSettings = null;
     this.paused = false;
     this.pausedTurn = null;
     this.pausedRemainingMs = null;
+    this.pausedRunoutMs = null;
+    this.saveManualStart = false;
     this.departedPlayers.clear();
     Object.assign(this.config, settings);
     if (this.config.mode !== 'sng') delete this.config.sng;
-    const { PokerEngine } = require('../engine/game');
+    const { PokerEngine } = require('../games/poker/engine/game');
     const nextEngine = new PokerEngine(this.config, this.engineOptions);
     nextEngine.handId = this.engine.handId;
     this.engine = nextEngine;
@@ -715,6 +838,11 @@ class RoomServer {
     this.cooldownHandId = null;
     this.nextHandAllowedAt = 0;
     this.pausedHandOverMs = null;
+  }
+
+  _savedPokerWaiting() {
+    return !!this.saveSeatHold && this._remainingHumans().some(player => this.saveSeatHold.has(player.clientUid) &&
+      player.ws?.readyState !== WebSocket.OPEN);
   }
 
   _readySeats() {
@@ -781,18 +909,23 @@ class RoomServer {
   _clearRunoutTimer() {
     clearTimeout(this.runoutTimer);
     this.runoutTimer = null;
+    this.runoutDeadlineMs = null;
   }
 
   _scheduleRunoutStep() {
+    if (!this.engine.allInRunout) this.pausedRunoutMs = null;
     if (this._stopped || this.pendingHandoff || this.roomClosing || this.paused || !this.engine.allInRunout) {
       this._clearRunoutTimer();
       return;
     }
     if (this.runoutTimer !== null) return;
+    const delay = this.pausedRunoutMs ?? this.allInRunoutDelayMs;
+    this.pausedRunoutMs = null;
+    this.runoutDeadlineMs = Date.now() + delay;
     this.runoutTimer = setTimeout(() => {
-      this.runoutTimer = null;
+      this._clearRunoutTimer();
       if (this.engine.advanceRunoutStep().ok) this._broadcast();
-    }, this.allInRunoutDelayMs);
+    }, delay);
   }
 
   _clearTurnTimer() {
@@ -909,7 +1042,7 @@ class RoomServer {
 
   _maybeAutoStart() {
     if (this.sng) return;
-    if (!this.autoStart || this._stopped || this.pendingHandoff || this.roomClosing || this.paused) return;
+    if (!this.autoStart || this.saveManualStart || this._stopped || this.pendingHandoff || this.roomClosing || this.paused) return;
     if (this.engine.handId !== 0) return;
     if (this.walkEnabled ? !this._hasSeatedParticipant() : !this._remainingHumans().some((player) => player.isHost)) return;
     if (!this.engine.canStartHand()) return;
@@ -929,6 +1062,7 @@ class RoomServer {
   }
 
   _onClose(ws) {
+    this.social.remove(ws);
     this.sockets.delete(ws);
     const spectator = this.spectators.get(ws);
     this.spectators.delete(ws);
@@ -999,11 +1133,12 @@ class RoomServer {
   }
 
   _scheduleOfflineLeave(player) {
-    if (this.sng?.state.phase === 'running') return;
+    if (this.saveSeatHold?.has(player.clientUid) || this.sng?.state.phase === 'running') return;
     if (!(this.offlineLeaveMs > 0)) return;
     const { seatIndex } = player;
     this._clearOfflineTimer(seatIndex);
     const timer = setTimeout(() => {
+      const seatIndex = player.seatIndex;
       this.offlineTimers.delete(seatIndex);
       if (this._stopped || this.roomClosing || this.players.get(seatIndex) !== player || player.ws || player.leftTable) return;
       // Keep the offered snapshot stable while a new host is taking over.
@@ -1029,6 +1164,7 @@ class RoomServer {
   }
 
   _replaceOfflineHost() {
+    if (this.saveCredentials && !this.hostHasConnected) return;
     const host = this._currentHost();
     if ((host || this.hostHasConnected) && host?.ws?.readyState !== WebSocket.OPEN) this._promoteHost(this._onlineHumans());
   }
@@ -1046,6 +1182,9 @@ class RoomServer {
     nextHost.isHost = true;
     this.engine.setPlayerHost(nextHost.seatIndex, true);
     this.engine.log(nextHost.seatIndex, `房主已变更为 ${nextHost.nickname}`);
+    this.social.publishFloors();
+    const floor = this.social.members.get(nextHost.ws)?.floor;
+    if (floor != null) this.social.publishTable(floor);
     return nextHost;
   }
 
@@ -1107,6 +1246,7 @@ class RoomServer {
   }
 
   _handleLeave(ws) {
+    this.social.remove(ws, false);
     const spectator = this.spectators.get(ws);
     if (spectator) {
       const row = this.sng?.state.rows.find(row => row.clientUid === spectator.clientUid);
@@ -1214,9 +1354,25 @@ class RoomServer {
       if (this.pendingHandoff &&
           ![CLIENT_MSG.JOIN, CLIENT_MSG.LEAVE_ROOM, CLIENT_MSG.HOST_HANDOFF_ACK].includes(msg.type)) {
         if (msg.type === CLIENT_MSG.SEND_GIFT || msg.type === CLIENT_MSG.WALK_INPUT) return;
-        this._sendError(ws, ERROR_CODES.BAD_MESSAGE, '房主正在迁移，请稍后操作');
+        this._sendError(ws, ERROR_CODES.BAD_MESSAGE, '房主正在迁移，请稍后操作',
+          msg.type === CLIENT_MSG.SET_NICKNAME ? msg.type : undefined);
         return;
       }
+      if (!this.social.isUpstairs(ws) && msg.floorId !== undefined && msg.floorId !== 1 &&
+          ![CLIENT_MSG.LEAVE_ROOM, CLIENT_MSG.JOIN, CLIENT_MSG.HOST_HANDOFF_ACK, CLIENT_MSG.SET_WALK_RULES, CLIENT_MSG.SET_NICKNAME].includes(msg.type)) return;
+      if (msg.type === CLIENT_MSG.SET_NICKNAME) {
+        this._handleSetNickname(ws, msg);
+        return;
+      }
+      if (msg.type === CLIENT_MSG.SEND_GIFT || msg.type === CLIENT_MSG.PEEK_CARDS) {
+        const entry = this.social.members.get(ws);
+        if (!entry || entry.ride || entry.joining ||
+            (msg.floorId !== undefined && msg.floorId !== entry.floor)) return;
+      }
+      // Non-base poker tables authenticate and publish their own gifts/peeks.
+      // They must see valid commands before the fallback base-table filter.
+      if (this.social.handle(ws, msg)) return;
+      if (this.social.isUpstairs(ws) && ![CLIENT_MSG.LEAVE_ROOM, CLIENT_MSG.HOST_HANDOFF_ACK, CLIENT_MSG.SET_WALK_RULES].includes(msg.type)) return;
       switch (msg.type) {
         case CLIENT_MSG.JOIN:
           this._handleJoin(ws, msg);
@@ -1303,8 +1459,82 @@ class RoomServer {
           this._sendError(ws, ERROR_CODES.BAD_MESSAGE, `未知消息类型：${msg.type}`);
       }
     } catch (err) {
-      this._sendError(ws, ERROR_CODES.BAD_MESSAGE, `处理消息失败：${err && err.message ? err.message : err}`);
+      this._sendError(ws, ERROR_CODES.BAD_MESSAGE, `处理消息失败：${err && err.message ? err.message : err}`,
+        msg.type === CLIENT_MSG.SET_NICKNAME ? msg.type : undefined);
     }
+  }
+
+  _handleSetNickname(ws, msg) {
+    const reject = (message, code = ERROR_CODES.BAD_MESSAGE) => this._sendError(ws, code, message, CLIENT_MSG.SET_NICKNAME);
+    const member = this._memberOf(ws, { includeChoosingSeat: true });
+    const entry = this.social.members.get(ws);
+    if (!member || entry?.player !== member) return reject('请先加入房间', ERROR_CODES.NOT_JOINED);
+    if (entry.ride || entry.joining) return reject('请在到站后修改昵称');
+    if (msg.floorId !== undefined && msg.floorId !== entry.floor) return reject('楼层已变化，请在当前楼层重试');
+    if (Object.keys(msg).some(key => !NICKNAME_FIELDS.has(key))) return reject('只能修改自己的昵称');
+    const nickname = typeof msg.nickname === 'string' ? msg.nickname.trim() : '';
+    if (!nickname.replace(/[\u200c\u200d]/g, '').trim() || nickname.length > MAX_NICKNAME || NICKNAME_CONTROL.test(msg.nickname)) {
+      return reject(`昵称须为 1–${MAX_NICKNAME} 字且不能包含控制字符`);
+    }
+
+    const { clientUid: uid } = member;
+    // JOIN may still carry an old local preference after an interrupted ACK.
+    // A nickname accepted in-room belongs to this identity, not to its socket.
+    const renameIdentity = player => {
+      if (player?.clientUid !== uid || player.isAI) return;
+      player.nickname = nickname;
+      player.nicknameSetInRoom = true;
+    };
+    renameIdentity(member);
+    renameIdentity(this.localHost);
+    renameIdentity(this.walkProfiles.get(uid));
+    for (const spectator of this.spectators.values()) renameIdentity(spectator);
+    for (const player of this.players.values()) renameIdentity(player);
+    const departed = this.departedPlayers.get(uid);
+    if (departed) departed.nickname = nickname;
+
+    let baseChanged = this.social.isBasePoker(entry.floor);
+    this.engine.seats.forEach((seat, index) => {
+      if (seat?.clientUid === uid && !seat.isAI) baseChanged = this.engine.setPlayerNickname(index, nickname) || baseChanged;
+    });
+    for (const row of this.sng?.state.rows ?? []) {
+      if (row.clientUid !== uid || row.isAI) continue;
+      row.nickname = nickname;
+      baseChanged = true;
+    }
+
+    const changedTables = [];
+    const changedWorlds = [];
+    for (const floor of this.social.floors.values()) {
+      for (const walker of floor.walkers?.values() ?? []) renameIdentity(walker);
+      const world = this.social.world(floor.id);
+      let walkChanged = false;
+      for (const actor of world?.actors.values() ?? []) {
+        if (actor.clientUid !== uid) continue;
+        actor.nickname = nickname;
+        walkChanged = true;
+      }
+      if (walkChanged) changedWorlds.push(world);
+      const { table } = floor;
+      if (!table) continue;
+      if (floor.game === 'poker') {
+        if (table.setNickname(uid, nickname)) changedTables.push(floor.id);
+      } else {
+        const player = table.members.get(uid);
+        if (player) {
+          renameIdentity(player);
+          changedTables.push(floor.id);
+        }
+      }
+    }
+
+    this._send(ws, { type: SERVER_MSG.NICKNAME_UPDATED, nickname });
+    this.social.publishFloors();
+    // Publishing a profile must not restart turn timers, flush desk changes,
+    // or modify a result. These are read-only per-recipient view sends.
+    if (baseChanged) this._publishPokerViews();
+    for (const floorId of changedTables) this.social.publishTable(floorId);
+    for (const world of changedWorlds) world.send();
   }
 
   _bind(ws, player, reconnected, msg = {}) {
@@ -1319,7 +1549,7 @@ class RoomServer {
       player.avatar = msg.avatar;
       this.engine.setPlayerAvatar(player.seatIndex, msg.avatar);
     }
-    const nickname = sanitizeNickname(msg.nickname, player.nickname);
+    const nickname = player.nicknameSetInRoom ? player.nickname : sanitizeNickname(msg.nickname, player.nickname);
     if (nickname !== player.nickname) {
       this.engine.setPlayerNickname(player.seatIndex, nickname);
       player.nickname = nickname;
@@ -1359,6 +1589,7 @@ class RoomServer {
       inviteText: info.inviteText || null,
       reconnected
     });
+    this.social.join(ws, player);
   }
 
   _handleJoin(ws, msg) {
@@ -1368,7 +1599,28 @@ class RoomServer {
     }
 
     if (this.walkModeLocked) msg = { ...msg, walk: this.walkEnabled };
+    const clientUid = sanitizeClientUid(msg.clientUid) || sanitizeClientUid(msg.playerId);
+    const suppliedToken = typeof msg.playerToken === 'string' ? msg.playerToken : null;
+    if (this.saveCredentials) {
+      const { byUid, byToken, byAlias } = this.saveCredentials;
+      const claimedUid = byAlias.get(clientUid) ?? clientUid;
+      const expected = byUid.get(claimedUid);
+      const tokenUid = byToken.get(suppliedToken);
+      if ((expected && (clientUid !== claimedUid || suppliedToken !== expected)) ||
+          (tokenUid && tokenUid !== clientUid) ||
+          (msg.hostKey === this.hostKey && this._currentHost()?.clientUid !== clientUid)) {
+        this._sendError(ws, ERROR_CODES.PLAYER_ID_IN_USE, '恢复存档成员需要原有玩家 ID 和连接凭据');
+        return;
+      }
+      if (expected) msg = { ...msg, nickname: undefined, avatar: undefined };
+    }
 
+    // Floor restoration requires the original token, not merely a room code and UID.
+    ws.socialJoinToken = suppliedToken;
+    if (!this.social.allowsJoin(clientUid, ws.socialJoinToken)) {
+      this._sendError(ws, ERROR_CODES.PLAYER_ID_IN_USE, '恢复楼层需要原有连接凭据');
+      return;
+    }
     // 1. Reconnect by playerToken.
     if (typeof msg.playerToken === 'string' && msg.playerToken) {
       for (const p of this.players.values()) {
@@ -1383,8 +1635,6 @@ class RoomServer {
         return;
       }
     }
-
-    const clientUid = sanitizeClientUid(msg.clientUid) || sanitizeClientUid(msg.playerId);
 
     // 2. The host key follows the room's current host.
     if (typeof msg.hostKey === 'string' && msg.hostKey && msg.hostKey === this.hostKey) {
@@ -1437,8 +1687,8 @@ class RoomServer {
           return;
         }
         if (msg.walk === true || this._sngUnderwayOrFinished()) {
-          const { playerToken, playerId, nickname, avatar, seatIndex } = existing;
-          this._bindSpectator(ws, { playerToken, playerId, clientUid, nickname, avatar, walk: msg.walk === true, lastSeatIndex: seatIndex }, true, msg);
+          const { playerToken, playerId, nickname, nicknameSetInRoom, avatar, seatIndex } = existing;
+          this._bindSpectator(ws, { playerToken, playerId, clientUid, nickname, nicknameSetInRoom, avatar, walk: msg.walk === true, lastSeatIndex: seatIndex }, true, msg);
           return;
         }
         existing.leftTable = false;
@@ -1504,7 +1754,7 @@ class RoomServer {
       playerId: clientUid,
       nickname: sanitizeNickname(msg.nickname, fallbackNickname),
       avatar: msg.avatar,
-      playerToken: network.generateToken(),
+      playerToken: this.saveCredentials?.byUid.get(clientUid) ?? network.generateToken(),
       ...(msg.walk === true ? { walk: true } : {})
     };
   }
@@ -1523,7 +1773,7 @@ class RoomServer {
     if (profile.walk) {
       this.walkEnabled = true;
       profile.avatar = sanitizeAvatar(this.pendingHandoff ? undefined : msg.avatar, sanitizeAvatar(profile.avatar));
-      if (!this.pendingHandoff) profile.nickname = sanitizeNickname(msg.nickname, profile.nickname);
+      if (!this.pendingHandoff && !profile.nicknameSetInRoom) profile.nickname = sanitizeNickname(msg.nickname, profile.nickname);
       this.walkProfiles.set(profile.clientUid, profile);
       clearTimeout(this.walkEmptyTimer);
       this.walkEmptyTimer = null;
@@ -1605,6 +1855,7 @@ class RoomServer {
     if (sngRow) sngRow.moveSeat = null;
     player.isHost = seat.isHost = Boolean(spectator.isHost);
     player.nickname = seat.nickname = spectator.nickname;
+    player.nicknameSetInRoom = spectator.nicknameSetInRoom;
     player.avatar = seat.avatar = spectator.avatar;
     player.ws = ws;
     this.engine.setPlayerConnected(seatIndex, true);
@@ -1618,6 +1869,7 @@ class RoomServer {
   }
 
   canReturnToSeat(clientUid, seatIndex) {
+    if (this.hasPoolCue(clientUid)) return false;
     const player = this.players.get(seatIndex);
     const seat = this.engine.seats[seatIndex];
     if (!player?.leftTable || player.clientUid !== clientUid || !seat) return false;
@@ -1681,6 +1933,10 @@ class RoomServer {
       this._sendError(ws, ERROR_CODES.NOT_JOINED, '请先进入选座状态');
       return;
     }
+    if (this.hasPoolCue(spectator.clientUid)) {
+      this._sendError(ws, ERROR_CODES.INVALID_SEAT, '请先归还球杆，再入座德州');
+      return;
+    }
     if (!this._validateSeat(ws, seatIndex)) return;
     const occupied = this.players.get(seatIndex);
     const returning = this.canReturnToSeat(spectator.clientUid, seatIndex) && occupied.playerToken === spectator.playerToken;
@@ -1713,7 +1969,7 @@ class RoomServer {
   }
 
   _standPlayer(ws, player) {
-    const { seatIndex, playerToken, clientUid, playerId, nickname, isHost, avatar } = player;
+    const { seatIndex, playerToken, clientUid, playerId, nickname, nicknameSetInRoom, isHost, avatar } = player;
     this._clearOfflineTimer(seatIndex);
     const waitingToReenter = this.sng?.row(seatIndex)?.reentryPending === true;
     const peekBlockedHandId = this.sng?.state.phase === 'running' ? this.engine.handId : null;
@@ -1732,7 +1988,7 @@ class RoomServer {
     ws.seatIndex = null;
     if (result.removed) this.players.delete(seatIndex);
     const spectator = {
-      playerToken, clientUid, playerId, nickname, isHost, avatar,
+      playerToken, clientUid, playerId, nickname, nicknameSetInRoom, isHost, avatar,
       walk: player.walk, lastSeatIndex: seatIndex, peekBlockedHandId
     };
     if (this.localHost === player) this.localHost = spectator;
@@ -1778,6 +2034,10 @@ class RoomServer {
       this._sendError(ws, ERROR_CODES.NOT_HOST, '只有房主可以开始新一手');
       return;
     }
+    if (this._savedPokerWaiting()) {
+      this._sendError(ws, ERROR_CODES.CANNOT_START, '请等待存档中的玩家回到原座');
+      return;
+    }
     if (this._nextHandAllowedAt() !== null) {
       this._sendError(ws, ERROR_CODES.CANNOT_START, '本局刚结束，请稍候查看牌面');
       return;
@@ -1804,6 +2064,8 @@ class RoomServer {
       this._sendError(ws, res.code || ERROR_CODES.CANNOT_START, res.message || '无法开始新一手');
       return;
     }
+    this.saveManualStart = false;
+    this.saveSeatHold = null;
     this.sng?.handDealt();
     this._clearHandOverCooldown();
     this._broadcast();
@@ -1865,8 +2127,10 @@ class RoomServer {
 
     player.lastGiftAt = timestamp;
     const event = { type: SERVER_MSG.GIFT_EVENT, id: network.generateToken(), fromSeat: player.seatIndex, toSeat, giftType, timestamp };
-    for (const member of this.players.values()) this._send(member.ws, event);
-    for (const spectator of this.spectators.keys()) this._send(spectator, event);
+    const floor = this.social.members.get(ws)?.floor;
+    for (const [recipient, entry] of this.social.members) {
+      if (entry.floor === floor && !entry.ride && !entry.joining) this._send(recipient, event);
+    }
   }
 
   _handleSetAvatar(ws, { avatar }) {
@@ -1895,10 +2159,16 @@ class RoomServer {
       return;
     }
     if (this.paused === msg.paused) return;
+    if (!msg.paused && this._savedPokerWaiting()) {
+      this._sendError(ws, ERROR_CODES.CANNOT_START, '请等待存档中的玩家回到原座');
+      return;
+    }
     this.paused = msg.paused;
+    if (!this.paused) this.saveSeatHold = null;
     if (this.paused) {
       this.pausedTurn = this.timedTurn;
       this.pausedRemainingMs = this.turnDeadlineMs === null ? null : Math.max(1000, this.turnDeadlineMs - Date.now());
+      this.pausedRunoutMs = this.runoutDeadlineMs === null ? null : Math.max(0, this.runoutDeadlineMs - Date.now());
       this._clearTurnTimer();
       this._clearAiTimer();
       this._clearRunoutTimer();
@@ -1922,6 +2192,7 @@ class RoomServer {
       return;
     }
     this.walkRules = Object.fromEntries(Object.keys(protocol.WALK_RULE_DEFAULTS).map(key => [key, rules[key]]));
+    this.social.publishFloors();
     this._broadcast();
   }
 
@@ -2001,9 +2272,9 @@ class RoomServer {
     return p && p.ws === ws ? p : null;
   }
 
-  _memberOf(ws) {
+  _memberOf(ws, { includeChoosingSeat = false } = {}) {
     const spectator = this.spectators.get(ws);
-    return this._playerOf(ws) ?? (spectator?.walk || this.sng ? spectator : null);
+    return this._playerOf(ws) ?? (spectator?.walk || this.sng || includeChoosingSeat ? spectator : null);
   }
 }
 

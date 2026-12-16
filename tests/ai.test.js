@@ -5,9 +5,9 @@ const assert = require('node:assert/strict');
 const WebSocket = require('ws');
 
 const protocol = require('../src/shared/protocol');
-const { PokerEngine } = require('../src/engine/game');
-const { chooseAiAction, scorePreflop, scorePostflop, detectDraws } = require('../src/engine/ai');
-const { stackedDeck } = require('../src/engine/deck');
+const { PokerEngine } = require('../src/games/poker/engine/game');
+const { chooseAiAction, scorePreflop, scorePostflop, detectDraws } = require('../src/games/poker/engine/ai');
+const { stackedDeck } = require('../src/games/poker/engine/deck');
 const { RoomServer } = require('../src/server/roomServer');
 
 const { PHASES, ACTION_TYPES, CLIENT_MSG, AVATARS, DEALER_AVATARS, AI_DIFFICULTIES, PLAYER_TAGS } = protocol;

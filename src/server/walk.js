@@ -1,6 +1,6 @@
 'use strict';
 
-const { SEAT_ANGLE_TEMPLATES, SERVER_MSG, AVATARS, WALK_RULE_DEFAULTS } = require('../shared/protocol');
+const { SEAT_ANGLE_TEMPLATES, SERVER_MSG, AVATARS, WALK_RULE_DEFAULTS, CLUB_LAYOUT } = require('../shared/protocol');
 
 const STEP = 50;
 const RADIUS = 0.45;
@@ -16,6 +16,9 @@ const WALL_INSET = 1;
 const TABLE_RX = 5.68;
 const TABLE_RZ = 4.38;
 const TABLE_Y = 1.055;
+const POOL_TABLE = CLUB_LAYOUT.poolTable ?? { halfWidth: 3.75, halfDepth: 2.01, railHeight: 1.14 };
+const POOL_CUE_RACK = CLUB_LAYOUT.poolCueRack;
+const POOL_CUE_SLOTS = [0, 1].map(slot => ({ x: POOL_CUE_RACK.x + (slot * 2 - 1) * POOL_CUE_RACK.spacing, z: POOL_CUE_RACK.z }));
 const CHAIR_CLEARANCE = 1.24;
 const SPEED = 0.22;
 const SPRINT_SPEED = 0.36;
@@ -44,32 +47,59 @@ function surfaceHeight(point) {
 }
 
 class WalkRoom {
-  constructor(room) {
+  constructor(room, { square = false, floor = 1 } = {}) {
     this.room = room;
+    this.floor = floor; this.square = square;
     this.actors = new Map();
     this.pickupBlockedUntil = new Map();
-    const angles = SEAT_ANGLE_TEMPLATES[room.config.maxSeats];
+    this.reconfigureSeats(room.config.maxSeats,square);
+    this.bats = BAT_RACKS.flatMap(({ x, z }) => [-0.25, 0.25].map(offset => ({ x: x + offset, z })))
+      .map((home, id) => ({ id: (floor - 1) * 4 + id, home, homeWorld: this, world: this,
+        ...home, y: 0, rack: true, owner: null, flight: null }));
+    this.homeBats = [...this.bats];
+    this.seatHits = new Map();
+  }
+
+  reconfigureSeats(maxSeats,square=false,pool=false) {
+    const installPool = pool && !this.pool;
+    this.pool=pool;
+    if (installPool) for (const bat of this.homeBats ?? []) this.returnBat(bat);
+    this.square=square;this.empty=maxSeats===0;
+    const angles = SEAT_ANGLE_TEMPLATES[maxSeats] ?? [];
     this.seats = angles.map(a => ({
       x: (TABLE_RX + CHAIR_CLEARANCE) * Math.cos(a),
       z: (TABLE_RZ + CHAIR_CLEARANCE) * Math.sin(a)
     }));
+    if (pool) this.seats = [];
+    else if (square) this.seats = [[0,1],[1,0],[0,-1],[-1,0]].map(([x,z]) => ({x:x * CLUB_LAYOUT.chair,z:z * CLUB_LAYOUT.chair}));
     this.furniture = this.seats.map(({ x, z }) => {
       const shift = 1 + 0.30 / Math.hypot(x, z);
       return { x: x * shift, z: z * shift, radius: 0.88 };
     });
-    this.furniture.push({ ...DEALER, radius: 1.12 });
-    this.bats = BAT_RACKS.flatMap(({ x, z }) => [-0.25, 0.25].map(offset => ({ x: x + offset, z })))
-      .map((home, id) => ({ id, home, ...home, y: 0, rack: true, owner: null, flight: null }));
-    this.seatHits = new Map();
+    this.dealerFurniture = square || pool || !maxSeats ? null : { ...DEALER, radius: 1.12 };
+    if (this.dealerFurniture) this.furniture.push(this.dealerFurniture);
+    this.furniture.push({ ...(square||pool ? CLUB_LAYOUT.terminalMahjong : CLUB_LAYOUT.terminalPoker), radius: .42 });
   }
 
+  tableDistance(point, padding = 0) {
+    if(this.empty)return Infinity;
+    if (this.pool) return Math.max(Math.abs(point.x) / (POOL_TABLE.halfWidth + padding), Math.abs(point.z) / (POOL_TABLE.halfDepth + padding));
+    return this.square ? Math.max(Math.abs(point.x), Math.abs(point.z)) / (2.55 + padding) : tableDistance(point, padding);
+  }
+  tableHeight() { return this.pool ? POOL_TABLE.railHeight : TABLE_Y; }
+  surfaceHeight(point) { return this.tableDistance(point, this.pool ? 0 : .09) <= 1 ? this.tableHeight() : 0; }
+
   blocked(point, y, targetFurniture) {
-    if (BAT_RACKS.some(rack => Math.abs(point.x - rack.x) < 0.625 + RADIUS &&
+    if (this.room.social?.blocks?.(this.floor, point, RADIUS)) return true;
+    if (!this.pool && BAT_RACKS.some(rack => Math.abs(point.x - rack.x) < 0.625 + RADIUS &&
         Math.abs(point.z - rack.z) < 0.28 + RADIUS)) return true;
-    const edge = tableDistance(point, RADIUS);
-    if (y < TABLE_Y && edge < 1) return true;
+    if (this.pool && targetFurniture !== POOL_CUE_RACK &&
+        Math.abs(point.x - POOL_CUE_RACK.x) < POOL_CUE_RACK.halfWidth + RADIUS &&
+        Math.abs(point.z - POOL_CUE_RACK.z) < POOL_CUE_RACK.halfDepth + RADIUS) return true;
+    const edge = this.tableDistance(point, RADIUS);
+    if (y < this.tableHeight() && edge < 1) return true;
     // When stepping off the rail, leave enough floor space for the landing.
-    const landing = edge < 1 && !surfaceHeight(point) ? { x: point.x / edge, z: point.z / edge } : point;
+    const landing = edge < 1 && !this.surfaceHeight(point) ? { x: point.x / edge, z: point.z / edge } : point;
     return this.furniture.some(obstacle => obstacle !== targetFurniture && (
       distance(point, obstacle) < obstacle.radius + RADIUS ||
       distance(landing, obstacle) < obstacle.radius + RADIUS
@@ -89,7 +119,9 @@ class WalkRoom {
   }
 
   move(p, dx, dz) {
-    const x = clamp(p.x + dx, 13 - WALL_INSET), z = clamp(p.z + dz, 12 - WALL_INSET);
+    const x = clamp(p.x + dx, 13 - WALL_INSET);
+    const back = this.room.social?.blocks ? CLUB_LAYOUT.cabinBack - RADIUS : 12 - WALL_INSET;
+    const z = Math.min(back, Math.max(-12 + WALL_INSET, p.z + dz));
     if (!this.movementBlocked(p, { x, z })) {
       p.x = x;
       p.z = z;
@@ -102,12 +134,12 @@ class WalkRoom {
 
   sync() {
     for (const [ws, actor] of this.actors) {
-      if (this.room.spectators.get(ws)?.walk) continue;
+      if (this.room.spectators.get(ws)?.walk && !this.room.social?.isUpstairs?.(ws)) continue;
       if (actor.bat) this.returnBat(actor.bat);
       this.actors.delete(ws);
     }
     for (const [ws, user] of this.room.spectators) {
-      if (!user.walk) continue;
+      if (!user.walk || this.room.social?.isUpstairs?.(ws)) continue;
       const actor = this.actors.get(ws);
       if (actor) {
         actor.nickname = user.nickname;
@@ -115,7 +147,7 @@ class WalkRoom {
         continue;
       }
       const last = this.seats[user.lastSeatIndex];
-      const seat = last || this.seats[0];
+      const seat = last || this.seats[0] || { x: 0, z: 8.4 };
       const p = {
         clientUid: user.clientUid, nickname: user.nickname,
         avatar: AVATARS.find(a => a.id === user.avatar)?.id || AVATARS[0].id,
@@ -162,13 +194,46 @@ class WalkRoom {
   stop({ keepPickupCooldowns = false } = {}) {
     clearInterval(this.timer);
     this.timer = null;
-    for (const bat of this.bats) this.returnBat(bat);
+    for (const bat of [...this.bats]) this.returnBat(bat);
     this.seatHits.clear();
     this.actors.clear();
     if (!keepPickupCooldowns) this.pickupBlockedUntil.clear();
   }
 
+  poolCueSlots() {
+    return this.pool ? (this.room.poolCueSlots?.() ?? [0, 1]).filter(slot => POOL_CUE_SLOTS[slot]) : [];
+  }
+
+  nearCueSlot(p) {
+    if (!this.pool || !p || p.bat || this.room.hasPoolCue?.(p.clientUid)) return null;
+    let nearest = null, range = POOL_CUE_RACK.reach;
+    for (const i of this.poolCueSlots()) {
+      if (this.room.canJoinSngSeat?.(p.clientUid, i) === false) continue;
+      const d = this.cueReach(p, i);
+      if (d > range || (d === range && nearest !== null)) continue;
+      nearest = i;
+      range = d;
+    }
+    return nearest;
+  }
+
+  cueReach(p, slot) {
+    const cue = POOL_CUE_SLOTS[slot];
+    if (!p || !cue || p.airborne || p.y > 0) return Infinity;
+    const d = distance(cue, p);
+    return d <= POOL_CUE_RACK.reach && this.canReach(p, { ...cue, y: 0 }, d, POOL_CUE_RACK) ? d : Infinity;
+  }
+
+  nearPoolCue(ws) { return this.nearCueSlot(this.actors.get(ws)); }
+
+  nearPoolReturn(ws) {
+    // Returns are checked against the player's actual occupied slot, not the
+    // display stock of available cues (which is empty during a two-person game).
+    return this.pool && Number.isFinite(this.cueReach(this.actors.get(ws), this.room.poolCueSlot?.(ws)));
+  }
+
   near(p) {
+    if (this.pool) return this.nearCueSlot(p);
     if (!p || p.airborne || p.y > 0) return null;
     // Allow for the chair offset, both collision radii and one blocked sprint step.
     let seat = null, range = 2;
@@ -194,7 +259,7 @@ class WalkRoom {
 
   nearPeekSeat(ws) {
     const viewer = this.actors.get(ws);
-    if (!viewer || viewer.airborne || viewer.y > 0) return null;
+    if (this.pool || !viewer || viewer.airborne || viewer.y > 0) return null;
     const spectator = this.room.spectators.get(ws);
     if (spectator?.peekBlockedHandId != null && spectator.peekBlockedHandId === this.room.engine?.handId) return null;
     // An older room snapshot may only have the original seat and current hand.
@@ -221,7 +286,7 @@ class WalkRoom {
   }
 
   availableBat(p, now) {
-    if (p.bat || p.airborne || this.pickupRemainingMs(p, now)) return null;
+    if (p.bat || p.airborne || this.room.hasPoolCue?.(p.clientUid) || this.pickupRemainingMs(p, now)) return null;
     let nearest = null;
     let range = 1.8;
     for (const bat of this.bats) {
@@ -239,8 +304,35 @@ class WalkRoom {
     return Boolean(this.availableBat(p, now));
   }
 
+  moveProp(prop, destination) {
+    const at = this.bats.indexOf(prop);
+    if (at < 0 || this === destination) return;
+    this.bats.splice(at, 1); destination.bats.push(prop); prop.world = destination;
+  }
+
+  transferWalker(ws, destination) {
+    const actor = this.actors.get(ws);
+    if (!actor) return null;
+    this.actors.delete(ws);
+    const cooldown = this.pickupBlockedUntil.get(actor.clientUid);
+    this.pickupBlockedUntil.delete(actor.clientUid);
+    if (cooldown) destination.pickupBlockedUntil.set(actor.clientUid, cooldown);
+    if (actor.bat) this.moveProp(actor.bat, destination);
+    Object.assign(actor, { y: 0, airborne: false, vy: 0, knockX: 0, knockZ: 0, dx: 0, dz: 0,
+      expires: 0, sprint: false, running: false, attack: false, jump: false, pickup: false });
+    destination.actors.set(ws, actor);
+    return actor;
+  }
+
   returnBat(bat) {
     if (bat.owner) bat.owner.bat = false;
+    if (bat.homeWorld.pool) {
+      const i = bat.world.bats.indexOf(bat);
+      if (i >= 0) bat.world.bats.splice(i,1);
+      bat.owner = bat.flight = null;
+      return;
+    }
+    if (bat.world !== bat.homeWorld) bat.world.moveProp(bat, bat.homeWorld);
     Object.assign(bat, bat.home, { owner: null, y: 0, rack: true, flight: null });
   }
 
@@ -253,10 +345,11 @@ class WalkRoom {
   advanceBat(bat) {
     const { flight } = bat;
     bat.x = clamp(bat.x + flight.x, 13 - WALL_INSET);
-    bat.z = clamp(bat.z + flight.z, 12 - WALL_INSET);
+    const nextZ = Math.min(CLUB_LAYOUT.cabinBack - .12, Math.max(-12 + WALL_INSET, bat.z + flight.z));
+    if (!this.room.social?.blocks?.(this.floor, { x: bat.x, z: nextZ }, .12)) bat.z = nextZ;
     bat.y += flight.y;
     flight.y -= GRAVITY;
-    const surface = surfaceHeight(bat);
+    const surface = this.surfaceHeight(bat);
     if (flight.y <= 0 && bat.y <= surface) {
       bat.y = surface;
       bat.flight = null;
@@ -272,24 +365,26 @@ class WalkRoom {
     const len = Math.max(1, Math.hypot(dx, dz));
     p.dx = dx / len;
     p.dz = dz / len;
+    const poolCue = this.room.hasPoolCue?.(p.clientUid);
     p.sprint = sprint === true;
     p.aimYaw = Number.isFinite(yaw) ? (yaw % FULL_TURN + FULL_TURN) % FULL_TURN : null;
     p.expires = Date.now() + 350;
     if ((attack === true || punch === true) && p.cooldown <= STEP) p.attack = true;
     if (jump === true && !p.airborne) p.jump = true;
-    if (pickup === true) p.pickup = true;
+    if (!poolCue && pickup === true) p.pickup = true;
   }
 
   strike(p, now) {
     const { batCost, punchCost, pickupDelayMs } = this.room.walkRules ?? WALK_RULE_DEFAULTS;
-    const cost = p.bat ? batCost : punchCost;
+    const cue = this.room.hasPoolCue?.(p.clientUid) === true, prop = Boolean(p.bat) || cue;
+    const cost = prop ? batCost : punchCost;
     if (p.stamina < cost) return;
     this.spendStamina(p, cost);
-    p.punch = p.bat ? 440 : 200;
+    p.punch = prop ? 440 : 200;
     // Only protect the swing through contact. A new click may cancel the recovery.
-    p.cooldown = p.bat ? 250 : 100;
-    if (!p.bat) p.hand = p.hand === 'left' ? 'right' : 'left';
-    let target, range = p.bat ? BAT_RANGE : PUNCH_RANGE;
+    p.cooldown = prop ? 250 : 100;
+    if (!prop) p.hand = p.hand === 'left' ? 'right' : 'left';
+    let target, range = prop ? BAT_RANGE : PUNCH_RANGE;
     for (const q of this.actors.values()) {
       const inFlight = q.airborne && (q.knockX !== 0 || q.knockZ !== 0);
       if (p === q || (!inFlight && Math.abs(p.y - q.y) > 0.8)) continue;
@@ -299,10 +394,10 @@ class WalkRoom {
     let seatIndex = null;
     if (p.y <= 1.8) {
       for (const i of [-1, ...this.room.players.keys()]) {
-        const seat = i === -1 ? DEALER : this.seats[i];
+        const seat = i === -1 ? this.dealerFurniture : this.seats[i];
         if (!seat) continue;
         const d = distance(p, seat);
-        const furniture = i === -1 ? this.furniture.at(-1) : this.furniture[i];
+        const furniture = i === -1 ? this.dealerFurniture : this.furniture[i];
         if (d < range && this.canStrike(p, { ...seat, y: p.y }, d, furniture)) {
           target = seat;
           seatIndex = i;
@@ -311,11 +406,11 @@ class WalkRoom {
       }
     }
     // Capture the equipment now. A second hit can disarm this actor during the same tick.
-    const swing = { clientUid: p.clientUid, bat: Boolean(p.bat), hit: Boolean(target) };
+    const swing = { clientUid: p.clientUid, bat: prop, hit: Boolean(target), ...(cue ? {cue:true} : {}) };
     if (!target) return swing;
     const hitYaw = range > 1e-6 ? Math.atan2(target.x - p.x, target.z - p.z) : (p.aimYaw ?? p.yaw);
     if (p.aimYaw === null) p.yaw = hitYaw;
-    const hit = p.bat ? 650 : 250;
+    const hit = prop ? 650 : 250;
     if (seatIndex !== null) {
       this.seatHits.set(seatIndex, hit);
       return swing;
@@ -324,16 +419,16 @@ class WalkRoom {
     target.hitYaw = hitYaw;
     target.hitId++;
     // Retain the legacy health field for old viewers, without disabling further hits.
-    target.hp = Math.max(0, target.hp - (p.bat ? 40 : 20));
+    target.hp = Math.max(0, target.hp - (prop ? 40 : 20));
     target.airborne = true;
-    target.vy = Math.max(target.vy, p.bat ? 0.42 : 0.13);
+    target.vy = Math.max(target.vy, prop ? 0.42 : 0.13);
     const x = Math.sin(hitYaw), z = Math.cos(hitYaw);
-    const impulse = p.bat ? 0.57 : 0.17;
+    const impulse = prop ? 0.57 : 0.17;
     target.knockX = x * impulse;
     target.knockZ = z * impulse;
     const behind = range > 0 && Math.cos(hitYaw - target.yaw) > ATTACK_FACING_DOT;
-    if (target.bat && (p.bat || behind)) {
-      this.dropBat(target, { x: x * (p.bat ? 0.32 : 0.16), y: p.bat ? 0.4 : 0.24, z: z * (p.bat ? 0.32 : 0.16) });
+    if (target.bat && (prop || behind)) {
+      this.dropBat(target, { x: x * (prop ? 0.32 : 0.16), y: prop ? 0.4 : 0.24, z: z * (prop ? 0.32 : 0.16) });
       if (pickupDelayMs) this.pickupBlockedUntil.set(target.clientUid, now + pickupDelayMs);
     }
     return swing;
@@ -347,7 +442,7 @@ class WalkRoom {
       const cos = Math.cos(start.aimYaw);
       const forward = dx * sin + dz * cos;
       const lateral = Math.abs(dx * cos - dz * sin);
-      const sweepWidth = start.bat ? BAT_SWEEP_WIDTH : PUNCH_SWEEP_WIDTH;
+      const sweepWidth = start.bat || this.room.hasPoolCue?.(start.clientUid) ? BAT_SWEEP_WIDTH : PUNCH_SWEEP_WIDTH;
       if (forward < d * ATTACK_FACING_DOT || lateral > sweepWidth) return false;
     }
     return this.canReach(start, end, d, targetFurniture);
@@ -373,7 +468,7 @@ class WalkRoom {
   }
 
   fall(p) {
-    const surface = surfaceHeight(p);
+    const surface = this.surfaceHeight(p);
     if (!p.airborne && p.y === surface) return false;
     p.airborne = true;
     let y = Math.min(p.y + p.vy, MAX_FLIGHT_Y);
@@ -396,8 +491,8 @@ class WalkRoom {
       p.y = y;
     }
     // Step off the bolster outside the floor-level table collision boundary.
-    if (!surface && p.y < TABLE_Y) {
-      const edge = tableDistance(p, RADIUS);
+    if (!surface && p.y < this.tableHeight()) {
+      const edge = this.tableDistance(p, RADIUS);
       if (edge < 1) {
         p.x /= edge;
         p.z /= edge;
@@ -507,16 +602,26 @@ class WalkRoom {
       x: p.x, y: p.y, z: p.z, yaw: p.yaw, hp: p.hp, punch: p.punch, hit: p.hit, stun: 0,
       hitYaw: p.hitYaw, hitDuration: p.hitDuration, hitId: p.hitId,
       stamina: p.stamina, running: p.running, sprintExhausted: p.sprintExhausted,
-      hand: p.bat ? 'right' : p.hand, bat: Boolean(p.bat), airborne: p.airborne
+      hand: p.bat || this.room.hasPoolCue?.(p.clientUid) ? 'right' : p.hand, bat: Boolean(p.bat), airborne: p.airborne,
+      poolCue: Boolean(this.room.hasPoolCue?.(p.clientUid))
     }));
+    const poolCues = this.pool ? this.poolCueSlots() : undefined;
     const bats = this.bats.filter(bat => !bat.owner).map(({ id, x, y, z, rack }) => ({ id, x, y, z, rack }));
     const seatHits = Array.from(this.seatHits, ([seatIndex, hit]) => ({ seatIndex, hit }));
     const sockets = new Set(this.room.spectators.keys());
     for (const { ws } of this.room.players.values()) if (ws) sockets.add(ws);
+    // A seated scene can observe this floor without acquiring a walker or its
+    // private per-connection proximity hints. Do not include seat/game state.
+    for (const ws of this.room.walkObservers?.() ?? []) {
+      if (ws.bufferedAmount > 65536 || this.room.social?.isUpstairs?.(ws) || this.actors.has(ws)) continue;
+      sockets.delete(ws);
+      const { lifts } = this.room.social?.projection?.(this.floor, ws, null) ?? {};
+      this.room._send(ws, { type: SERVER_MSG.WALK_STATE, floor: this.floor, players, lifts });
+    }
     for (const ws of sockets) {
-      if (ws.bufferedAmount > 65536) continue;
+      if (ws.bufferedAmount > 65536 || this.room.social?.isUpstairs?.(ws)) continue;
       const p = this.actors.get(ws);
-      let nearSeat = this.near(p);
+      let nearSeat = this.pool ? null : this.near(p);
       let nearPeekSeat = this.nearPeekSeat(ws);
       // E should follow the nearest chair when the two interaction ranges overlap.
       if (this.room.sng && nearSeat !== null && nearPeekSeat !== null) {
@@ -524,9 +629,12 @@ class WalkRoom {
         else nearSeat = null;
       }
       this.room._send(ws, {
-        type: SERVER_MSG.WALK_STATE, players, bats, seatHits,
+        type: SERVER_MSG.WALK_STATE, floor: this.floor, players, bats, seatHits,
         swings: swings?.length ? swings : undefined,
+        ...this.room.social?.projection?.(this.floor, ws, p),
         nearSeat, nearPeekSeat, nearBat: Boolean(p && this.canPickUp(p, now)),
+        poolCues, nearPoolCue: this.pool ? this.nearCueSlot(p) !== null : undefined,
+        nearPoolReturn: this.pool ? this.nearPoolReturn(ws) : undefined,
         pickupRemainingMs: p ? this.pickupRemainingMs(p, now) : 0
       });
     }

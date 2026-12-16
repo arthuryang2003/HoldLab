@@ -1,0 +1,63 @@
+#mahjong-floor .yaku-guide {
+  --guide-ink: #edf1f8;
+  --guide-gold: #f3cb86;
+  box-sizing: border-box;
+  width: min(960px, calc(100vw - 52px));
+  height: min(720px, calc(100vh - 72px));
+  padding: 0;
+  border: 1px solid #ba9459;
+  border-radius: 15px;
+  background: linear-gradient(145deg, #202e4a, #101b2f 52%);
+  color: var(--guide-ink);
+  box-shadow: 0 20px 70px #020813bb;
+  color-scheme: dark;
+  overflow: hidden;
+}
+.yaku-guide[open] { display: flex; flex-direction: column; }
+.yaku-guide::backdrop { background: #070d19bf; }
+.yaku-heading, .yaku-tools { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+.yaku-heading { padding: 14px 22px; border-bottom: 1px solid #bfa7774b; }
+.yaku-heading h2 { margin: 0; font-size: 22px; color: var(--guide-gold); }
+.yaku-tools { padding: 14px 22px 0; flex-wrap: wrap; }
+.yaku-filters { display: flex; flex-wrap: wrap; gap: 4px; }
+.yaku-guide button, .yaku-guide input {
+  min-height: 34px;
+  border: 1px solid #7085ac66;
+  border-radius: 6px;
+  padding: 3px 12px;
+  background: #142138;
+  color: inherit;
+  font: inherit;
+}
+.yaku-guide button { cursor: pointer; }
+.yaku-guide button:hover { border-color: var(--guide-gold); }
+.yaku-guide :focus-visible { outline: 2px solid var(--guide-gold); outline-offset: 2px; }
+.yaku-guide button[aria-pressed="true"] { background: #ebc080; color: #172036; border-color: #f9da9b; font-weight: 700; }
+.yaku-summary { margin: 8px 22px; color: #c5cfe2; font-size: 13px; }
+.yaku-content { overflow: auto; overscroll-behavior: contain; scrollbar-color: #9a7f56 #142036; padding: 5px 22px 22px; }
+.yaku-group-title { font-size: 18px; margin: 6px 0 8px; color: var(--guide-gold); }
+.yaku-group + .yaku-group { margin-top: 18px; }
+.yaku-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(350px, 100%), 1fr)); gap: 8px; }
+.yaku-card {
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid #aeb6cc29;
+  border-radius: 9px;
+  background: #14243a;
+}
+.yaku-card-heading { display: flex; align-items: baseline; justify-content: space-between; }
+.yaku-card-heading h3 { margin: 0; font-size: 16px; }
+.yaku-card-heading strong { color: var(--guide-gold); }
+.yaku-condition { color: #bfddfa; font-size: 12px; }
+.yaku-card p { margin: 5px 0; color: #d3deee; font-size: 14px; }
+.yaku-tiles { display: flex; gap: 5px; flex-wrap: wrap; padding-top: 4px; }
+.yaku-meld { display: inline-flex; gap: 1px; }
+.yaku-tile {
+  display: block;
+  width: clamp(13px, 1.69vw, 21px);
+  height: auto;
+  border-radius: 2px;
+  background: #fff5df;
+  box-shadow: inset 0 -2px #be9a69, 0 2px 4px #080c14bb;
+}
+.yaku-empty { text-align: center; margin: 35px 0; color: #c5cfe2; }

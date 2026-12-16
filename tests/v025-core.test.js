@@ -6,7 +6,7 @@ const { once } = require('node:events');
 const { setTimeout: delay } = require('node:timers/promises');
 const WebSocket = require('ws');
 const { RoomServer } = require('../src/server/roomServer');
-const { stackedDeck } = require('../src/engine/deck');
+const { stackedDeck } = require('../src/games/poker/engine/deck');
 const { CLIENT_MSG, SERVER_MSG, ACTION_TYPES, PHASES, ERROR_CODES } = require('../src/shared/protocol');
 
 async function startRoom(t, options = {}) {
