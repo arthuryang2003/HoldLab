@@ -8,13 +8,15 @@ const { publicSaveSummary } = require('../server/roomSave');
 const slots = Object.freeze([1, 2, 3]);
 const MAX_PLAIN = 16 * 1024 * 1024;
 const MAX_ENCRYPTED = MAX_PLAIN + 256 * 1024;
+const mutations = new Map();
 const messages = {
   SAVE_SLOT:'请选择存档位 1、2 或 3。',
-  SAVE_OWNER:'此存档仅限原房主身份读取或覆盖。',
+  SAVE_OWNER:'此存档仅限原房主身份读取、覆盖或删除。',
   SAVE_EXISTS:'此档位已有存档，请确认覆盖后重试。',
   SAVE_BROKEN:'此存档已损坏、不受支持，或无法在本机解密。',
   SAVE_UNAVAILABLE:'系统加密服务不可用，未读取或保存任何明文存档。',
   SAVE_NOT_FOUND:'这个档位还没有存档。',
+  SAVE_CHANGED:'存档文件已变化，请刷新后重新确认。',
   SAVE_TOO_LARGE:'房间存档过大，未写入磁盘。',
   SAVE_IO:'无法访问本机存档，请检查存储空间和权限后重试。'
 };
@@ -46,10 +48,22 @@ function parse(text) {
 }
 function io(error) { return messages[error?.code] ? error : failure('SAVE_IO'); }
 
+// Serialize writes and deletions even when the main process constructs a new
+// store for another window/request. Other processes still publish files atomically.
+async function mutate(key, action) {
+  const previous = mutations.get(key) ?? Promise.resolve();
+  const result = previous.then(action);
+  const tail = result.then(() => {}, () => {});
+  mutations.set(key, tail);
+  try { return await result; }
+  finally { if (mutations.get(key) === tail) mutations.delete(key); }
+}
+
 function createSaveStore(dir, safeStorage) {
   if (typeof dir !== 'string' || !path.isAbsolute(dir)) throw failure('SAVE_IO');
   const root = path.join(dir, 'saves');
   const slotPath = slot => path.join(root, `slot-${slot}.holdlab`);
+  const mutationKey = process.platform === 'win32' ? root.toLowerCase() : root;
   const asyncCrypto = typeof safeStorage?.isAsyncEncryptionAvailable === 'function' &&
     typeof safeStorage.encryptStringAsync === 'function' && typeof safeStorage.decryptStringAsync === 'function';
   function insecureBackend(){
@@ -126,9 +140,7 @@ function createSaveStore(dir, safeStorage) {
       return { data };
     } catch { return { broken:true }; }
   }
-  async function list(ownerUid) {
-    validateOwner(ownerUid);
-    await encryptionReady();
+  async function entries(ownerUid) {
     if (!(await ensureDir(false))) return slots.map(slot=>({ slot, empty:true }));
     return Promise.all(slots.map(async slot=>{
       const found=await inspect(slot,ownerUid);
@@ -136,6 +148,11 @@ function createSaveStore(dir, safeStorage) {
       if(found.empty)return {slot,empty:true};
       return {slot,empty:false,broken:true};
     }));
+  }
+  async function list(ownerUid) {
+    validateOwner(ownerUid);
+    await encryptionReady();
+    return entries(ownerUid);
   }
   async function read(slot, ownerUid) {
     validateSlot(slot);validateOwner(ownerUid);
@@ -145,7 +162,11 @@ function createSaveStore(dir, safeStorage) {
     if(found.data)return found.data;
     throw failure(found.empty?'SAVE_NOT_FOUND':found.foreign?'SAVE_OWNER':'SAVE_BROKEN');
   }
-  async function write(slot, data, { overwrite=false } = {}) {
+  async function write(slot, data, options) {
+    validateSlot(slot);
+    return mutate(mutationKey, () => writeUnlocked(slot, data, options));
+  }
+  async function writeUnlocked(slot, data, { overwrite=false } = {}) {
     validateSlot(slot);validateData(data);
     let plain;
     try { plain=JSON.stringify(data); } catch { throw failure('SAVE_BROKEN'); }
@@ -181,6 +202,31 @@ function createSaveStore(dir, safeStorage) {
     } catch(error){ throw io(error); }
     finally { if(staged)await fs.rm(temp,{force:true}).catch(()=>{}); }
   }
-  return { list,write,read };
+  async function remove(slot, ownerUid) {
+    validateSlot(slot);validateOwner(ownerUid);
+    return mutate(mutationKey, async () => {
+      await encryptionReady();
+      if (!(await ensureDir(false))) return slots.map(slot => ({slot,empty:true}));
+      const file = slotPath(slot);
+      try {
+        const initial = await fs.lstat(file);
+        // A regular unreadable checkpoint may be removed. A redirected slot
+        // or directory is never interpreted as a disposable checkpoint.
+        if (!initial.isFile() || initial.isSymbolicLink()) throw failure('SAVE_IO');
+        const found = await inspect(slot, ownerUid);
+        if (found.foreign) throw failure('SAVE_OWNER');
+        if (found.empty) return entries(ownerUid);
+        const current = await fs.lstat(file);
+        if (!current.isFile() || current.isSymbolicLink()) throw failure('SAVE_IO');
+        const same = ['dev','ino','size','mtimeMs','ctimeMs'].every(key => initial[key] === current[key]);
+        if (!same) throw failure('SAVE_CHANGED');
+        await fs.unlink(file);
+      } catch (error) {
+        if (error?.code !== 'ENOENT') throw io(error);
+      }
+      return entries(ownerUid);
+    });
+  }
+  return { list,write,read,remove };
 }
 module.exports={ createSaveStore };

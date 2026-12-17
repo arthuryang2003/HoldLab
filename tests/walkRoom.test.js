@@ -434,11 +434,12 @@ test('Only the 3D room host may change shared movement rules, saved across games
   const { room, info, join } = await openRoom(t, { walkEnabled: true });
   const host = await join('RULE-HOST', { hostKey: info.hostKey });
   const guest = await join('RULE-GUEST');
-  const rules = { punchCost: 12, batCost: 21, jumpCost: 5, pickupDelayMs: 2300 };
-  assert.deepEqual((await guest.state()).walkRules, { punchCost: 8, batCost: 16, jumpCost: 10, pickupDelayMs: 1500 });
+  const defaults = require('../src/shared/protocol').WALK_RULE_DEFAULTS;
+  const rules = { punchCost: 12, batCost: 21, jumpCost: 5, pickupDelayMs: 2300, maxStamina:75, sprintCostPerSec:32 };
+  assert.deepEqual((await guest.state()).walkRules, defaults);
   guest.send(CLIENT_MSG.SET_WALK_RULES, { rules });
   await guest.next(SERVER_MSG.ERROR, msg => msg.code === ERROR_CODES.NOT_HOST);
-  for (const invalid of [{ punchCost: 101 }, { jumpCost: -1 }, { pickupDelayMs: 1501 }, { batCost: 0.5 }]) {
+  for (const invalid of [{ punchCost: 101 }, { jumpCost: -1 }, { pickupDelayMs: 1501 }, { batCost: 0.5 }, { maxStamina: 49 }, { maxStamina: 301 }, { sprintCostPerSec: -1 }, { sprintCostPerSec: 61 }]) {
     host.send(CLIENT_MSG.SET_WALK_RULES, { rules: { ...rules, ...invalid } });
     await host.next(SERVER_MSG.ERROR, msg => msg.code === ERROR_CODES.BAD_MESSAGE);
   }
@@ -446,6 +447,12 @@ test('Only the 3D room host may change shared movement rules, saved across games
   for (const peer of [host, guest]) {
     assert.deepEqual((await peer.state(view => view.walkRules?.punchCost === 12)).walkRules, rules);
   }
+  const publicWalk = await guest.next(SERVER_MSG.WALK_STATE, m => m.maxStamina === 75);
+  assert.equal(publicWalk.players.find(p=>p.clientUid==='RULE-GUEST').stamina,75);
+  const {maxStamina,sprintCostPerSec,...oldClient} = rules;
+  host.send(CLIENT_MSG.SET_WALK_RULES, { rules: {...oldClient,punchCost:13} });
+  assert.deepEqual((await guest.state(view=>view.walkRules?.punchCost===13)).walkRules,{...rules,punchCost:13});
+  host.send(CLIENT_MSG.SET_WALK_RULES, { rules });
   host.send(CLIENT_MSG.CONFIGURE_GAME, { config: { mode: 'sng', bigBlind: 20, startingStack: 200 } });
   assert.deepEqual((await guest.state(view => !!view.sng)).walkRules, rules);
   const restored = await openRoom(t, { snapshot: room.exportSnapshot() });

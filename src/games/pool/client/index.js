@@ -8,7 +8,7 @@ const clamp=T.MathUtils.clamp;
 const rules={width,depth,radius};
 const ballColor=id=>colors[id>8?id-8:id];
 const groupName=g=>g==='solid'?'全色':g==='stripe'?'花色':'待分组';
-const recoveryMs=380, walkFov=60, aimFov=44, cueScreenRight=.27;
+const recoveryMs=380, victoryMs=5500, walkFov=60, aimFov=44, cueScreenRight=.27;
 
 // These points define a vertical plane through the exact cue ray. Put the
 // camera immediately behind and above the butt, then shift the lens—not the
@@ -34,17 +34,20 @@ export function mount(send,{stage=document.getElementById('pool-stage'),mouseSen
   };
   const wrap=el('div','pool-play'),hud=el('div','pool-hud'),members=el('div','pool-members');
   const modes=el('small','pool-mode'),status=el('strong','pool-status'),note=el('div','pool-note');
+  const victory=el('div','pool-victory'),victoryKind=el('small',''),victoryTitle=el('strong','');
+  victory.hidden=true;victory.setAttribute('role','status');victory.append(victoryKind,victoryTitle);
   const lower=el('div','pool-lower'),strip=el('div','pool-input-strip'),help=el('p','pool-help');help.hidden=true;
   const rack=el('div','pool-rack');rack.setAttribute('aria-label','台面剩余球');
   const charge=el('div','pool-power');charge.setAttribute('role','meter');charge.setAttribute('aria-label','出杆力度');
   charge.setAttribute('aria-valuemin','0');charge.setAttribute('aria-valuemax','100');charge.setAttribute('aria-valuenow','0');
   const fill=el('i',''),powerText=el('span','','0%');charge.append(fill,powerText);
   const flags=stage.dataset;flags.renderer='club';flags.aiming='false';flags.charging='false';flags.reach='idle';flags.canAim='false';
-  hud.append(modes,members,status,note);strip.append(charge,help);lower.append(rack,strip);wrap.append(hud,lower);stage.append(wrap);
+  hud.append(modes,members,status,note);strip.append(charge,help);lower.append(rack,strip);wrap.append(hud,lower,victory);stage.append(wrap);
 
   let s=null,worldFrame=null,stand=null,stamp=0,blocked=false,closed=false,attached=null;
   let left=false,chargeAt=null,token=null,pending=null,stroke=null,rig=null,lastRig=null,offset={turn:0,tilt:0};
   let cameraBlend=0,hudKey='',lastImpact=-Infinity,previousPower=-1;
+  let victoryTimer=null,lastResult=null;
   let controlledCamera=null,lastFov=null,lastTilt=0,lastPull=0,baseFilmOffset=0,lastFilmOffset=null;
   let projectedCue=null,controlledActor=null;
   const aim=createAimAdjuster(AIM_ARC);
@@ -217,6 +220,28 @@ export function mount(send,{stage=document.getElementById('pool-stage'),mouseSen
     return null;
   }
 
+  const winnerName=state=>state.winner==null?null:state.seats[state.winner]?.name||
+    (state.config.mode==='duel'?'玩家 '+(state.winner+1):'你');
+  function hideVictory(){
+    if(victoryTimer!=null)clearTimeout(victoryTimer);
+    victoryTimer=null;
+    if(!victory.hidden)victory.hidden=true;
+  }
+  function updateVictory(next,newRound){
+    if(newRound||next.phase!=='finished')hideVictory();
+    if(next.phase!=='finished'||next.moving||(next.winner!==0&&next.winner!==1))return;
+    const result=JSON.stringify([next.floorId,next.config.mode,next.roundId]);
+    if(result===lastResult)return;
+    lastResult=result;
+    // Joining/reloading a finished table only restores its result. In a local
+    // duel both players share this window; otherwise celebrate only its winner.
+    if(newRound||s?.phase!=='playing'||(!next.localDuel&&next.winner!==next.selfSeat))return;
+    const duel=next.config.mode==='duel';
+    victoryKind.textContent=duel?'黑八对战 · 胜利':'单人练习 · 清台成功';
+    victoryTitle.textContent=`恭喜 ${winnerName(next)} ${duel?'获得胜利':'成功清台'}！`;
+    victory.hidden=false;
+    victoryTimer=setTimeout(hideVictory,victoryMs);
+  }
   function hudUpdate(){
     const pockets=s.balls.filter(ball=>ball.id&&ball.pocketed).map(ball=>ball.id);
     const key=JSON.stringify([s.phase,s.paused,s.turn,s.moving,s.canShoot,s.canStart,s.notice,s.potted,s.foul,s.winner,s.groups,s.localDuel,s.config.mode,s.seats,pockets]);
@@ -229,7 +254,7 @@ export function mount(send,{stage=document.getElementById('pool-stage'),mouseSen
       panel.append(el('span','',slot?.uid?slot.name:s.localDuel?'玩家 '+(i+1):'等候取杆'),
         el('small','',dual?groupName(s.groups?.[i]):'进球 '+pockets.length));return panel;
     }));
-    const winner=s.winner!=null?(s.seats[s.winner]?.name||(dual?'玩家 '+(s.winner+1):'你')):null;
+    const winner=winnerName(s);
     status.textContent=s.paused?'已暂停':s.phase==='finished'?(winner?winner+(dual?' 获胜':'已清台'):'本局结束'):
       s.moving?'球在滚动':playing?(s.canShoot?(s.localDuel?'当前玩家出杆':'轮到你出杆'):'等待对方出杆'):
       s.canStart?'到终端开球':'等待取杆';
@@ -261,7 +286,8 @@ export function mount(send,{stage=document.getElementById('pool-stage'),mouseSen
         else if(strike)window.HoldLabAudio?.playPool?.('cue',.42+.58*(next.shot?.power??.5));
         else if(impact&&now-lastImpact>65){window.HoldLabAudio?.playPool?.('clack');lastImpact=now;}
       }
-      const newRound=s?.roundId!==next.roundId||s?.config.mode!==next.config.mode;
+      const newRound=!s||s.floorId!==next.floorId||s.roundId!==next.roundId||s.config.mode!==next.config.mode;
+      updateVictory(next,newRound);
       const changed=newRound||s?.phase!==next.phase||s?.paused!==next.paused||s?.revision!==next.revision;
       if(changed)pending=null;
       if(newRound||next.paused)stroke=null;
@@ -275,7 +301,7 @@ export function mount(send,{stage=document.getElementById('pool-stage'),mouseSen
     get movementYaw(){return left&&rig?Math.atan2(rig.dx,rig.dz):null;},
     close(){
       if(closed)return;
-      closed=true;cancel();releaseCamera();worldGuide.removeFromParent();
+      closed=true;hideVictory();cancel();releaseCamera();worldGuide.removeFromParent();
       for(const object of worldGuide.children){object.geometry.dispose();object.material.dispose();}
       for(const key of ['renderer','aiming','charging','reach','target','poolRevision','cameraFov','canAim'])delete flags[key];
       wrap.remove();

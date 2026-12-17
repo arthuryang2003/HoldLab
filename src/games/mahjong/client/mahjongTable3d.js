@@ -89,6 +89,8 @@ export function createMahjongTable(){
   const lightPuck=geom(form(TILE_WIDTH-.012,TILE_DEPTH-.012,.018,.059,.006));
   const backing=geom(form(TILE_WIDTH-.008,TILE_DEPTH-.008,.017,.026,.004));
   const faceGeom=geom(new T.PlaneGeometry(TILE_WIDTH-.014,TILE_DEPTH-.016));
+  const faceInk=geom(new T.PlaneGeometry(TILE_WIDTH*.94,TILE_DEPTH*.89));
+  const tileIvory=mat(0xfff8eb,.26);
   const tileMats=new Map(),publicTiles=[],reveals=[],stickModels=[];
   const timeline=makeMahjongTimeline(),doraGlow=makeDoraGlow(T);
   materials.add(doraGlow.material);
@@ -111,11 +113,18 @@ export function createMahjongTable(){
     if(side)o.rotation.y=Math.PI/2;
     if(standing)o.rotation.x=1.06;
     else if(!p){o.rotation.x=Math.PI;o.position.y+=.09*scale;}
-    use(o,backing,back);use(o,lightPuck,standing?back:ivory,0,.029,0);
+    use(o,backing,back);use(o,lightPuck,standing?back:tileIvory,0,.029,0);
     if(p){
       const key=game==='shanghai'?`shanghai:${p}`:p;
-      if(!tileMats.has(key)){const tex=new T.CanvasTexture(tileArt(p,game));tex.colorSpace=T.SRGBColorSpace;textures.add(tex);const m=new T.MeshBasicMaterial({map:tex,transparent:true});materials.add(m);tileMats.set(key,m);}
-      const face=use(o,faceGeom,tileMats.get(key),0,.100,0);face.rotation.x=-Math.PI/2;
+      if(!tileMats.has(key)){
+        const tex=new T.CanvasTexture(tileArt(p,game,{supersample:true}));
+        tex.colorSpace=T.SRGBColorSpace;tex.anisotropy=8;textures.add(tex);
+        // Face ink is independent of room lights; mipmaps plus anisotropy keep
+        // distant glyphs readable at a shallow angle without rotating a seat.
+        const m=new T.MeshBasicMaterial({map:tex,transparent:true,depthWrite:false,toneMapped:false});
+        materials.add(m);tileMats.set(key,m);
+      }
+      const face=use(o,faceInk,tileMats.get(key),0,.100,TILE_DEPTH*.015);face.rotation.x=-Math.PI/2;
       publicTiles.push({rank:rank(p),root:o});
       if(dora){
         const glow=new T.Mesh(faceGeom,doraGlow.material);glow.position.y=.103;glow.rotation.x=-Math.PI/2;

@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "id": "sealed-court",
+  "title": "封庭夜",
+  "description": "午夜封庭，刃手藏在证人之中。辨迹官要在第二夜来临前找出可疑的阵营。",
+  "seats": 5,
+  "roles": [
+    "blade",
+    "shrouder",
+    "sounder",
+    "keeper",
+    "watcher"
+  ],
+  "phaseSeconds": {
+    "night": 20,
+    "discussion": 60,
+    "vote": 20
+  }
+}

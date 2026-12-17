@@ -22,8 +22,6 @@ const POOL_CUE_SLOTS = [0, 1].map(slot => ({ x: POOL_CUE_RACK.x + (slot * 2 - 1)
 const CHAIR_CLEARANCE = 1.24;
 const SPEED = 0.22;
 const SPRINT_SPEED = 0.36;
-const MAX_STAMINA = 100;
-const SPRINT_COST = 1;
 const SPRINT_RESTART_STAMINA = 15;
 const STAMINA_RECOVERY_DELAY = 700;
 const STAMINA_RECOVERY_PER_STEP = 1;
@@ -106,6 +104,12 @@ class WalkRoom {
     ));
   }
 
+  get maxStamina() { return this.room.walkRules?.maxStamina ?? WALK_RULE_DEFAULTS.maxStamina; }
+
+  seatTargets() {
+    return this.room.occupiedWalkSeats?.() ?? [...this.room.players].flatMap(([index, p]) => p?.leftTable ? [] : [index]);
+  }
+
   movementBlocked(p, point) {
     if (this.blocked(point, p.y)) return true;
     for (const other of this.actors.values()) {
@@ -153,7 +157,7 @@ class WalkRoom {
         avatar: AVATARS.find(a => a.id === user.avatar)?.id || AVATARS[0].id,
         x: seat.x, y: 0, z: seat.z, yaw: Math.PI, aimYaw: null,
         hp: 100, punch: 0, hit: 0, hitDuration: 0, hitYaw: 0, hitId: 0, cooldown: 0,
-        stamina: MAX_STAMINA, recoverAfter: 0, sprintExhausted: false, running: false,
+        stamina: this.maxStamina, recoverAfter: 0, sprintExhausted: false, running: false,
         dx: 0, dz: 0, expires: 0, sprint: false, attack: false, jump: false, pickup: false,
         bat: false, hand: 'right', airborne: false, vy: 0, knockX: 0, knockZ: 0
       };
@@ -393,7 +397,7 @@ class WalkRoom {
     }
     let seatIndex = null;
     if (p.y <= 1.8) {
-      for (const i of [-1, ...this.room.players.keys()]) {
+      for (const i of [-1, ...this.seatTargets()]) {
         const seat = i === -1 ? this.dealerFurniture : this.seats[i];
         if (!seat) continue;
         const d = distance(p, seat);
@@ -450,7 +454,7 @@ class WalkRoom {
 
   spendStamina(p, amount) {
     if (!amount) return;
-    p.stamina -= amount;
+    p.stamina = Math.max(0, p.stamina - amount);
     p.recoverAfter = STAMINA_RECOVERY_DELAY;
     if (!p.stamina && p.sprint) p.sprintExhausted = true;
   }
@@ -502,13 +506,15 @@ class WalkRoom {
   }
 
   step(now = Date.now()) {
-    const { jumpCost } = this.room.walkRules ?? WALK_RULE_DEFAULTS;
+    const { jumpCost, sprintCostPerSec = WALK_RULE_DEFAULTS.sprintCostPerSec } = this.room.walkRules ?? WALK_RULE_DEFAULTS;
+    const maxStamina = this.maxStamina, sprintCost = sprintCostPerSec * STEP / 1000;
     let dirty = this.pickupBlockedUntil.size > 0;
     for (const [uid, until] of this.pickupBlockedUntil) {
       if (until <= now) this.pickupBlockedUntil.delete(uid);
     }
+    const occupiedSeats = this.seatHits.size ? new Set(this.seatTargets()) : null;
     for (const [seatIndex, hit] of this.seatHits) {
-      if (hit <= STEP || (seatIndex !== -1 && !this.room.players.has(seatIndex))) this.seatHits.delete(seatIndex);
+      if (hit <= STEP || (seatIndex !== -1 && !occupiedSeats.has(seatIndex))) this.seatHits.delete(seatIndex);
       else this.seatHits.set(seatIndex, hit - STEP);
       dirty = true;
     }
@@ -519,9 +525,10 @@ class WalkRoom {
     }
     for (const p of this.actors.values()) {
       const wasRunning = p.running;
+      if (p.stamina > maxStamina) { p.stamina = maxStamina; dirty = true; }
       p.running = false;
       p.recoverAfter = Math.max(0, p.recoverAfter - STEP);
-      if (!p.sprint && p.sprintExhausted) {
+      if ((!p.sprint || sprintCost === 0) && p.sprintExhausted) {
         p.sprintExhausted = false;
         dirty = true;
       }
@@ -559,13 +566,13 @@ class WalkRoom {
         // Movement held before the hit must not reverse the launch. Looking and
         // attacking stay live, and movement resumes on the first grounded step.
         if ((p.dx || p.dz) && !p.knockX && !p.knockZ) {
-          const canSprint = p.sprint && !p.sprintExhausted &&
-            p.stamina >= (wasRunning ? SPRINT_COST : SPRINT_RESTART_STAMINA);
+          const canSprint = p.sprint && (sprintCost === 0 || !p.sprintExhausted &&
+            (wasRunning ? p.stamina > 0 : p.stamina >= SPRINT_RESTART_STAMINA));
           const speed = canSprint ? SPRINT_SPEED : SPEED;
           const { x, z } = p;
           this.move(p, p.dx * speed, p.dz * speed);
           p.running = canSprint && Math.hypot(p.x - x, p.z - z) > 1e-6;
-          if (p.running) this.spendStamina(p, SPRINT_COST);
+          if (p.running) this.spendStamina(p, sprintCost);
           if (p.aimYaw === null) p.yaw = Math.atan2(p.dx, p.dz);
           dirty = true;
         }
@@ -588,8 +595,8 @@ class WalkRoom {
         }
       }
       p.attack = false;
-      if (!p.recoverAfter && p.stamina < MAX_STAMINA) {
-        p.stamina = Math.min(MAX_STAMINA, p.stamina + STAMINA_RECOVERY_PER_STEP);
+      if (!p.recoverAfter && p.stamina < maxStamina) {
+        p.stamina = Math.min(maxStamina, p.stamina + STAMINA_RECOVERY_PER_STEP);
         dirty = true;
       }
     }
@@ -597,6 +604,8 @@ class WalkRoom {
   }
 
   send(swings, now = Date.now()) {
+    const maxStamina = this.maxStamina;
+    for (const p of this.actors.values()) p.stamina = Math.min(maxStamina, p.stamina);
     const players = Array.from(this.actors.values(), p => ({
       clientUid: p.clientUid, nickname: p.nickname, avatar: p.avatar,
       x: p.x, y: p.y, z: p.z, yaw: p.yaw, hp: p.hp, punch: p.punch, hit: p.hit, stun: 0,
@@ -616,7 +625,7 @@ class WalkRoom {
       if (ws.bufferedAmount > 65536 || this.room.social?.isUpstairs?.(ws) || this.actors.has(ws)) continue;
       sockets.delete(ws);
       const { lifts } = this.room.social?.projection?.(this.floor, ws, null) ?? {};
-      this.room._send(ws, { type: SERVER_MSG.WALK_STATE, floor: this.floor, players, lifts });
+      this.room._send(ws, { type: SERVER_MSG.WALK_STATE, floor: this.floor, players, lifts, seatHits, maxStamina });
     }
     for (const ws of sockets) {
       if (ws.bufferedAmount > 65536 || this.room.social?.isUpstairs?.(ws)) continue;
@@ -629,7 +638,7 @@ class WalkRoom {
         else nearSeat = null;
       }
       this.room._send(ws, {
-        type: SERVER_MSG.WALK_STATE, floor: this.floor, players, bats, seatHits,
+        type: SERVER_MSG.WALK_STATE, floor: this.floor, players, bats, seatHits, maxStamina,
         swings: swings?.length ? swings : undefined,
         ...this.room.social?.projection?.(this.floor, ws, p),
         nearSeat, nearPeekSeat, nearBat: Boolean(p && this.canPickUp(p, now)),

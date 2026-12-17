@@ -638,3 +638,36 @@ test('A punch aimed beside the target misses while a bat can sweep that lane', t
   walk.step();
   assert.equal(frames.get(a).swings[0].hit, true);
 });
+
+
+test('stamina capacity and fractional sprint rates apply per simulation step, including a free sprint', t => {
+  const { walk, room, a, p, q, frames } = setup(t);
+  q.x=-8;
+  room.walkRules={...WALK_RULE_DEFAULTS,maxStamina:50,sprintCostPerSec:33};
+  walk.send();
+  assert.equal(p.stamina,50);assert.equal(frames.get(a).maxStamina,50);
+  walk.input(a,{dx:1,dz:0,sprint:true});
+  for(let i=0;i<4;i++)walk.step();
+  assert.ok(Math.abs(p.stamina-(50-4*1.65))<1e-10);
+  Object.assign(p,{x:12,z:8.4});
+  walk.step();assert.ok(Math.abs(p.stamina-43.4)<1e-10);assert.equal(p.running,false);
+  room.walkRules={...room.walkRules,sprintCostPerSec:0};
+  Object.assign(p,{x:0,stamina:0,sprintExhausted:true});
+  walk.input(a,{dx:1,dz:0,sprint:true});walk.step();
+  assert.equal(p.running,true);assert.equal(p.stamina,0);
+  room.walkRules={...room.walkRules,maxStamina:160};
+  const fresh={};room.spectators.set(fresh,{walk:true,clientUid:'fresh'});walk.sync();
+  assert.equal(frames.get(fresh).maxStamina,160);assert.equal(walk.actors.get(fresh).stamina,160);
+});
+
+
+test('a carried cue uses the room bat cost without requiring a bat rack', t => {
+  const { walk, room, frames, a, q, p }=setup(t);
+  room.hasPoolCue=uid=>uid===p.clientUid;
+  room.walkRules={...WALK_RULE_DEFAULTS,maxStamina:135,batCost:37,punchCost:9};
+  walk.reconfigureSeats(2,false,true);
+  Object.assign(p,{x:0,z:8.4,stamina:135});Object.assign(q,{x:2,z:8.4});
+  walk.input(a,{dx:0,dz:0,yaw:Math.PI/2,attack:true});walk.step();
+  assert.equal(p.stamina,98);assert.equal(p.bat,false);
+  assert.deepEqual(frames.get(a).swings,[{clientUid:p.clientUid,bat:true,cue:true,hit:true}]);
+});

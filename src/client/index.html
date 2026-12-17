@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src ws: wss:; style-src 'self' 'unsafe-inline'; script-src 'self'">
-  <title>HoldLab v0.56.0</title>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src ws: wss:; frame-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <title>HoldLab v0.57.9</title>
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="gameSettings.css">
   <link rel="stylesheet" href="../games/mahjong/client/mahjong.css">
@@ -12,6 +12,12 @@
   <link rel="stylesheet" href="../games/mahjong/client/ceremony.css">
   <link rel="stylesheet" href="../games/mahjong/client/yaku.css">
   <link rel="stylesheet" href="../games/pool/client/pool.css">
+  <link rel="stylesheet" href="../games/fogbell/client/fogbell.css">
+  <link rel="stylesheet" href="../games/fogbell/client/editor.css">
+  <link rel="stylesheet" href="../games/fogbell/client/library.css">
+  <link rel="stylesheet" href="../games/fogbell/client/knowledge.css">
+  <link rel="stylesheet" href="../games/fogbell/client/narrationDialog.css">
+  <link rel="stylesheet" href="../games/fogbell/client/brewing.css">
   <link rel="stylesheet" href="../games/club.css">
   <link rel="stylesheet" href="clubUI.css">
 </head>
@@ -26,7 +32,7 @@
       <div class="lobby-identity">
         <span id="lobby-client-uid" title="系统自动分配，用于断线恢复进度；昵称可随时自由修改" aria-describedby="lobby-client-uid-hint">玩家 ID：—</span>
         <span id="lobby-client-uid-hint" hidden>系统自动分配，用于断线恢复进度；昵称可随时自由修改</span>
-        <span id="app-version-pill">v0.56.0</span>
+        <span id="app-version-pill">v0.57.9</span>
         <button type="button" class="btn small ghost" data-game-settings aria-haspopup="dialog">游戏设置</button>
         <button type="button" class="btn small ghost" id="lobby-saves" data-open-lobby-saves aria-haspopup="dialog">房间存档</button>
         <button type="button" class="btn small ghost" id="btn-check-update" aria-haspopup="dialog" aria-controls="update-modal">检查更新</button>
@@ -225,6 +231,7 @@
         <button type="button" class="btn small ghost" id="btn-hand-ranks" aria-haspopup="dialog" aria-controls="hand-ranks-modal">牌力说明</button>
         <button type="button" class="btn small ghost" id="btn-toggle-sidebar" title="展开/收起行动记录">牌局面板</button>
         <button type="button" class="btn small champagne" id="btn-return-seat" hidden>回到原座</button>
+        <button type="button" class="btn small ghost" id="btn-fog-stand" hidden>离座</button>
         <button type="button" class="btn small ghost" id="btn-stand-up" aria-haspopup="dialog" hidden>离座</button>
         <button type="button" class="btn small ghost" id="btn-leave">返回大厅</button>
         <div id="walk-controls" class="walk-controls" hidden>
@@ -671,6 +678,7 @@
       </div>
     </footer>
   </section>
+  <section id="fogbell-floor" aria-label="血染钟楼" hidden></section>
   <div id="speaking-hud" class="speaking-hud" aria-label="正在讲话" aria-live="polite" hidden></div>
   <div id="toast" class="toast" hidden></div>
 
@@ -678,6 +686,19 @@
   <script src="../games/mahjong/manifest.js"></script>
   <script src="../games/shanghai/manifest.js"></script>
   <script src="../games/pool/manifest.js"></script>
+  <script src="../games/fogbell/manifest.js"></script>
+  <script src="../games/fogbell/scripts.js"></script>
+  <script src="../games/fogbell/reference.js"></script>
+  <script src="../games/fogbell/wiki.js"></script>
+  <script src="../games/fogbell/knowledgeData.js"></script>
+  <script src="../games/fogbell/brewing.js"></script>
+  <script src="../games/fogbell/client/brewing.js"></script>
+  <script src="../games/fogbell/narration.js"></script>
+  <script src="../games/fogbell/client/narrationDialog.js"></script>
+  <script src="../games/fogbell/client/knowledge.js"></script>
+  <script src="../games/fogbell/client/library.js"></script>
+  <script src="../games/fogbell/client/editor.js"></script>
+  <script src="../games/fogbell/client/index.js"></script>
   <script src="../games/registry.js"></script>
   <script src="../shared/protocol.js"></script>
   <script src="../games/poker/client/logic.js"></script>

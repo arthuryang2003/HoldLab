@@ -8,12 +8,14 @@ export function fitClubMahjongCamera(camera, width, height, selfSeat = 0) {
   const aspect = Math.max(1, width) / Math.max(1, height);
   const yaw = (Number.isInteger(selfSeat) && selfSeat >= 0 && selfSeat < 4 ? selfSeat : 0) * Math.PI / 2;
   const sin = Math.sin(yaw), cos = Math.cos(yaw);
-  // Lower and closer than the standing overview. A slightly shallower pitch
-  // on wide screens protects the opposite nameplate without cropping the rail.
-  const eyeY = 5.55, eyeZ = 6.30, targetY = 1.10;
+  // Frame the full .90-scale avatars without letting the near ears reach
+  // the wall tiles or pushing the opposite nickname into the toolbar.
+  const eyeY = 5.44, eyeZ = 6.15, targetY = 1.10;
   const wide = Math.max(0, Math.min(2.2, aspect) - 1.46);
-  const tableWidthShare = Math.max(.755, .835 - .21 * wide);
-  const pitchTangent = .77 - .14 * wide;
+  // Short ultrawide windows need a small extra margin for the room toolbar.
+  const shortWide=Math.min(1,Math.max(0,(680-height)/80))*Math.min(1,Math.max(0,(aspect-1.55)/.25));
+  const tableWidthShare = Math.max(.755, .835 - .255 * wide)-.030*shortWide;
+  const pitchTangent = .713 - .086 * wide-.005*shortWide;
   const targetZ = eyeZ - (eyeY - targetY) / pitchTangent;
   camera.up.set(0,1,0);
   camera.position.set(eyeZ*sin,eyeY,eyeZ*cos);

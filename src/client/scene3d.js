@@ -4,7 +4,8 @@ import { fitClubMahjongCamera } from '../games/mahjong/client/clubCamera.js';
 import { createCueRig } from '../games/pool/client/shooter.js';
 import * as THREE from './vendor/three.module.js';
 import './audio.js';
-import { createRoomArt, createBaseballBat, limitWalkCameraBoom } from './roomArt.js';
+import { createRoomArt, createBaseballBat, liftFrameVisual, limitWalkCameraBoom } from './roomArt.js';
+import { FOG_SEAT_COUNT, bindFogSeatPointer, createFogbellSeats, paintFogBellFelt } from './fogbellScene.js';
 
 /**
  * HoldLab v0.6 — 3D Table, Animal Avatars, Anime Dealers & Animation Engine
@@ -1987,7 +1988,56 @@ export function placeClubNameplate(anchor,size,bounds,obstacles=[]) {
   return null;
 }
 
+const headProject=new THREE.Vector3(), headToCamera=new THREE.Matrix4();
+export function projectClubHead(headMeshes,camera,width,height){
+  let left=Infinity, right=-Infinity, top=Infinity, bottom=-Infinity;
+  for(const mesh of headMeshes){
+    const geometry=mesh.geometry;
+    if(!geometry.boundingBox)geometry.computeBoundingBox();
+    const {min,max}=geometry.boundingBox;
+    mesh.updateWorldMatrix(true,false);
+    headToCamera.multiplyMatrices(camera.matrixWorldInverse,mesh.matrixWorld);
+    let visible=false, meshLeft=Infinity, meshRight=-Infinity, meshTop=Infinity, meshBottom=-Infinity;
+    for(const x of [min.x,max.x])for(const y of [min.y,max.y])for(const z of [min.z,max.z]){
+      headProject.set(x,y,z).applyMatrix4(headToCamera);
+      visible ||= headProject.z<=-camera.near;
+      // A box crossing the near plane can extend past the canvas.
+      headProject.z=Math.min(headProject.z,-camera.near);
+      headProject.applyMatrix4(camera.projectionMatrix);
+      const u=(headProject.x+1)*width/2,v=(1-headProject.y)*height/2;
+      meshLeft=Math.min(meshLeft,u);meshRight=Math.max(meshRight,u);
+      meshTop=Math.min(meshTop,v);meshBottom=Math.max(meshBottom,v);
+    }
+    if(!visible)continue;
+    left=Math.min(left,meshLeft);right=Math.max(right,meshRight);
+    top=Math.min(top,meshTop);bottom=Math.max(bottom,meshBottom);
+  }
+  if(left>=width||right<=0||top>=height||bottom<=0)return null;
+  return {x:left,y:top,width:right-left,height:bottom-top};
+}
+
+export function placeClubLiftNameplate(anchor,size,bounds,obstacles,head){
+  if(!head)return placeClubNameplate(anchor,size,bounds,obstacles);
+  const gap=6;
+  const above={...bounds,bottom:Math.min(bounds.bottom,head.y-gap)};
+  const target={x:head.x+head.width/2,y:above.bottom-size.height/2};
+  const place=(region,point)=>{
+    const rect=placeClubNameplate(point,size,region,obstacles);
+    return rect&&rect.height>=size.height*.7?rect:null;
+  };
+  const over=place(above,target);
+  if(over)return over;
+  const left=place({...bounds,right:Math.min(bounds.right,head.x-gap)},target);
+  const right=place({...bounds,left:Math.max(bounds.left,head.x+head.width+gap)},target);
+  if(!left||!right)return left??right;
+  return left.width>=right.width?left:right;
+}
+
 const keyProject=new THREE.Vector3(), keyBounds=new THREE.Box3();
+export function ownClubNameSize(width,height,aspect){
+  const size=Math.min(THREE.MathUtils.clamp(height*.058,38,54),width*.54/aspect);
+  return {width:size*aspect,height:size};
+}
 export function clubNameOpacity(rect,keys=[]){
   if(!rect)return 0;
   return keys.some(k=>rect.x<k.x+k.width&&rect.x+rect.width>k.x&&rect.y<k.y+k.height&&rect.y+rect.height>k.y) ? .28 : 1;
@@ -2218,6 +2268,7 @@ function createDealerShoe(root, gold, vest) {
   const topCard = box(shoe, makeMat(0x67283e, 0.58), 0, 0.316, -0.108, 0.49, 0.009, 0.34);
   topCard.rotation.x = -0.36;
   box(shoe, gold, 0, 0.056, 0.345, 0.59, 0.018, 0.017);
+  return shoe;
 }
 
 function createAnimeDealer(type, faceTextures) {
@@ -2363,7 +2414,7 @@ function createAnimeDealer(type, faceTextures) {
   };
   const leftArm = makeArm(-1);
   const rightArm = makeArm(1);
-  createDealerShoe(root, gold, vest);
+  const shoe = createDealerShoe(root, gold, vest);
 
   const headGroup = new THREE.Group();
   headGroup.position.set(0, 2.586, 0.034);
@@ -2517,7 +2568,7 @@ function createAnimeDealer(type, faceTextures) {
   }
 
   return {
-    root, bodyGroup, headGroup, leftArm, rightArm, swayParts, faceMaterial, faceTextures,
+    root, shoe, bodyGroup, headGroup, leftArm, rightArm, swayParts, faceMaterial, faceTextures,
     rightWrist: rightArm.getObjectByName('wrist')
   };
 }
@@ -2553,6 +2604,19 @@ function seatAngleToPos(angle) {
     0,
     Math.sin(angle) * (TABLE_OUTER_RZ + CHAIR_CLEARANCE)
   );
+}
+
+// Keep the oval fixed and rotate the occupied slots, including the dealer.
+// Both seated games use the same room bearing and keep logical seat IDs intact.
+export function ovalSeatLayout(angles,viewerSeat){
+  if(!Number.isInteger(viewerSeat)||viewerSeat<0||viewerSeat>=angles.length)
+    return {seats:angles,dealer:DEALER_ANGLE,roomYaw:0};
+  const order=angle=>(angle+1.5*Math.PI)%TAU;
+  const slots=[...angles,DEALER_ANGLE].sort((a,b)=>order(a)-order(b));
+  const first=slots.indexOf(angles[viewerSeat]);
+  const destination=angle=>slots[(slots.indexOf(angle)+slots.length-first)%slots.length];
+  const original=seatAngleToPos(angles[viewerSeat]);
+  return {seats:angles.map(destination),dealer:destination(DEALER_ANGLE),roomYaw:-Math.atan2(original.x,original.z)};
 }
 
 function fitCamera(camera, aspect, classic = false) {
@@ -2725,6 +2789,7 @@ function createSceneController() {
   const mahjongCameraTarget=new THREE.PerspectiveCamera();
   const cameraFrom=new THREE.Vector3(), quaternionFrom=new THREE.Quaternion();
   let clubView=null, clubSeated=false, clubSelfSeat=-1, clubSelfUid=null, nearReturnSeat=null, renderedRevision=null;
+  let fogActors=null,fogSelfSeat=-1,fogSeatPrompt=null,clearFogPointer=null;
   let poolAiming=false, cameraTransition=0, poolController=null, poolReturn=false, localNameLabel=null, ownNameRect=null, mahjongSeatPrompt=null;
   let speakingUids=new Set();
   let tableRug = null;
@@ -4207,8 +4272,8 @@ function createSceneController() {
       const dx = Math.sin(yaw), dz = Math.cos(yaw);
       const L=globalThis.HoldLabProtocol?.CLUB_LAYOUT;
       const lift=clubWalk?.nearLift, center=L?.lifts[lift];
-      const inside=Number.isFinite(center)&&focus.z>L.doorZ+.10;
-      const through=Number.isFinite(center)&&clubWalk?.lifts[lift]?.phase==='open';
+      const inside=Number.isFinite(center)&&liftFrameVisual(clubWalk?.lifts?.[lift],clubFloorNumber).here&&focus.z>L.doorZ+.10;
+      const through=Number.isFinite(center)&&liftFrameVisual(clubWalk?.lifts?.[lift],clubFloorNumber).open;
       const inVolume=(x,z)=>{
         if(z<L.doorZ-.24)return z>-11.7&&Math.abs(x)<12.72;
         if(Math.abs(z-L.doorZ)<.50)return through&&Math.abs(x-center)<L.doorHalf-.20;
@@ -4234,7 +4299,8 @@ function createSceneController() {
       camera.updateMatrixWorld();
     } else if (followWalkCamera) {
       followWalkCamera = false;
-      if(!clubSeated)fitCamera(camera, camera.aspect, classicView);
+      if(fogSelfSeat>=0)fitNarratorCamera();
+      else if(!clubSeated)fitCamera(camera, camera.aspect, classicView);
       camera.updateMatrixWorld();
     }
     if(clubSeated){
@@ -4267,7 +4333,11 @@ function createSceneController() {
       return t > 0 && t < 1.15 && pos.y + height > THREE.MathUtils.lerp(focus.y, camera.position.y, t) &&
         Math.hypot(x - t * dx, z - t * dz) < radius;
     }
-    if (dealerObj) dealerObj.root.visible = clubGame==='poker' && !clubTable && !obscuresSelf(dealerObj.root.position, 1.05, 3.4);
+    if (dealerObj) {
+      const narrator=clubGame==='fogbell';
+      dealerObj.shoe.visible=!narrator;
+      dealerObj.root.visible=(narrator||clubGame==='poker'&&!clubTable)&&!obscuresSelf(dealerObj.root.position,1.05,3.4);
+    }
     for (const [id, chair] of seatChairs) {
       chair.visible = clubGame === 'poker' && !obscuresSelf(chair.position, 0.95, seatRecords.has(id) ? 2.65 : 1.7);
     }
@@ -4277,6 +4347,7 @@ function createSceneController() {
       rec.label.sprite.visible = !rec.isSelf && rec.root.visible && Boolean(rec.label.text);
       rec.cueRig?.frame(rec.isSelf ? poolPose||null : null,dt,now,rec.cueMotion);
     }
+    clubAnimals?.animateHits(seatHitEnds,now);
     for (const actor of clubAnimals?.visibleActors() ?? []) {
       actor.label.sprite.visible = Boolean(actor.label.text) && !obscuresSelf(actor.root.position, .8, 2.5) && actor!==clubAnimals.get(clubSelfSeat);
     }
@@ -4286,6 +4357,7 @@ function createSceneController() {
       roomArt.update(roomCamera, availableBats, followWalkCamera, clubFloor, clubWalk?.lifts, clubWalk?.insideLift, clubGame,
         { ...liftControls, floorNumber: clubFloorNumber }, { slots: clubWalk?.poolCues, near: clubWalk?.nearPoolCue, returning:poolReturn });
       updateMahjongSeatPrompt(focus);
+      updateFogSeatPrompt(focus);
     }
 
     for (const [seat, label] of vacancyLabels) {
@@ -4300,8 +4372,11 @@ function createSceneController() {
   }
 
   const labelWorld = new THREE.Vector3(), labelSize = new THREE.Vector3();
-  function selfModel(){return clubSeated?clubAnimals?.get(clubSelfSeat):walkingView?activeWalker:null;}
-  function selfNickname(){return clubSeated?clubView?.seats?.[clubSelfSeat]?.name:(selfModel()?.walkPose?.nickname??'');}
+  function selfModel(){
+    if(clubGame==='fogbell'&&fogSelfSeat>=0)return fogActors?.records.get(fogSelfSeat);
+    return clubSeated?clubAnimals?.get(clubSelfSeat):walkingView?activeWalker:null;
+  }
+  function selfNickname(){return clubGame==='fogbell'&&fogSelfSeat>=0?(clubView?.seats?.[fogSelfSeat]?.name??''):clubSeated?clubView?.seats?.[clubSelfSeat]?.name:(selfModel()?.walkPose?.nickname??'');}
   function nameplateSize(){return {width:container.clientWidth,height:container.clientHeight};}
   function projectedKeys(width,height){
     const index=liftControls.lift??clubWalk?.nearLift;
@@ -4317,7 +4392,7 @@ function createSceneController() {
     ownNameRect=null;
     if(localNameLabel)localNameLabel.sprite.visible=false;
     const actor=selfModel(), text=actor?.label?.text;
-    if(poolAiming||classicView||!actor||!text)return;
+    if(poolAiming||classicView||clubGame==='fogbell'&&fogSelfSeat>=0||!actor||!text)return;
     const {width:w,height:h}=nameplateSize();
     if(w<40||h<40)return;
     localNameLabel??=createWalkLabel(scene,0);
@@ -4332,15 +4407,22 @@ function createSceneController() {
     const x=pointed?(labelWorld.x+1)*w/2:w*.5;
     const y=pointed?(1-labelWorld.y)*h/2:h*.33;
     const aspect=label.ctx.canvas.width/label.ctx.canvas.height;
-    const height=Math.min(THREE.MathUtils.clamp(h*.033,24,31),w*.54/aspect);
-    const baseWidth=height*aspect;
+    const size=ownClubNameSize(w,h,aspect);
+
     const keys=projectedKeys(w,h);
     const obstacles=[{x:w/2-17,y:h/2-16,width:34,height:32}];
     const prompt=visibleSpriteRect(mahjongSeatPrompt?.sprite??vacancyLabels.get(nearbyChair)?.sprite);
     const liftHint=localLiftHint();
     if(prompt)obstacles.push(prompt);
     if(liftHint)obstacles.push(liftHint);
-    ownNameRect=placeClubNameplate({x,y},{width:baseWidth,height},{left:14,right:w-14,top:Math.max(22,h*.065),bottom:h-(clubSeated?h*.17:22)},obstacles);
+    const bounds={left:14,right:w-14,top:Math.max(22,h*.065),bottom:h-(clubSeated||fogSelfSeat>=0?h*.17:22)};
+    const layout=globalThis.HoldLabProtocol?.CLUB_LAYOUT;
+    const liftCenter=layout?.lifts[clubWalk?.nearLift];
+    const {x:actorX,z:actorZ}=actor.root.position;
+    const atDoor=Number.isFinite(liftCenter)&&actorZ>=layout.doorZ-.35&&Math.abs(actorX-liftCenter)<layout.doorHalf;
+    const inLift=walkingView&&actor===activeWalker&&(clubWalk?.insideLift||atDoor);
+    const head=inLift&&actor.root.visible?projectClubHead(actor.headMeshes,camera,w,h):null;
+    ownNameRect=placeClubLiftNameplate({x,y},size,bounds,obstacles,head);
     if(!ownNameRect)return;
     label.material.opacity=clubNameOpacity(ownNameRect,keys);
     const r=ownNameRect,p=camera.projectionMatrix.elements;
@@ -4370,6 +4452,31 @@ function createSceneController() {
     const left=Math.min(...corners.map(p=>p.x)), top=Math.min(...corners.map(p=>p.y));
     return {x:left,y:top,width:Math.max(...corners.map(p=>p.x))-left,height:Math.max(...corners.map(p=>p.y))-top};
   }
+  function layoutFogSeatCards(obstacles=[]){
+    if(!initialized||clubGame!=='fogbell'||fogSelfSeat<0||walkingView||!fogActors)return [];
+    const frame=renderer.domElement.getBoundingClientRect(),w=frame.width,h=frame.height;
+    const bounds={left:8,right:w-8,top:Math.max(42,h*.075),bottom:h-16};
+    const blocks=obstacles.map(r=>({x:r.x-frame.x,y:r.y-frame.y,width:r.width,height:r.height}));
+    const anchors=[...fogActors.records].map(([seat,actor])=>{
+      const player=clubView?.seats?.[seat];
+      const head=projectClubHead(actor.headMeshes,camera,w,h);
+      const point=projectToContainer(actor.headGroup.getWorldPosition(new THREE.Vector3()),{width:w,height:h});
+      const size={width:w<1200?119:148,height:w<1200?39:44};
+      const x=head?head.x+head.width/2:point.x;
+      const y=head?head.y-size.height/2-6:point.y-size.height/2-12;
+      return {seat,player,head,size,x,y};
+    }).sort((a,b)=>a.y-b.y||a.seat-b.seat);
+    return anchors.flatMap(({seat,player,head,size,x,y})=>{
+      // Prefer above the head, then the closest unobstructed location.
+      const point={x,y};
+      const above=head?{...bounds,bottom:Math.min(bounds.bottom,head.y-4)}:bounds;
+      const rect=(above.bottom-above.top>=size.height?placeClubNameplate(point,size,above,blocks):null)
+        ??placeClubNameplate(point,size,bounds,blocks);
+      if(!rect)return [];
+      blocks.push(rect);
+      return [{seat,...rect,x:rect.x+frame.x,y:rect.y+frame.y,speaking:speakingUids.has(player?.uid)}];
+    });
+  }
   function getClubPresentation(){
     if(!initialized)return null;
     const actor=selfModel(), bounds=renderer.domElement.getBoundingClientRect();
@@ -4379,6 +4486,10 @@ function createSceneController() {
       const label=clubAnimals.get(seat)?.label;
       const rect=windowRect(seat===clubSelfSeat?ownNameRect:visibleSpriteRect(label?.sprite));
       if(rect)nameplates.push({seat,text:label.text,rect});
+    }
+    if(clubGame==='fogbell'&&fogSelfSeat>=0)for(const card of document.querySelectorAll('#fogbell-floor .fogbell-table-card:not([hidden])')){
+      const {x,y,width,height}=card.getBoundingClientRect();
+      if(width>0&&height>0)nameplates.push({seat:Number(card.dataset.fogSeat),text:card.innerText,rect:{x,y,width,height}});
     }
     for(const rec of walkers.values()){
       const rect=windowRect(rec.isSelf?(!clubSeated&&walkingView?ownNameRect:null):visibleSpriteRect(rec.label.sprite));
@@ -4393,9 +4504,11 @@ function createSceneController() {
     return {sceneUuid:scene.uuid,roomUuid:roomGroup.uuid,pokerVisible:pokerVisuals().some(item=>item?.isLight!==true&&item?.visible&&item.parent),tableUuid:(clubTable?.root??(clubGame==='poker'?pokerTable:null))?.uuid??null,
       cameraUuid:camera.uuid,selfActorUuid:actor?.root.uuid??null,selfVisible:actor?.root.visible===true,
       selfHasCue:Boolean(actor?.cueRig),selfName:selfNickname(),
+      storyteller:clubGame==='fogbell'&&dealerObj?.root.visible&&!dealerObj?.shoe.visible,
+      fogSeats:fogActors?[...fogActors.records.keys()]:null,
       selfNameRect:windowRect(ownNameRect),selfNameOpacity:ownNameRect?localNameLabel?.material.opacity??0:0,
       nameplates,opponentSeats,nearSeat:nearbyChair,nearReturnSeat,liftKeyRects,liftHintRect,
-      game:clubGame,floor:clubFloor,seated:clubSeated,renderedRevision,tableRect,tableState,...tableState};
+      game:clubGame,floor:clubFloor,seated:clubGame==='fogbell'?fogSelfSeat>=0:clubSeated,renderedRevision,tableRect,tableState,...tableState};
   }
 
   // Prefer the closer readable name when two people line up in screen space.
@@ -4475,7 +4588,14 @@ function createSceneController() {
       const tossAge = activeToss ? t - activeToss.time : Infinity;
       let wristPitch = 0;
       let extension = 1;
-      if (tossAge < DEAL_STAGGER) {
+      if(clubGame==='fogbell'){
+        const elapsed=(now-(clubTable?.announcedAt??0))/1550;
+        const gesture=elapsed>=0&&elapsed<1?Math.sin(Math.PI*elapsed):0;
+        rightPitch-=gesture*.52;
+        leftPitch-=gesture*.24;
+        rightRoll+=gesture*.3;
+        dealerObj.headGroup.rotation.x+=gesture*.14;
+      }else if (tossAge < DEAL_STAGGER) {
         const reach = THREE.MathUtils.smoothstep(tossAge, -DEAL_WINDUP, 0.01) *
           (1 - THREE.MathUtils.smoothstep(tossAge, 0.015, DEAL_STAGGER));
         const release = THREE.MathUtils.smoothstep(tossAge, -0.03, 0.025);
@@ -4810,6 +4930,10 @@ function createSceneController() {
     renderer.domElement.style.display = 'block';
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
+    clearFogPointer=bindFogSeatPointer(renderer.domElement,document,()=>{
+      if(clubGame!=='fogbell'||!fogActors||fogSelfSeat<0||walkingView)return null;
+      return {token:fogActors.root.uuid+':'+fogSelfSeat,camera,units:fogActors.units,selfSeat:fogSelfSeat};
+    },seat=>window.dispatchEvent(new CustomEvent('fog-whisper',{detail:{seat}})));
 
     scene = new THREE.Scene();
     scene.background = new THREE.Color(0x0a101d);
@@ -4976,6 +5100,7 @@ function createSceneController() {
     const previousSeat=clubSelfSeat, wasSeated=clubSeated;
     // The rider stays continuous through a floor packet followed by the destination walk packet.
     if(changedFloor){
+      seatHitEnds.clear();
       const cabin=clubWalk?.insideLift ? {nearLift:clubWalk.nearLift,insideLift:true,lifts:clubWalk.lifts} : null;
       for(const [uid,rec] of walkers)if(!rec.isSelf)removeWalker(uid,rec);
       clubWalk=cabin;availableBats=undefined;nearbyChair=null;poolReturn=false;
@@ -5003,6 +5128,8 @@ function createSceneController() {
     if(game==='pool'){
       if(!clubTable){clubTable=createPoolArt();scene.add(clubTable.root);}
       if(sameTableView&&!poolController)clubTable.update(view);
+    }else if(game==='fogbell'){
+      refreshFogbellScene(seated);
     }else if(mahjong){
       if(!clubTable){
         clubTable=createMahjongTable();clubAnimals=createSeatedAnimalSet();
@@ -5011,6 +5138,78 @@ function createSceneController() {
       if(clubView)clubTable.update(clubView,{privateSeat:clubSeated});
       refreshMahjongActors();
     }
+  }
+  function fitNarratorCamera(){
+    fitCamera(camera,Math.max(1,container.clientWidth)/Math.max(1,container.clientHeight),false);
+    camera.updateMatrixWorld();
+  }
+  function refreshFogbellScene(seated){
+    if(!clubTable){
+      const cloth=paintedTexture(1536,1024,paintFogBellFelt);
+      const table=createOvalTable(cloth);
+      // An open book marks the narrator's place, with the shoe and all betting props hidden.
+      const leather=makeMat(0x682737,.6),paper=makeMat(0xead1a4,.85),ink=makeMat(0x9c7956,.9);
+      const book=new THREE.Group();
+      table.add(book);
+      for(const side of [-1,1]){
+        const page=new THREE.Group();book.add(page);page.rotation.z=side*.09;
+        box(page,leather,side*.32,0,0,.64,.036,.87);
+        box(page,paper,side*.30,.053,0,.58,.083,.79);
+        for(let i=0;i<7;i++)box(page,ink,side*.3,.097,i*.085-.26,i===0?.25:.42,.004,.012);
+      }
+      box(book,leather,.085,.111,.15,.042,.008,.65);
+      table.name='Fogbell oval table';scene.add(table);
+      clubTable={root:table,cloth,book,close(){table.removeFromParent();disposeObjects(table,true);}};
+    }
+    const event=clubView?.paused?'暂停':({night:'夜幕',day:'讨论',vote:'投票',finished:'揭晓'})[clubView?.phase];
+    const dial=event?'第 '+clubView.round+' 日  /  '+event:(clubView?.referenceTitle?.slice(0,10)||'血染钟楼');
+    if(clubTable.dial!==dial){
+      const cloth=clubTable.cloth,canvas=cloth.image;
+      paintFogBellFelt(canvas.getContext('2d'),canvas.width,canvas.height,dial,clubView?.phase);
+      clubTable.dial=dial;cloth.needsUpdate=true;
+    }
+    if(clubTable.announcedPhase!==event){
+      clubTable.announcedPhase=event;
+      clubTable.announcedAt=performance.now();
+    }
+    fogActors??=createFogbellSeats(scene,{angles:SEAT_ANGLE_TEMPLATES[FOG_SEAT_COUNT],seatPosition:seatAngleToPos,
+      chairTemplate:characterAssets.chair,avatars:AVATAR_TYPES,makeActor:type=>createAnimalAvatar(type,characterAssets),
+      cushionY:SEAT_CUSHION_TOP_Y,
+      dispose:object=>disposeObjects(object,true,new Set(),characterAssets.resources)});
+    const seat=clubView?.selfSeat??clubView?.viewerSeat;
+    const local=seated&&Number.isInteger(seat)&&seat>=0&&seat<FOG_SEAT_COUNT?seat:-1;
+    if(clubTable.localSeat!==local){
+      const layout=ovalSeatLayout(SEAT_ANGLE_TEMPLATES[FOG_SEAT_COUNT],local);
+      clubTable.localSeat=local;
+      clubTable.roomYaw=layout.roomYaw;
+      fogActors.chairs.forEach((chair,i)=>{
+        chair.position.copy(seatAngleToPos(layout.seats[i]));
+        chair.rotation.y=Math.atan2(-chair.position.x,-chair.position.z);
+      });
+      dealerAngle=layout.dealer;
+      positionDealer();
+      const {book}=clubTable;
+      book.position.set(Math.cos(dealerAngle)*TABLE_RX*.82,TABLE_TOP_Y+.025,Math.sin(dealerAngle)*TABLE_RZ*.82);
+      book.rotation.y=dealerObj.root.rotation.y;
+      if(local>=0){
+        cameraTransition=0;followWalkCamera=false;walkYaw=null;
+        fitNarratorCamera();
+      }
+    }
+    roomGroup.rotation.y=skylineGroup.rotation.y=clubTable.roomYaw;
+    fogSelfSeat=local;walkingView=local<0;tableRug.visible=true;
+    seatedClubUids.clear();
+    for(const uid of fogActors.update(clubView?.seats))seatedClubUids.add(uid);
+  }
+  function updateFogSeatPrompt(focus){
+    if(fogSeatPrompt)fogSeatPrompt.sprite.visible=false;
+    if(!fogActors)return;
+    const chair=fogActors.chairs[nearbyChair];
+    if(!focus||!chair||clubWalk?.insideLift||fogActors.records.has(nearbyChair))return;
+    fogSeatPrompt??=createWalkLabel(scene,1.56);
+    fogSeatPrompt.sprite.position.set(chair.position.x,1.56,chair.position.z);
+    setWalkLabel(fogSeatPrompt,'E · 可入座','#82e8eb');
+    fogSeatPrompt.sprite.visible=true;
   }
   function refreshMahjongActors(){
     if(!clubAnimals)return;
@@ -5046,6 +5245,8 @@ function createSceneController() {
     clubTable?.close();clubTable=null;clubAnimals?.close();clubAnimals=null;
     poolController=null;seatedClubUids.clear();
     if(mahjongSeatPrompt)mahjongSeatPrompt.sprite.visible=false;
+    if(fogSeatPrompt)fogSeatPrompt.sprite.visible=false;
+    fogActors?.close();fogActors=null;fogSelfSeat=-1;
     if(renderer?.domElement)delete renderer.domElement.dataset.mahjongBots;
   }
   function syncView(view) {
@@ -5086,18 +5287,10 @@ function createSceneController() {
         scene.add(classicRoom);
       }
     } else {
-      // Rotate the occupants through the same slots, including the dealer. The oval
-      // and the community cards stay aligned with the seated camera.
-      const slotOrder = angle => (angle + 1.5 * Math.PI) % TAU;
-      const slots = [...angles, DEALER_ANGLE].sort((a, b) => slotOrder(a) - slotOrder(b));
-      const first = slots.indexOf(angles[viewerSeat]);
-      slots.forEach((angle, index) => {
-        const destination = slots[(index + slots.length - first) % slots.length];
-        if (angle === DEALER_ANGLE) nextDealerAngle = destination;
-        else seatAngles.set(angles.indexOf(angle), destination);
-      });
-      const originalSeat = seatAngleToPos(angles[viewerSeat]);
-      roomGroup.rotation.y = -Math.atan2(originalSeat.x, originalSeat.z);
+      const layout=ovalSeatLayout(angles,viewerSeat);
+      layout.seats.forEach((angle,i)=>seatAngles.set(i,angle));
+      nextDealerAngle=layout.dealer;
+      roomGroup.rotation.y=layout.roomYaw;
     }
     skylineGroup.rotation.y = roomGroup.rotation.y;
     roomGroup.visible = !classicView;
@@ -5366,7 +5559,8 @@ function createSceneController() {
     if (!initialized || !container || !renderer || !camera) return;
     const w = Math.max(container.clientWidth || 1, 1);
     const h = Math.max(container.clientHeight || 1, 1);
-    if (clubSeated || followWalkCamera) {
+    if(fogSelfSeat>=0)fitNarratorCamera();
+    else if (clubSeated || followWalkCamera) {
       if(clubSeated)fitClubMahjongCamera(mahjongCameraTarget,w,h,clubSelfSeat);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
@@ -5405,7 +5599,7 @@ function createSceneController() {
   }
 
   function getSeatCharacterScreenPos(seatIndex) {
-    const head = seatRecords.get(seatIndex)?.avatarObj?.headGroup;
+    const head = clubGame==='fogbell' ? fogActors?.records.get(seatIndex)?.headGroup : seatRecords.get(seatIndex)?.avatarObj?.headGroup;
     const size = projectionSize();
     if (!head || !size) return null;
     const { x, y } = projectToContainer(head.getWorldPosition(new THREE.Vector3()), size);
@@ -5561,10 +5755,11 @@ function createSceneController() {
   }
 
   function dispose() {
+    clearFogPointer?.();clearFogPointer=null;
     for(const rec of walkers.values())rec.cueRig?.close();
     closeClubTable();clubFloor=clubFloorNumber=1;clubGame=null;clubWalk=null;liftControls={};pokerTable=null;
     clubView=null;clubSeated=false;clubSelfSeat=-1;clubSelfUid=null;poolReturn=false;nearReturnSeat=null;
-    poolAiming=false;cameraTransition=0;localNameLabel=null;ownNameRect=null;mahjongSeatPrompt=null;renderedRevision=null;speakingUids.clear();
+    poolAiming=false;cameraTransition=0;localNameLabel=null;ownNameRect=null;mahjongSeatPrompt=null;fogSeatPrompt=null;renderedRevision=null;speakingUids.clear();
     if (rafId !== null) {
       window.cancelAnimationFrame(rafId);
       rafId = null;
@@ -5671,6 +5866,7 @@ function createSceneController() {
     highlightMahjong(code){if(clubGame==='riichi'||clubGame==='shanghai')clubTable?.highlight?.(code);},
     setPoolController(controller){poolController=controller||null;},
     getClubPresentation,
+    layoutFogSeatCards,
     setLiftControls(value){liftControls=value||{};},
     liftTestFrame(index){
       if(!camera||!renderer||!roomArt)return null;
@@ -5694,6 +5890,7 @@ function createSceneController() {
     setSpeaking(ids) {
       speakingUids=new Set(ids);
       refreshMahjongActors();
+      if(fogActors)refreshFogbellScene(fogSelfSeat>=0);
       for(const [uid,rec] of walkers){
         const speaking=speakingUids.has(uid);
         if(speaking===rec.speaking)continue;
@@ -5731,7 +5928,7 @@ export function createSeatedAnimalSet() {
         if(animal){animal.root.removeFromParent();disposeObjects(animal.root,true,new Set(),assets.resources);}
         animal=createAnimalAvatar(type,assets);
         const a=index*Math.PI/2;
-        animal.root.scale.multiplyScalar(.82);
+        animal.root.scale.setScalar(AVATAR_SCALE);
         const chair=globalThis.HoldLabProtocol?.CLUB_LAYOUT?.chair??3.82;
         animal.root.position.set(Math.sin(a)*chair,.61,Math.cos(a)*chair);
         animal.root.rotation.y=a+Math.PI;
@@ -5746,6 +5943,16 @@ export function createSeatedAnimalSet() {
         animal.label.sprite.visible=Boolean(name);
       }
       animal.root.visible=true;
+    },
+    animateHits(hitEnds,now){
+      for(const [seat,actor] of actors){
+        if(!actor.root.visible)continue;
+        const recoil=clamp01(((hitEnds.get(seat)??now)-now)/260);
+        actor.reactionPivot.rotation.x=recoil ? -.29*recoil : 0;
+        actor.reactionPivot.rotation.z=Math.sin(recoil*Math.PI*2)*.135*recoil;
+        actor.reactionPivot.position.y=.075*recoil;
+        actor.face.material=actor.faces[recoil>.12?1:0];
+      }
     },
     get(index){const actor=actors.get(index);return actor?.root.visible?actor:null;},
     visibleIndices(){return [...actors].filter(([,a])=>a.root.visible&&a.root.parent===root).map(([i])=>i);},

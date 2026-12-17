@@ -1,0 +1,180 @@
+.fog-script-library {
+  pointer-events: auto;
+  box-sizing: border-box;
+  width: min(760px, calc(100vw - 28px));
+  max-height: calc(100vh - 28px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: clamp(16px, 4vw, 28px);
+  color: #e9eef7;
+  background: #132138;
+  border: 1px solid #776a55;
+  border-radius: 18px;
+  box-shadow: 0 25px 80px #020812a8;
+  color-scheme: dark;
+}
+
+.fog-script-library::backdrop { background: #030914b8; }
+.fog-script-library [hidden] { display: none; }
+.fog-library-tabs {
+  display: flex;
+  gap: 8px;
+  margin: 12px 0;
+  border-bottom: 1px solid #46546c;
+  padding-bottom: 10px;
+}
+#fogbell-floor .fog-script-library .fog-library-tabs button[aria-pressed="true"] { color: #182237; background: #edd7ae; border-color: #edd7ae; }
+.fog-library-coverage {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  padding: 8px 12px;
+  background: #1c2c46;
+  border-radius: 8px;
+  line-height: 1.6;
+}
+.fog-library-index {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 8px;
+  list-style: none;
+  padding: 0;
+}
+.fog-library-index li {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid #46546c;
+  border-radius: 8px;
+}
+.fog-library-index li div { min-width: 0; overflow-wrap: anywhere; }
+.fog-library-index li small { display: block; color: #bccbe2; line-height: 1.5; }
+.fog-library-index button { flex: none; }
+.fog-script-library button:disabled { opacity: .6; cursor: default; }
+
+.fog-library-header,
+.fog-library-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.fog-library-header { justify-content: space-between; margin-block-end: 16px; }
+.fog-script-library h2,
+.fog-script-library h3,
+.fog-script-library h4 { color: #f0d8aa; margin: 0; overflow-wrap: anywhere; }
+.fog-script-library h2 { font-size: 1.5rem; }
+
+.fog-script-library :is(button, select, input, textarea) {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  color: inherit;
+  font: inherit;
+}
+.fog-script-library :is(button, select, input[type="search"], textarea) {
+  min-height: 36px;
+  background: #0c1728;
+  border: 1px solid #56627a;
+  border-radius: 8px;
+  padding: 6px 10px;
+}
+.fog-script-library :is(button, summary) { cursor: pointer; }
+.fog-script-library button:hover { background: #263651; }
+.fog-script-library .fog-library-share { background: #edd7ae; border-color: #edd7ae; color: #182237; }
+.fog-script-library .fog-library-share:hover { background: #f8e6c5; }
+.fog-script-library :focus-visible { outline: 2px solid #f0d8aa; outline-offset: 2px; }
+
+.fog-library-import,
+.fog-library-role {
+  background: #1a2942;
+  border: 1px solid #384764;
+  border-radius: 10px;
+}
+.fog-library-import > summary,
+.fog-library-role > summary { padding: 10px 12px; overflow-wrap: anywhere; }
+.fog-library-inputs { display: grid; justify-items: start; gap: 10px; padding: 0 12px 12px; }
+.fog-library-inputs textarea { width: 100%; resize: vertical; }
+.fog-library-dropzone {
+  width: 100%;
+  box-sizing: border-box;
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  padding: 10px;
+  border: 1px dashed #7484a1;
+  border-radius: 8px;
+}
+
+.fog-library-status,
+.fog-library-note,
+.fog-library-description,
+.fog-library-role small { color: #bdc9dd; }
+.fog-library-status,
+.fog-library-note,
+.fog-library-description { margin: 10px 0; overflow-wrap: anywhere; }
+.fog-library-status.fog-library-error { color: #ffb5a7; }
+.fog-library-toolbar { margin-block: 12px; }
+.fog-library-toolbar input { flex: 1 1 185px; }
+.fog-library-note { font-size: .875rem; }
+.fog-library-groups { display: grid; gap: 16px; }
+.fog-library-group { display: grid; gap: 6px; }
+.fog-library-role-entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 6px;
+}
+.fog-script-library .fog-library-wiki {
+  min-height: 44px;
+  color: #f0d8aa;
+  white-space: nowrap;
+}
+.fog-library-role small { margin-inline-start: 8px; }
+.fog-library-role-body { border-top: 1px solid #384764; padding: 0 12px; overflow-wrap: anywhere; }
+.fog-library-role-body p,
+.fog-library-description { white-space: pre-wrap; }
+
+@media (max-width: 440px) {
+  .fog-library-toolbar input { flex-basis: 100%; }
+}
+
+#fogbell-floor .fog-script-library .fog-library-share {background:#edd7ae;color:#182237;border-color:#edd7ae}
+#fogbell-floor .fog-script-library .fog-library-toolbar :is(input, select) {width:auto;flex:1 1 43%}
+#fogbell-floor .fog-script-library .fog-library-role summary {color:#efdfbf}
+@media (min-width:660px) {
+  .fog-library-group {grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
+  .fog-library-group h4 {grid-column:1/-1}
+}
+
+.fog-library-script {display:grid;gap:9px}
+.fog-library-script .fog-library-status {margin:2px 0}
+.fog-library-viewer h3 {margin-bottom:6px}
+
+.fog-library-bindings { padding: 6px 0; overflow-wrap: anywhere; }
+.fog-library-bindings p { margin: 5px 0; color: #bdc9dd; }
+
+.fog-library-catalog-controls { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.fog-library-catalog-controls label { display:flex; align-items:center; gap:6px; }
+
+.fog-library-tabs{flex-wrap:wrap}
+#fogbell-floor .fog-library-toolbar select[aria-label="来源剧本"], #fogbell-floor .fog-library-toolbar select[aria-label="角色类别"]{flex:1 1 125px}
+
+/* One workspace, with a distinct tab strip and compact, wrapping filters. */
+.fog-script-library { max-height: calc(100dvh - 28px); background: linear-gradient(155deg, #192c45, #111e31 55%); }
+.fog-library-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin: 12px 0 16px;
+  padding: 5px;
+  border: 1px solid #46546c;
+  border-radius: 12px;
+  background: #0d1829;
+}
+.fog-library-index-info { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 10px; }
+.fog-library-index-info p { margin: 0; }
+#fogbell-floor .fog-script-library .fog-library-filters input { flex: 1 1 100%; }
+.fog-library-index li { align-items: center; padding: 10px 12px; border-radius: 10px; background: #21344b80; }

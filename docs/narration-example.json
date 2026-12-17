@@ -1,0 +1,38 @@
+{
+  "title": "星港日志",
+  "author": "HoldLab",
+  "roles": [
+    {
+      "id": "eclipse",
+      "name": "日蚀",
+      "effect": "strike"
+    },
+    {
+      "id": "haze",
+      "name": "雾障",
+      "effect": "covert"
+    },
+    {
+      "id": "prism",
+      "name": "棱镜",
+      "effect": "inspect",
+      "activeNights": [1, 3, 5],
+      "firstNightReminder": "选择一位其他玩家调查阵营。下一次调查在第三夜。"
+    },
+    {
+      "id": "harbor",
+      "name": "港卫",
+      "effect": "guard"
+    },
+    {
+      "id": "echo",
+      "name": "回声",
+      "effect": "track"
+    },
+    {
+      "id": "passenger",
+      "name": "旅客",
+      "effect": "none"
+    }
+  ]
+}

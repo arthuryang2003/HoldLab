@@ -30,7 +30,7 @@ const place=(room,floor,c,x,z,yaw=Math.PI)=>{
 function action(view,floorId,action,other={}){return {floorId,roundId:view.roundId,revision:view.revision,action,...other};}
 async function travel(room,c,from,to,during=()=>{}) {
   let i=c.history.length;
-  if(room.social.floors.get(from).lifts[0].phase==='idle'){
+  if(room.social.floors.get(from).lifts[0].phase!=='open'){
     place(room,from,c,L.liftCalls[0],L.doorZ-1.05);
     c.send('world_interact',{floorId:from,liftCall:0});
     await c.next('walk_state',m=>m.floor===from&&m.lifts[0].phase==='open',i);
@@ -106,6 +106,9 @@ test('real WebSockets: four-floor JSON checkpoint preserves private tables, acti
 
   const save=JSON.parse(JSON.stringify(room.exportSave(a.uid)));
   const layout=save.club.floors.map(f=>[f.id,f.instance,f.number,f.game]);
+  assert.deepEqual(save.club.cabins,[{floor:pool.id,phase:'open'},{floor:1,phase:'idle'}]);
+  assert.equal(save.club.floors[0].lifts[0],'away');
+  assert.throws(()=>RoomServer.fromSave({...save,club:{...save.club,cabins:[{floor:999,phase:'open'},save.club.cabins[1]]}},options),/轿厢/);
   assert.equal(save.club.members.find(m=>m.clientUid===e.uid).holdingCue,true);
   assert.deepEqual(save.club.members.find(m=>m.clientUid===e.uid).walk,pose);
   assert.equal(save.club.members.find(m=>m.clientUid===b.uid).seat,1);
@@ -118,6 +121,8 @@ test('real WebSockets: four-floor JSON checkpoint preserves private tables, acti
 
   const loaded=RoomServer.fromSave(save,options);t.after(()=>loaded.stop());
   assert.equal(loaded.wss,null);assert.equal(loaded.social.isBasePoker(1),false);
+  assert.equal(loaded.social.floors.get(1).lifts[0].phase,'away');
+  assert.equal(loaded.social.floors.get(pool.id).lifts[0].here,true);
   const bound=await loaded.start();assert.equal(bound.roomCode,info.roomCode);assert.notEqual(bound.roomId,info.roomId);
   assert.deepEqual(loaded.social.descriptors().map(f=>[f.id,f.instance,f.number,f.game]),layout);
   const newFloor=loaded.social.addFloor();assert.deepEqual([newFloor.id,newFloor.number],[6,5]);
@@ -190,9 +195,13 @@ test('real WebSocket: a walker restored at a stationary lift keeps the pose and 
   assert.deepEqual(save.club.members[0].walk,at);
   // If a stationary cabin had been marked idle, the saved occupant still
   // needs an open door; a closing/moving lift is never a legal checkpoint.
+  delete save.club.cabins;
+  for(const f of save.club.floors)f.lifts=f.lifts.map(phase=>phase==='away'?'idle':phase);
   save.club.floors[0].lifts[lift]='idle';
+  save.snapshot.walkRules={batCost:24,jumpCost:5,punchCost:8,pickupDelayMs:800};
   await room.stop();
   const restored=RoomServer.fromSave(save,options);t.after(()=>restored.stop());
+  assert.deepEqual(restored.walkRules,{...save.snapshot.walkRules,maxStamina:100,sprintCostPerSec:20});
   const bound=await restored.start();
   const local=await connect(t,bound,player.uid,{hostKey:bound.hostKey,playerToken:oldWelcome.playerToken});
   const frame=await local.next('walk_state',m=>m.insideLift&&m.atKeypad&&m.nearLift===lift);
@@ -337,4 +346,32 @@ test('real WebSockets: floor all-in pause and room restore keep the flop and run
   assert.deepEqual(river.view.board.slice(0,4),turn.view.board);
   assert.equal(settled.view.seats.reduce((sum,p)=>sum+(p?.stack??0),0),160);
   assert.ok(b.history.indexOf(turn)<b.history.indexOf(river)&&b.history.indexOf(river)<b.history.indexOf(settled));
+});
+
+
+test('parked cabins survive disk and a disconnected passenger reconnects outside a departed car',async t=>{
+  const room=new RoomServer({...options,startGame:'empty',walkEnabled:true});
+  const info=await room.start();t.after(()=>room.stop());
+  const host=await connect(t,info,'car-host',{hostKey:info.hostKey}),guest=await connect(t,info,'car-guest');
+  const welcomeA=await host.next('welcome'),welcomeB=await guest.next('welcome');
+  await Promise.all([host.next('walk_state'),guest.next('walk_state')]);
+  const up=room.social.addFloor();
+  await travel(room,guest,1,up.id);
+  assert.equal(room.social.floors.get(1).lifts[0].phase,'away');
+  guest.ws.close();await once(guest.ws,'close');
+  await host.next('floor_state',m=>!m.members.some(p=>p.uid===guest.uid)&&m.floors.some(f=>f.id===up.id));
+  place(room,1,host,L.liftCalls[0],L.doorZ-1.05);
+  const mark=host.history.length;
+  host.send('world_interact',{floorId:1,liftCall:0});
+  await host.next('walk_state',m=>m.lifts[0].here&&m.lifts[0].phase==='open',mark);
+  const save=JSON.parse(JSON.stringify(room.exportSave(host.uid)));
+  assert.equal(save.club.cabins[0].floor,1);
+  assert.equal(save.club.members.find(m=>m.clientUid===guest.uid).walk.z,L.doorZ-1.1);
+  await room.stop();
+  const loaded=RoomServer.fromSave(save,options);t.after(()=>loaded.stop());
+  const bound=await loaded.start();
+  await connect(t,bound,host.uid,{hostKey:bound.hostKey,playerToken:welcomeA.playerToken});
+  const returned=await connect(t,bound,guest.uid,{playerToken:welcomeB.playerToken});
+  const frame=await returned.next('walk_state',m=>m.floor===up.id&&m.players.some(p=>p.clientUid===guest.uid&&p.z===L.doorZ-1.1));
+  assert.equal(frame.lifts[0].phase,'away');assert.equal(frame.insideLift,false);
 });

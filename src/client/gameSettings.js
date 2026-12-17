@@ -35,6 +35,8 @@
   }
 
   const walkRuleControls = [
+    { id: 'rule-maxStamina', label: '体力上限（点）', min: 50, max: 300, step: 10, value: 100 },
+    { id: 'rule-sprintCostPerSec', label: '冲刺消耗（点/秒）', max: 60, step: 2, value: 20 },
     { id: 'rule-batCost', label: '挥棒体力（点）', max: 100, step: 1, value: 16 },
     { id: 'rule-jumpCost', label: '跳跃体力（点）', max: 100, step: 1, value: 10 },
     { id: 'rule-punchCost', label: '出拳体力（点）', max: 100, step: 1, value: 8 },
@@ -148,11 +150,11 @@
           </fieldset>
           <fieldset id="walk-rules" hidden>
             <legend>房间设置 · 体力与拾取</legend>
-            ${walkRuleControls.map(({ id, label, max, step, value, description }) => `
+            ${walkRuleControls.map(({ id, label, min = 0, max, step, value, description }) => `
               <div class="game-settings-row walk-rule-row">
                 <label for="${id}">${label}</label>
                 <button type="button" class="btn small ghost rule-step" data-rule-step="-1" data-for="${id}" aria-label="减少${label}">−</button>
-                <input id="${id}" type="number" min="0" max="${max}" step="${step}" value="${value}" required${description ? ` aria-describedby="${description}"` : ''}>
+                <input id="${id}" type="number" min="${min}" max="${max}" step="${step}" value="${value}" required${description ? ` aria-describedby="${description}"` : ''}>
                 <button type="button" class="btn small ghost rule-step" data-rule-step="1" data-for="${id}" aria-label="增加${label}">+</button>
               </div>
             `).join('')}
@@ -317,10 +319,12 @@
     dialog.querySelector('.sound-settings').open=true;
     dialog.querySelector('#game-settings-title').textContent=sound?'声音':'游戏设置';
     tableSettings.hidden = sound || !trigger.closest('#table-screen,#mahjong-floor');
-    const mahjong=!!trigger.closest('#mahjong-floor'), pool=!!trigger.closest('.pool-room');
-    dialog.querySelector('#game-hand-ranks').hidden = mahjong || pool;
+    const mahjong=!!trigger.closest('#mahjong-floor'), pool=!!trigger.closest('.pool-room'), fog=!!trigger.closest('.fogbell-room,#fogbell-floor');
+    dialog.querySelector('#game-hand-ranks').hidden = mahjong || pool || fog;
     dialog.querySelector('#game-walk-help').hidden = mahjong || pool;
-    dialog.querySelector('#game-play-help').textContent=pool ? '在杆架旁按 F 取杆或还杆。持杆走到终端按 E 设置。瞄准时仍可用 WASD 走位、鼠标调视角。按住左键瞄准，按住右键蓄力，松右键出杆；先松左键取消。' : mahjong
+    dialog.querySelector('#game-play-help').textContent=fog
+      ? '走近空椅按 E 入座。夜间按身份提示行动，白天讨论后投票放逐。守序方要在第五天结束前找出刃手，影盟人数追平即可获胜。点击任意真人模型能和对方单独私聊。房主或桌主可在操作台编辑剧本、开局或暂停。'
+      : pool ? '在杆架旁按 F 取杆或还杆。持杆走到终端按 E 设置。瞄准时仍可用 WASD 走位、鼠标调视角。按住左键瞄准，按住右键蓄力，松右键出杆；先松左键取消。' : mahjong
       ? '点一下选牌，再点同一张出牌。选择「吃」后再点一种组合。'
       : '轮到自己时，在牌桌下方选择行动。加注可拖动筹码滑杆，也可直接输入金额。';
     refreshControls();

@@ -1,11 +1,11 @@
 /* A transparent input/status overlay on the shared club canvas, not a screen. */
 #pool-stage{position:absolute;inset:0;z-index:3;pointer-events:none;background:none}
 #pool-stage[hidden],.pool-play [hidden]{display:none!important}
-.pool-play{position:absolute;inset:0;background:none;color:var(--club-text,#f8edda);user-select:none;pointer-events:none}
+.pool-play{--club-panel:#102136f5;--club-line:#d7b77569;--club-muted:#c7d8ed;--club-accent:#edcc8c;position:absolute;inset:0;background:none;color:var(--club-text,#f8edda);user-select:none;pointer-events:none}
 .pool-hud{position:absolute;top:12px;left:12px;width:max-content;max-width:calc(100% - 24px);display:grid;grid-template-columns:auto auto auto;align-items:center;gap:3px 8px;padding:5px 8px;border:1px solid var(--club-line,#73857288);border-radius:8px;background:var(--club-panel,#10241feb);pointer-events:none}
 .pool-mode{color:var(--club-accent,#e8c88a);font-weight:700;font-size:12px;white-space:nowrap}
 .pool-members{display:flex;gap:4px}
-.pool-member{display:flex;align-items:center;gap:5px;padding:3px 6px;border:1px solid var(--club-line,#72858e55);border-radius:5px;background:#0b181a;font-size:12px}
+.pool-member{display:flex;align-items:center;gap:5px;padding:3px 6px;border:1px solid var(--club-line,#72858e55);border-radius:5px;background:#0b1727;font-size:12px}
 .pool-member.current{border-color:var(--club-accent,#e7bb78);color:var(--club-accent,#ffdca1)}
 .pool-member span{max-width:min(14vw,112px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pool-member small{color:var(--club-muted,#c7d8dc);white-space:nowrap}
@@ -16,14 +16,20 @@
 .pool-input-strip{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:5px}
 .pool-input-strip:has(>.pool-help[hidden]){display:none}
 .pool-help{margin:0;padding:4px 8px;background:var(--club-panel,#09151dec);border:1px solid var(--club-line,#677e7967);border-radius:6px;font-size:12px;white-space:nowrap}
-.pool-power{display:none;width:clamp(66px,10vw,118px);height:17px;position:relative;overflow:hidden;border-radius:20px;background:#142a29;border:1px solid #d7b585ac}
+.pool-power{display:none;width:clamp(66px,10vw,118px);height:17px;position:relative;overflow:hidden;border-radius:20px;background:#162b42;border:1px solid #d7b585ac}
 .pool-play.is-aiming .pool-rack{display:none}
 .pool-play.is-charging .pool-power{display:block}
-.pool-power i{position:absolute;inset:0;transform:scaleX(0);transform-origin:left center;background:linear-gradient(90deg,#72d89e,#efd584 62%,#fd8758)}
+.pool-power i{position:absolute;inset:0;transform:scaleX(0);transform-origin:left center;background:linear-gradient(90deg,#75b8ea,#efd584 62%,#fd8758)}
 .pool-power span{position:absolute;inset:0;display:grid;place-items:center;color:#fff2ce;text-shadow:0 1px 3px #071415;font-size:11px;font-weight:700;font-variant-numeric:tabular-nums}
 .pool-rack{display:flex;gap:2px;background:var(--club-panel,#091720d6);border-radius:16px;padding:4px 6px;border:1px solid var(--club-line,#52646980)}
 .pool-rack:empty{display:none}
 .pool-dot{border-radius:50%;width:15px;height:15px;display:grid;place-items:center;font:bold 9px Arial;background:radial-gradient(circle at center,#fff6dd 32%,transparent 34%),var(--ball);color:#141418;box-shadow:inset 1px 1px 3px #fff7,inset -2px -2px 4px #0008}
 .pool-dot.stripe{background:radial-gradient(circle at center,#fff6dd 30%,transparent 32%),linear-gradient(#ede9d7 23%,var(--ball) 23% 77%,#ece9d7 77%)}
+.pool-victory{position:absolute;left:50%;top:48%;width:min(90%,1000px);box-sizing:border-box;transform:translate(-50%,-50%);padding:clamp(14px,2.6vw,26px) 6%;text-align:center;overflow-wrap:anywhere;pointer-events:none;color:#ffe7b4;border-block:1px solid #d6b76d;background:linear-gradient(90deg,transparent,#142741f7 14% 86%,transparent);text-shadow:0 2px 16px #efad4566;animation:pool-victory-arrive .32s ease-out}
+.pool-victory small,.pool-victory strong{display:block}
+.pool-victory small{color:#edcc8c;letter-spacing:.24em;font-size:clamp(12px,1.45vw,20px)}
+.pool-victory strong{font-size:clamp(23px,4vw,54px);line-height:1.18;margin-top:.19em}
+@keyframes pool-victory-arrive{from{opacity:0;transform:translate(-50%,-35%) scale(.94)}}
+@media(prefers-reduced-motion:reduce){.pool-victory{animation:none}}
 @media(max-width:925px){.pool-lower{bottom:110px}}
 @media(max-width:620px){.pool-hud{grid-template-columns:auto auto}.pool-status{grid-column:1/-1}.pool-lower{bottom:125px}}

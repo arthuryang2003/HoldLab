@@ -33,20 +33,24 @@ window.createRoomSaves = (credentials, restored) => {
       function add(action, text, unavailable) {
         const button = document.createElement('button');
         button.type = 'button'; button.className = 'btn small ghost'; button.textContent = text;
+        if (action === 'delete') button.ariaLabel = `删除存档 ${slot}`;
         button.dataset[action+'Slot'] = slot; button.dataset.unavailable = String(unavailable);
         button.onclick = () => {
-          if (busy) return;
+          if (busy || button.disabled) return;
           cancel(); status.textContent = '';
           const request = {slot,overwrite:!empty || !!broken,action};
           if (action === 'save' && !request.overwrite) return run(request);
-          pending = request;
-          $('save-question').textContent = action === 'save' ? `覆盖存档 ${slot}？原进度将无法找回。` : `恢复存档 ${slot} 中的整个房间？${lobby ? '' : '当前房间未保存的进度将丢失。'}`;
+          pending = {...request,trigger:button};
+          $('save-question').textContent = action === 'save' ? `覆盖存档 ${slot}？原进度将无法找回。` : action === 'delete'
+            ? `删除存档 ${slot}？此操作无法撤销。` : `恢复存档 ${slot} 中的整个房间？${lobby ? '' : '当前房间未保存的进度将丢失。'}`;
+          $('save-confirm-apply').textContent = action === 'delete' ? '确认删除' : '确认';
           confirm.hidden = false; $('save-confirm-cancel').focus();
         };
         row.append(button);
       }
       if (!lobby) add('save',empty && !broken ? '保存' : '覆盖',false);
       add('load','恢复',!!empty || !!broken);
+      add('delete','删除',!!empty);
       return row;
     }));
   }
@@ -55,13 +59,15 @@ window.createRoomSaves = (credentials, restored) => {
     if (!active || busy) return;
     let finishLoad;
     if (action === 'load') loading = new Promise(resolve => { finishLoad = resolve; });
-    cancel(); lock(true); status.textContent = action === 'save' ? '正在保存…' : '正在读取…';
+    cancel(); lock(true); status.textContent = action === 'save' ? '正在保存…' : action === 'delete' ? '正在删除…' : '正在读取…';
     try {
       const api = window.holdlab;
-      const result = await (action === 'save' ? api.saveRoomSlot({...active,slot,overwrite}) : action === 'load' ? api.loadRoomSlot({...active,slot}) : api.listRoomSaves(active));
+      const result = await (action === 'save' ? api.saveRoomSlot({...active,slot,overwrite})
+        : action === 'load' ? api.loadRoomSlot({...active,slot})
+        : action === 'delete' ? api.deleteRoomSave({...active,slot}) : api.listRoomSaves(active));
       if (id !== generation) return;
       if (action === 'load') { dialog.close(); restored(result); return; }
-      draw(result); status.textContent = action === 'save' ? `已保存到存档 ${slot}` : '';
+      draw(result); status.textContent = action === 'save' ? `已保存到存档 ${slot}` : action === 'delete' ? `已删除存档 ${slot}` : '';
     } catch (error) {
       if (id === generation) status.textContent = error.message.split('Error: ').pop();
     } finally {
@@ -76,12 +82,16 @@ window.createRoomSaves = (credentials, restored) => {
     if (lobby) $('room-title').textContent = '恢复房间';
     panel.hidden = false; slots.replaceChildren(); run({action:'list'});
   }
-  $('save-confirm-cancel').onclick = cancel;
+  function cancelConfirm() {
+    const trigger = pending?.trigger;
+    cancel(); trigger?.focus();
+  }
+  $('save-confirm-cancel').onclick = cancelConfirm;
   $('save-confirm-apply').onclick = () => pending && run(pending);
   document.querySelectorAll('[data-open-lobby-saves]').forEach(button => {
     button.onclick = () => { open(true); dialog.showModal(); };
   });
-  dialog.addEventListener('cancel',e => { if (busy || pending) { e.preventDefault(); cancel(); } });
+  dialog.addEventListener('cancel',e => { if (busy || pending) { e.preventDefault(); cancelConfirm(); } });
   dialog.addEventListener('close',() => { if (!dialog.open) close(); });
   return {open,get loading() { return loading; },refresh() {
     if (!dialog.open || lobby || busy) return;

@@ -1,4 +1,7 @@
 const cycles={m:'123456789',p:'123456789',s:'123456789',z:null};
+// The sets contain only actual targets of the visible indicators. This private
+// marker carries the variant independently of those ranks (including no dora).
+const includesRed=new WeakSet();
 
 function face(code){
   if(typeof code!=='string'||!/^(?:[mps][0-9]|z[1-7])$/.test(code))return null;
@@ -23,7 +26,10 @@ function addIndicators(targets,codes){
 
 export function publicDoraTargets(view){
   const targets=new Set();
-  if(view&&view.game!=='shanghai')addIndicators(targets,view.dora);
+  if(view&&view.game!=='shanghai'){
+    includesRed.add(targets);
+    addIndicators(targets,view.dora);
+  }
   return targets;
 }
 
@@ -39,20 +45,20 @@ export function winnerDoraTargets(view,result){
 
 export function isDoraTile(code,targets){
   const normalized=face(code);
-  return normalized!==null&&targets?.has(normalized)===true;
+  return normalized!==null&&(targets?.has(normalized)===true||(code[1]==='0'&&includesRed.has(targets)));
 }
 
 export function markDoraElement(element,code,targets){
   if(isDoraTile(code,targets)){
     element.classList.add('mj-dora-tile');
     const label=element.getAttribute('aria-label');
-    if(label)element.setAttribute('aria-label',`${label} · 宝牌`);
+    if(label&&code[1]!=='0')element.setAttribute('aria-label',`${label} · 宝牌`);
   }
   return element;
 }
 
-// The border stays gold in reduced-motion mode. The normal mode also sweeps a
-// faint diagonal band across each face, without washing out the tile glyph.
+// Neutral pearl light runs along a crisp white rim. Reduced-motion users see
+// the rim alone; the face never gets a warm tint or a static wash.
 export function makeDoraGlow(Three,preference=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')){
   const uniforms={phase:{value:-1},animated:{value:0}};
   const material=new Three.ShaderMaterial({uniforms,transparent:true,depthWrite:false,toneMapped:false,
@@ -71,8 +77,8 @@ export function makeDoraGlow(Three,preference=globalThis.matchMedia?.('(prefers-
         float border=smoothstep(-0.064,-0.017,shape)*inside;
         float ray=(faceUv.x+faceUv.y*0.65-phase)/0.14;
         float band=exp(-ray*ray)*animated;
-        float alpha=inside*(0.06+0.20*band)+border*(0.61+0.26*band);
-        gl_FragColor=vec4(mix(vec3(0.95,0.50,0.08),vec3(1.0,0.95,0.57),band),min(alpha,0.91));
+        float alpha=inside*0.145*band+border*(0.57+0.33*band);
+        gl_FragColor=vec4(vec3(0.94+0.06*band),min(alpha,0.93));
         #include <colorspace_fragment>
       }
     `

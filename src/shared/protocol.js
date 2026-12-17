@@ -47,9 +47,19 @@
       -Math.PI * 0.33, -Math.PI * 0.14, Math.PI * 0.04, Math.PI * 0.26]
   };
 
-  const WALK_RULE_DEFAULTS = Object.freeze({ batCost: 16, jumpCost: 10, punchCost: 8, pickupDelayMs: 1500 });
+  const WALK_RULE_DEFAULTS = Object.freeze({ batCost: 16, jumpCost: 10, punchCost: 8, pickupDelayMs: 1500, maxStamina: 100, sprintCostPerSec: 20 });
+  function normalizeWalkRules(rules) {
+    if (!rules || typeof rules !== 'object' || Array.isArray(rules)) return rules;
+    const copy = { ...rules };
+    for (const key of ['maxStamina', 'sprintCostPerSec']) {
+      if (!Object.hasOwn(copy, key)) copy[key] = WALK_RULE_DEFAULTS[key];
+    }
+    return copy;
+  }
   function isWalkRules(rules) {
-    return !!rules && ['batCost', 'jumpCost', 'punchCost'].every(key =>
+    return !!rules && Number.isInteger(rules.maxStamina) && rules.maxStamina >= 50 && rules.maxStamina <= 300 &&
+      Number.isInteger(rules.sprintCostPerSec) && rules.sprintCostPerSec >= 0 && rules.sprintCostPerSec <= 60 &&
+      ['batCost', 'jumpCost', 'punchCost'].every(key =>
       Number.isInteger(rules[key]) && rules[key] >= 0 && rules[key] <= 100) &&
       Number.isInteger(rules.pickupDelayMs) && rules.pickupDelayMs >= 0 &&
       rules.pickupDelayMs <= 10000 && rules.pickupDelayMs % 100 === 0;
@@ -98,6 +108,8 @@
     MAHJONG_CONFIG: 'mahjong_config',
     SET_VOICE_SCOPE: 'set_voice_scope',
     POOL_ACTION: 'pool_action',
+    FOG_ACTION: 'fog_action',
+    FOG_CONFIG: 'fog_config',
     MAHJONG_ACTION: 'mahjong_action',
     VOICE_FRAME: 'voice_frame',
     JOIN: 'join',
@@ -135,6 +147,7 @@
     WORLD_PANEL: 'world_panel',
     LIFT_RIDE: 'lift_ride',
     POOL_STATE: 'pool_state',
+    FOG_STATE: 'fog_state',
     NICKNAME_UPDATED: 'nickname_updated',
     MAHJONG_STATE: 'mahjong_state',
     VOICE_FRAME: 'voice_frame',
@@ -474,6 +487,7 @@
     RIICHI_CLOCKS,
     clubGame,
     WALK_RULE_DEFAULTS,
+    normalizeWalkRules,
     isWalkRules,
     SETTLEMENT_DEFAULTS,
     isSettlementMs,

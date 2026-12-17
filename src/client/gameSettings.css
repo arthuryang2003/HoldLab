@@ -5,11 +5,11 @@
   padding: 20px clamp(16px, 4vw, 24px) 12px;
   overflow: auto;
   overscroll-behavior: contain;
-  border: 1px solid var(--gold-border);
+  border: 1px solid var(--club-control-line);
   border-radius: var(--radius-lg);
   background: linear-gradient(155deg, #202632, #10151e 62%);
   color: var(--hud-text);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65), inset 0 1px 0 var(--gold-soft);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65), inset 0 1px 0 var(--club-line);
   font-size: 14px;
 }
 
@@ -33,18 +33,18 @@
 .game-settings-header h2 {
   margin: 0;
   font-size: 22px;
-  color: var(--gold-bright);
+  color: var(--club-focus);
 }
 
 .game-settings-row {
   grid-template-columns: minmax(5.5em, 1fr) minmax(0, 1.65fr);
   min-height: 48px;
-  border-top: 1px solid var(--gold-soft);
+  border-top: 1px solid var(--club-line);
 }
 
 .game-settings-row input {
   margin: 0;
-  accent-color: var(--gold-bright);
+  accent-color: var(--club-focus);
   cursor: pointer;
 }
 
@@ -62,7 +62,7 @@
 }
 
 .game-settings-slider output {
-  color: var(--gold-bright);
+  color: var(--club-focus);
   font-variant-numeric: tabular-nums;
   text-align: right;
 }
@@ -71,7 +71,7 @@
   justify-self: end;
   width: min(100%, 156px);
   padding: 6px 8px;
-  border: 1px solid var(--gold-border);
+  border: 1px solid var(--club-control-line);
   border-radius: 6px;
   background: var(--bg-mid);
   color: var(--hud-text);
@@ -100,12 +100,12 @@
 }
 
 .game-settings-section {
-  border-top: 1px solid var(--gold-soft);
+  border-top: 1px solid var(--club-line);
 }
 
 .game-settings-section summary {
   padding-block: 12px;
-  color: var(--gold-bright);
+  color: var(--club-focus);
   cursor: pointer;
   font-weight: 700;
 }
@@ -129,7 +129,7 @@
 
 #game-walk-help h3 {
   margin: 0;
-  color: var(--gold-bright);
+  color: var(--club-focus);
   font-size: 14px;
 }
 
@@ -160,7 +160,7 @@
   justify-self: end;
   width: min(100%, 160px);
   padding: 6px 8px;
-  border: 1px solid var(--gold-border);
+  border: 1px solid var(--club-control-line);
   border-radius: 6px;
   background: var(--bg-mid);
   color: var(--hud-text);
@@ -177,11 +177,11 @@
   min-width: 0;
   margin: 4px 0 12px;
   padding: 4px 12px 12px;
-  border: 1px solid var(--gold-border);
+  border: 1px solid var(--club-control-line);
   border-radius: var(--radius-md);
 }
 #settlement-times legend,
-#walk-rules legend { padding-inline: 6px; color: var(--gold-bright); }
+#walk-rules legend { padding-inline: 6px; color: var(--club-focus); }
 #settlement-times .settlement-time-row {
   display: grid;
   grid-template-columns: minmax(2em, 1fr) 32px 7ch 32px;
@@ -191,7 +191,7 @@
 }
 #settlement-times label { grid-area: label; }
 #settlement-times input { grid-area: slider; width: 100%; min-width: 0; }
-#settlement-times output { grid-area: value; color: var(--gold-bright); font-variant-numeric: tabular-nums; text-align: center; }
+#settlement-times output { grid-area: value; color: var(--club-focus); font-variant-numeric: tabular-nums; text-align: center; }
 #desk-controls #settlement-times .settlement-step { display:grid; place-items:center; box-sizing:border-box; width:32px; height:32px; min-width:32px; min-height:32px; padding:0; font:600 16px/1 system-ui; }
 #settlement-times [data-settlement-step="-1"] { grid-area: minus; }
 #settlement-times [data-settlement-step="1"] { grid-area: plus; }
@@ -222,7 +222,7 @@
   width: 100%;
   height: 34px;
   padding: 4px;
-  border: 1px solid var(--gold-border);
+  border: 1px solid var(--club-control-line);
   border-radius: 6px;
   background: var(--bg-mid);
   color: var(--hud-text);
@@ -251,7 +251,7 @@
 .voice-options label { display:grid; grid-template-columns:minmax(80px,.6fr) minmax(110px,1fr); align-items:center; gap:10px; }
 .voice-options label select { width:100%; }
 .terminal-seats { display:grid; grid-template-columns:repeat(2,minmax(110px,1fr)); gap:6px; }
-.terminal-seats div { display:flex; gap:8px; justify-content:space-between; align-items:center; background:#17312c; padding:5px 7px; border-radius:6px; }
+.terminal-seats div { display:flex; gap:8px; justify-content:space-between; align-items:center; background:#1a2232; padding:5px 7px; border-radius:6px; }
 
 #game-settings-modal.sound-only form > :not(header):not(.sound-settings) {display:none!important}
 #game-settings-modal .sound-settings[hidden] {display:none!important}
@@ -269,18 +269,18 @@
 #poker-desk-settings .row {display:flex;flex-wrap:wrap;align-items:end;gap:12px;}
 #poker-desk-settings .row > label {min-width:0;}
 #poker-desk-settings label.desk-check,#world-panel-body label.desk-check {display:flex;flex-direction:row;align-items:center;justify-content:flex-start;gap:8px;min-height:40px;}
-label.desk-check input[type=checkbox] {width:18px;height:18px;min-width:18px;flex:none;appearance:auto;accent-color:#d8b674;margin:0;}
+label.desk-check input[type=checkbox] {width:18px;height:18px;min-width:18px;flex:none;appearance:auto;accent-color:var(--club-accent);margin:0;}
 #leave-confirm-modal {z-index:70;}
 #room-settings {max-height:min(85vh,760px);overflow:auto;}
 #room-floors {border:1px solid #a989565e;border-radius:12px;padding:12px;margin-block:12px;}
 #room-floors h3 {margin:0;}
 #room-floor-list {margin:0;padding:0;list-style:none;}
 #room-floor-list li {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:7px 0;border-bottom:1px solid #a989563a;min-height:39px;}
-#room-floor-list small {color:#dbc39f;}
+#room-floor-list small {color:var(--club-accent);}
 #room-floor-confirm {padding:10px;margin-top:8px;background:#331e1bd9;border:1px solid #ca8a67;border-radius:8px;}
 #room-floor-question {margin:0 0 8px;}
 .room-floor-actions {display:flex;justify-content:flex-end;gap:8px;}
-#room-floor-status {margin:8px 0 0;color:#ffe6c5;}
+#room-floor-status {margin:8px 0 0;color:var(--club-text);}
 @media(max-width:620px){.floor-settings-grid {grid-template-columns:1fr;}}
 .mj-room-actions {pointer-events:auto;}
 #rank-list.cash-ledger .ledger-row {grid-template-columns:minmax(0,1fr) auto;grid-template-areas:'name profit' 'entries stack';}

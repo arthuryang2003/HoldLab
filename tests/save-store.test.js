@@ -1,5 +1,6 @@
 'use strict';
 const { test } = require('node:test');
+const { setImmediate: yieldEventLoop } = require('node:timers/promises');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
@@ -198,4 +199,93 @@ test('oversized on-disk entry is isolated without asking safeStorage to decrypt 
   assert.deepEqual(entries[1],{slot:2,empty:false,broken:true});
   await assert.rejects(()=>observed.read(2,ownerUid),{code:'SAVE_BROKEN'});
   assert.equal(decryptions,1);
+});
+
+
+test('remove is idempotent for empty slots and clears only an owned or broken regular file',async t=>{
+  const {tmp,root,safe,store,file}=await make(t);
+  assert.deepEqual(await store.remove(1,ownerUid),empty);
+  await assert.rejects(()=>fs.access(root),{code:'ENOENT'});
+  for(const invalid of [0,4,'2',null,NaN])await assert.rejects(()=>store.remove(invalid,ownerUid),{code:'SAVE_SLOT'});
+  await assert.rejects(()=>store.remove(2,'\u0000'),{code:'SAVE_OWNER'});
+  const other='other-host';
+  await store.write(1,fixtureData(other));
+  await store.write(2,fixtureData());
+  await fs.writeFile(file(3),Buffer.from('damaged archive'));
+  await assert.rejects(()=>store.remove(1,ownerUid),{code:'SAVE_OWNER'});
+  // A private owner marker in an unsupported but readable checkpoint is still protected.
+  await fs.writeFile(file(1),safe.encryptString(JSON.stringify({...fixtureData(other),version:99})));
+  await assert.rejects(()=>store.remove(1,ownerUid),{code:'SAVE_OWNER'});
+  assert.deepEqual((await store.remove(3,ownerUid))[2],empty[2]);
+  const result=await store.remove(2,ownerUid);
+  assert.deepEqual(result,[{slot:1,empty:false,broken:true},empty[1],empty[2]]);
+  const reopened=createSaveStore(tmp,safe);
+  assert.deepEqual(await reopened.list(ownerUid),result);
+  await assert.rejects(()=>reopened.read(2,ownerUid),{code:'SAVE_NOT_FOUND'});
+  assert.deepEqual(await reopened.remove(2,ownerUid),result);
+  assert.deepEqual(await fs.readdir(root),['slot-1.holdlab']);
+});
+
+test('remove refuses slot symlinks, directory targets and a redirected save directory',async t=>{
+  const {tmp,root,store,file}=await make(t);
+  await fs.mkdir(root);
+  await fs.mkdir(file(2));
+  await assert.rejects(()=>store.remove(2,ownerUid),{code:'SAVE_IO'});
+  const outside=path.join(tmp,'other-directory');
+  await fs.mkdir(outside);
+  const target=path.join(outside,'untouched.txt');
+  await fs.writeFile(target,'keep');
+  try { await fs.symlink(outside,file(3),process.platform==='win32'?'junction':'dir'); }
+  catch(error){ if(['EPERM','EACCES','ENOSYS'].includes(error.code)){t.skip('test platform disallows symlinks');return;}throw error; }
+  await assert.rejects(()=>store.remove(3,ownerUid),{code:'SAVE_IO'});
+  assert.equal((await fs.lstat(file(3))).isSymbolicLink(),true);
+  assert.equal(await fs.readFile(target,'utf8'),'keep');
+  const relocated=path.join(tmp,'original-saves');
+  await fs.rename(root,relocated);
+  await fs.symlink(outside,root,process.platform==='win32'?'junction':'dir');
+  await assert.rejects(()=>store.remove(1,ownerUid),{code:'SAVE_IO'});
+  assert.deepEqual(await fs.readdir(outside),['untouched.txt']);
+});
+
+test('writes and deletions share a mutex across stores rooted at the same directory',async t=>{
+  const {tmp,safe,store}=await make(t);
+  const entered=Promise.withResolvers();
+  const release=Promise.withResolvers();
+  const delayed=createSaveStore(tmp,{
+    isAsyncEncryptionAvailable:async()=>true,
+    encryptStringAsync:async text=>{entered.resolve();await release.promise;return safe.encryptString(text);},
+    decryptStringAsync:async bytes=>({result:safe.decryptString(bytes)})
+  });
+  const first=delayed.write(1,fixtureData());
+  await entered.promise;
+  let resolved=false;
+  const competing=store.remove(1,'other-id').finally(()=>{resolved=true;});
+  // Attach before releasing so a rejection cannot become unhandled.
+  const refused=assert.rejects(competing,{code:'SAVE_OWNER'});
+  await yieldEventLoop();
+  try { assert.equal(resolved,false); }
+  finally { release.resolve(); }
+  await first;
+  await refused;
+  assert.equal((await store.read(1,ownerUid)).owner.clientUid,ownerUid);
+  assert.deepEqual(await store.remove(1,ownerUid),empty);
+});
+
+test('a file externally replaced during deletion is not mistaken for the authenticated checkpoint',async t=>{
+  const {tmp,safe,store,file}=await make(t);
+  await store.write(2,fixtureData());
+  const replacement=fixtureData('new-owner');
+  const replacementBytes=safe.encryptString(JSON.stringify(replacement));
+  const changing=createSaveStore(tmp,{
+    isAsyncEncryptionAvailable:async()=>true,
+    encryptStringAsync:async text=>safe.encryptString(text),
+    decryptStringAsync:async bytes=>{
+      const target=file(2),temp=path.join(tmp,'changed.holdlab');
+      await fs.writeFile(temp,replacementBytes);
+      await fs.rename(temp,target);
+      return {result:safe.decryptString(bytes)};
+    }
+  });
+  await assert.rejects(()=>changing.remove(2,ownerUid),{code:'SAVE_CHANGED'});
+  assert.deepEqual(await store.read(2,'new-owner'),replacement);
 });

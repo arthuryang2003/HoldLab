@@ -8,6 +8,7 @@ const numbers = '一二三四五六七八九';
 const honor = '東南西北白發中';
 const shanghaiHonor = '東南西北中發白';
 const flowers = '梅兰竹菊春夏秋冬';
+const faceInks=Object.freeze({charcoal, jade, vermilion, navy});
 
 export const winds = '东南西北';
 export function tileName(code, game) {
@@ -61,7 +62,7 @@ function engravedText(ctx, text, y, size, color) {
 
 function drawCoin(ctx, x, y, radius, color) {
   ring(ctx, x, y, radius * .94, radius * .19, color);
-  ring(ctx, x, y, radius * .74, radius * .075, color);
+  ring(ctx, x, y, radius * .70, radius * .075, color);
   for (let i = 0; i < 8; i++) {
     const angle = i * Math.PI / 4;
     ctx.save();
@@ -113,7 +114,7 @@ function paintedShape(ctx, color, path) {
   ctx.fill();
 }
 
-function drawSparrow(ctx) {
+function drawSparrow(ctx,{jade,navy,vermilion,charcoal}) {
   ctx.strokeStyle = jade;
   ctx.lineCap = 'round';
   ctx.lineWidth = 7;
@@ -162,20 +163,23 @@ function drawSparrow(ctx) {
   ctx.stroke();
 }
 
-export function tileArt(tile, game) {
-  const shanghai = game === 'shanghai', key = shanghai && tile[0] === 'z' ? `shanghai:${tile}` : tile;
-  if (faces.has(key)) return faces.get(key);
-  const canvas = document.createElement('canvas');
-  canvas.width = 192;
-  canvas.height = 256;
-  const ctx = canvas.getContext('2d');
+export function tileArt(tile,game,{supersample=false}={}) {
+  const shanghai=game==='shanghai';
+  const key=`${supersample?'2x:':''}${shanghai&&tile[0]==='z'?'shanghai:':''}${tile}`;
+  if(faces.has(key))return faces.get(key);
+  const canvas=document.createElement('canvas');
+  const resolution=supersample?2:1;
+  canvas.width=192*resolution;
+  canvas.height=256*resolution;
+  const ctx=canvas.getContext('2d');
+  if(supersample)ctx.scale(resolution,resolution);
   const suit = tile[0];
   const red = tile[1] === '0';
   const rank = Number(tile[1]) || 5;
 
   if (suit === 'm') {
-    engravedText(ctx, numbers[rank - 1], 73, 105, red ? vermilion : charcoal);
-    engravedText(ctx, '萬', 179, 95, vermilion);
+    engravedText(ctx,numbers[rank-1],73,105,red?vermilion:charcoal);
+    engravedText(ctx,'萬',179,95,vermilion);
   } else if (suit === 'f') {
     // Flowers are individually identifiable public tiles, independent of hand art.
     for (let petal = 0; petal < 5; petal++) {
@@ -183,7 +187,7 @@ export function tileArt(tile, game) {
       disk(ctx, 96 + Math.sin(angle) * 21, 70 - Math.cos(angle) * 21, 13, rank <= 4 ? '#b8437a' : vermilion);
     }
     disk(ctx, 96, 70, 9, '#d7a651');
-    engravedText(ctx, flowers[rank - 1], 167, 96, jade);
+    engravedText(ctx,flowers[rank-1],167,96,jade);
   } else if (suit === 'z' && rank === (shanghai ? 7 : 5)) {
     ctx.strokeStyle = navy;
     ctx.lineWidth = 8;
@@ -193,10 +197,10 @@ export function tileArt(tile, game) {
     ctx.lineWidth = 3;
     ctx.strokeRect(48, 58, 96, 140);
   } else if (suit === 'z') {
-    engravedText(ctx, (shanghai ? shanghaiHonor : honor)[rank - 1], 128, 136,
-      rank === (shanghai ? 5 : 7) ? vermilion : rank === 6 ? jade : charcoal);
+    engravedText(ctx,(shanghai?shanghaiHonor:honor)[rank-1],128,136,
+      rank===(shanghai?5:7)?vermilion:rank===6?jade:charcoal);
   } else if (suit === 's' && rank === 1) {
-    drawSparrow(ctx);
+    drawSparrow(ctx,faceInks);
   } else {
     for (const [column, row] of pipLayout[rank] ?? []) {
       const accent = (rank === 3 || rank === 5) && row === 0 && column === 0;
@@ -205,13 +209,13 @@ export function tileArt(tile, game) {
       const y = 128 + row * 45;
       if (suit === 'p') {
         const radius = rank === 1 ? 64 : rank === 2 ? 36 : rank <= 5 ? 25 : rank <= 7 ? 23 : 20;
-        drawCoin(ctx, x, y, radius, color);
+        drawCoin(ctx,x,y,radius,color);
       } else {
         ctx.save();
         ctx.translate(x, y);
         ctx.scale(rank >= 7 ? 1.24 : 1.54, rank === 8 ? .72 : rank >= 6 ? .85 : 1.06);
         if (rank === 8) ctx.rotate((row > 0 ? 1 : -1) * Math.sign(column) * (Math.abs(row) > 1 ? .32 : -.46));
-        drawBamboo(ctx, 0, 0, color);
+        drawBamboo(ctx,0,0,color);
         ctx.restore();
       }
     }

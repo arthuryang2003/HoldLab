@@ -1,0 +1,312 @@
+#fogbell-floor {
+  position: fixed;
+  inset: 0;
+  z-index: 12;
+  pointer-events: none;
+  color: #ece9dd;
+  --fog-ink: #e9eadf;
+  --fog-muted: #bbc9ce;
+  --fog-gold: #ecd39b;
+  --fog-border: #c4b08055;
+}
+#fogbell-floor[hidden], #fogbell-floor [hidden] { display: none !important; }
+#fogbell-floor .fogbell-hud {
+  pointer-events: auto;
+  position: absolute;
+  inset-block-start: calc(clamp(50px, 8dvh, 84px) + 38px);
+  inset-inline-end: clamp(9px, 1.7vw, 26px);
+  inline-size: min(290px, 34vw);
+  max-block-size: calc(100dvh - clamp(50px, 8dvh, 84px) - 54px);
+  box-sizing: border-box;
+  overflow: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: clamp(10px, 1.3vw, 16px);
+  border: 1px solid var(--fog-border);
+  border-radius: 12px;
+  background: linear-gradient(155deg, #142740ee, #091321f5 72%);
+  box-shadow: 0 9px 28px #03090f77;
+  font: 13px/1.45 system-ui, sans-serif;
+}
+#fogbell-floor .fogbell-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 2px 8px;
+  padding-block-end: 7px;
+  border-block-end: 1px solid var(--fog-border);
+}
+#fogbell-floor h2 {
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--fog-gold);
+  font-size: clamp(16px, 1.5vw, 22px);
+  line-height: 1.22;
+}
+#fogbell-floor p { margin: 0; }
+#fogbell-floor .fogbell-phase { grid-column: 1 / -1; }
+#fogbell-floor .fogbell-phase { color: var(--fog-ink); font-weight: 700; margin-top: 4px; }
+#fogbell-floor .fogbell-prompt { color: var(--fog-muted); }
+#fogbell-floor .fogbell-time {
+  color: var(--fog-gold);
+  font-size: 12px;
+  padding: 1px 7px;
+  border-radius: 10px;
+  border: 1px solid var(--fog-border);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+#fogbell-floor .fogbell-private {
+  background: #b8a77913;
+  border: 1px solid var(--fog-border);
+  border-radius: 8px;
+  padding: 7px 9px;
+}
+#fogbell-floor .fogbell-identity { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 9px; }
+#fogbell-floor .fogbell-identity strong { color: var(--fog-gold); }
+#fogbell-floor .fogbell-identity small { flex-basis: 100%; color: var(--fog-muted); }
+#fogbell-floor .fogbell-icon {
+  flex: 0 0 22px;
+  inline-size: 22px;
+  block-size: 22px;
+  color: var(--fog-gold);
+  stroke: currentColor;
+  stroke-width: 1.45;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+}
+#fogbell-floor .fogbell-prompt, #fogbell-floor .fogbell-status { overflow-wrap: anywhere; }
+#fogbell-floor .fogbell-actions { display: flex; flex-wrap: wrap; gap: 5px; }
+#fogbell-floor .fogbell-admin { padding-block-start: 4px; }
+#fogbell-floor .fogbell-button {
+  appearance: none;
+  min-block-size: 30px;
+  max-inline-size: 100%;
+  border: 1px solid #a89b7477;
+  border-radius: 6px;
+  padding: 3px 9px;
+  background: #213747;
+  color: #f3ebd6;
+  font: inherit;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+#fogbell-floor .fogbell-button:hover:not(:disabled) { background: #385062; }
+#fogbell-floor .fogbell-button:disabled { opacity: .5; cursor: default; }
+#fogbell-floor .fogbell-button:focus-visible, #fogbell-floor .fogbell-fold > summary:focus-visible,
+#fogbell-floor input:focus-visible { outline: 2px solid var(--fog-gold); outline-offset: 2px; }
+#fogbell-floor .fogbell-primary { background: #ddc393; border-color: #ebd7a8; color: #132635; font-weight: 700; }
+#fogbell-floor .fogbell-primary:hover:not(:disabled) { background: #f2daab; }
+#fogbell-floor .fogbell-quiet { min-block-size: 28px; font-size: 12px; }
+#fogbell-floor .fogbell-fold { min-inline-size: 0; border-block-start: 1px solid #a4b3bc33; padding-block-start: 5px; }
+#fogbell-floor .fogbell-fold > summary { color: var(--fog-gold); cursor: pointer; overflow-wrap: anywhere; }
+#fogbell-floor :is(.fogbell-fold > ol, .fogbell-fold > ul, .fogbell-clues) {
+  list-style: none;
+  padding: 0;
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+  color: var(--fog-muted);
+}
+#fogbell-floor .fogbell-seats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px 8px;
+  font-size: 12px;
+}
+#fogbell-floor .fogbell-messages { max-block-size: min(18vh, 130px); overflow: auto; }
+#fogbell-floor .fogbell-messages > li { display: grid; gap: 1px; margin: 0 0 5px; }
+#fogbell-floor .fogbell-messages strong { color: var(--fog-gold); font-size: 11px; }
+#fogbell-floor .fogbell-messages span { white-space: pre-wrap; }
+#fogbell-floor .fogbell-whisper .fogbell-actions, #fogbell-floor .fogbell-form { margin-block-start: 5px; }
+#fogbell-floor .fogbell-form { display: flex; gap: 5px; }
+#fogbell-floor .fogbell-form input {
+  flex: 1;
+  min-inline-size: 0;
+  padding: 4px 7px;
+  border: 1px solid #a4b3bc88;
+  border-radius: 6px;
+  background: #07131c;
+  color: var(--fog-ink);
+  font: inherit;
+}
+#fogbell-floor .fogbell-status { color: var(--fog-gold); }
+#fogbell-floor .fogbell-status:empty { display: none; }
+#fogbell-floor .fogbell-editor-dialog {
+  pointer-events: auto;
+  inline-size: min(680px, calc(100vw - 30px));
+  box-sizing: border-box;
+  max-block-size: calc(100dvh - 30px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--fog-ink);
+  background: #102231;
+  border: 1px solid var(--fog-border);
+  border-radius: 12px;
+}
+#fogbell-floor .fogbell-editor-dialog::backdrop { background: #060d17a8; }
+@media (max-width: 760px) {
+  #fogbell-floor .fogbell-hud { inline-size: min(254px, 41vw); font-size: 12px; }
+}
+@media (max-height: 600px) {
+  #fogbell-floor .fogbell-hud { gap: 6px; }
+}
+
+#fogbell-floor .fogbell-announcement {
+  padding: 8px 10px;
+  border-inline-start: 2px solid var(--fog-gold);
+  background: #dfc48d17;
+  color: var(--fog-gold);
+  border-radius: 0 6px 6px 0;
+  overflow-wrap: anywhere;
+}
+#fogbell-floor .fogbell-history { max-block-size: min(170px, 26dvh); overflow: auto; overscroll-behavior: contain; }
+#fogbell-floor .fogbell-history > li + li { margin-block-start: 5px; }
+#fogbell-floor .fogbell-seats > li { align-content: center; }
+
+#fogbell-floor [aria-pressed='true'] { border-color: var(--fog-gold); background: #3b4351; }
+#fogbell-floor [data-action='script'] { align-self: start; }
+#fogbell-floor .fogbell-script-body h3 { margin: 14px 0 6px; color: var(--fog-gold); font-size: 15px; }
+#fogbell-floor .fogbell-script-body p { margin-block: 7px; color: var(--fog-muted); }
+#fogbell-floor .fogbell-script-roles { list-style: none; padding: 0; }
+#fogbell-floor .fogbell-script-roles > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 8px;
+  padding: 6px 0;
+  border-block-start: 1px solid var(--fog-border);
+}
+#fogbell-floor .fogbell-script-roles small { flex-basis: 100%; color: var(--fog-muted); }
+
+#table-screen.fogbell-room :is(#pot-display, #board, .opponents-layer) { display: none !important; }
+
+#fogbell-floor .fogbell-panel-toggle {
+  pointer-events: auto;
+  position: absolute;
+  inset-block-start: clamp(50px, 8dvh, 84px);
+  inset-inline-end: clamp(9px, 1.7vw, 26px);
+  background: #0e1d30ed;
+  border-color: #c4b08088;
+  color: var(--fog-gold);
+}
+#fogbell-floor .fogbell-article-link {
+  padding: 4px 0;
+  border: 0;
+  color: #b9daf1;
+  background: transparent;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+#fogbell-floor .fogbell-ability {
+  flex-basis: 100%;
+  line-height: 1.6;
+  margin-block: 5px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#fogbell-floor .fogbell-reader iframe {
+  display: block;
+  width: 100%;
+  height: clamp(150px, 25vh, 250px);
+  border: none;
+  border-radius: 6px;
+  margin-top: 6px;
+  background: #faf7ed;
+  color-scheme: light;
+}
+
+#fogbell-floor [data-phase="finished"] .fogbell-seats { grid-template-columns: 1fr; }
+#fogbell-floor [data-phase="finished"] .fogbell-prompt {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--fog-gold);
+  text-align: center;
+}
+#fogbell-floor .fogbell-admin {
+  position: sticky;
+  bottom: 0;
+  background: #101e30;
+  border-top: 1px solid var(--fog-border);
+  padding-block: 7px;
+}
+
+.fogbell-library-actions {display:flex;gap:6px;flex-wrap:wrap}
+.fogbell-library-actions button {flex:1 0 auto}
+
+#fogbell-floor .fogbell-library-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  padding-block: 3px;
+}
+#fogbell-floor .fogbell-library-actions button {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+#fogbell-floor .fogbell-hud[data-phase="waiting"] .fogbell-library-actions button:first-child {
+  color: #172130;
+  background: var(--fog-gold);
+}
+#fogbell-floor .fogbell-hud[data-phase="waiting"] .fogbell-prompt {
+  padding: 7px 9px;
+  border-radius: 6px;
+  background: #24354d60;
+}
+@media (max-width: 540px) {
+  #fogbell-floor .fogbell-hud {
+    inline-size: min(330px, calc(100vw - 20px));
+  }
+}
+
+/* Clocktower desk: put the current stage, identity and action ahead of tools. */
+#fogbell-floor .fogbell-hud { gap: 10px; background: linear-gradient(155deg,#192e46f7,#101d2cfb 60%,#0c1623fd); box-shadow: 0 12px 30px #03090f80; }
+#fogbell-floor .fogbell-header { padding-block-end: 9px; }
+#fogbell-floor .fogbell-phase { font-size: 12px; letter-spacing: .04em; color: #c8d8ec; }
+#fogbell-floor .fogbell-time { background: #ecd39b16; }
+#fogbell-floor .fogbell-private { background: #d6bd8412; padding: 9px 10px; }
+#fogbell-floor .fogbell-identity strong { font-size: 16px; }
+#fogbell-floor .fogbell-identity .fogbell-ability { line-height: 1.55; }
+#fogbell-floor .fogbell-hud[data-phase=waiting] .fogbell-library-actions { gap: 6px; }
+#fogbell-floor .fogbell-hud .fogbell-button:focus-visible, #fogbell-floor dialog :is(input,select,button,summary):focus-visible { outline: 2px solid #7cd9eb; outline-offset: 2px; }
+
+/* Keep the current decision above reference material in the seated HUD. */
+#fogbell-floor .fogbell-hud { inline-size: min(350px, max(255px, 35vw), calc(100vw - 20px)); }
+#fogbell-floor .fogbell-hud[data-phase=waiting] .fogbell-admin { order: -1; }
+#fogbell-floor .fogbell-hud[data-phase=waiting] .fogbell-header { order: -3; }
+#fogbell-floor .fogbell-hud[data-phase=waiting] > .fogbell-prompt { order: -2; }
+#fogbell-floor .fogbell-actions:has(.fog-brewing-controls),
+#fogbell-floor .fogbell-actions:has(.fog-brewing-start) {
+  border: 1px solid #9aaed64a; padding: 8px; border-radius: 8px; background: #182b40;
+}
+#fogbell-floor .fogbell-tools > :not(summary) { margin-block-start: 6px; }
+#fogbell-floor .fogbell-seats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+#fogbell-floor .fogbell-seats li { min-inline-size: 0; border-radius: 7px; padding: 4px; background: #142337; }
+#fogbell-floor .fogbell-seat-name { overflow-wrap: anywhere; line-height: 1.25; }
+/* Poker seat card markup/palette; only the overlay positioning and status differ. */
+#fogbell-floor .fogbell-table-cards { position: absolute; inset: 0; z-index: 0; pointer-events: none; }
+#fogbell-floor :is(.fogbell-hud,.fogbell-panel-toggle) { z-index: 2; }
+#fogbell-floor .fogbell-table-card { position: fixed; transform: none; pointer-events: auto; }
+#fogbell-floor .fogbell-table-card > .seat-card.is-opponent {
+  box-sizing: border-box; position: relative; width: 100%; height: 100%; justify-content: center;
+  padding: 2px 6px; text-align: start; cursor: pointer; overflow: hidden; inset: auto;
+}
+#fogbell-floor .fogbell-table-card .seat-top-row { min-width: 0; }
+#fogbell-floor .fogbell-table-card .seat-name { font-size: clamp(11px,1.18vw,14.5px); }
+#fogbell-floor .fogbell-table-card .seat-avatar { width: clamp(22px,2.35vw,29px); height: clamp(22px,2.35vw,29px); }
+#fogbell-floor .fog-card-status { color: #bdc7d4; font: 600 10px/1.15 system-ui,sans-serif; white-space: nowrap; }
+#fogbell-floor .fogbell-table-card :is(.seat-card:hover,.seat-card:focus-visible) { outline: 2px solid var(--fog-gold); outline-offset: -2px; }
+#fogbell-floor .fog-card-self > .seat-card { box-shadow: inset 0 0 0 1px #e4c58499, var(--shadow-sm); }
+#fogbell-floor .fog-card-dead > .seat-card { filter: saturate(.48); }
+#fogbell-floor .fog-card-speaking > .seat-card { border-color: #8ad7b0; }
+#fogbell-floor .fog-card-nominee > .seat-card { border-color: #ed9a82; }
+#fogbell-floor .fog-card-unread .fog-card-status { color: #8be5f1; }
+#fogbell-floor .fog-card-selected > .seat-card { border-color: #f1d08a; box-shadow: 0 0 0 2px #e6bd6655; }
+
+#fogbell-floor .fogbell-whisper > summary { min-block-size: 27px; font-weight: 700; }
+#fogbell-floor .fogbell-whisper .fogbell-prompt { margin-block-end: 5px; }
+#fogbell-floor .fogbell-status:empty { display: none; }

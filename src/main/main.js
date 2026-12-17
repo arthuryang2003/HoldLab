@@ -232,12 +232,13 @@ async function loadSavedRoom(data, checkCurrent) {
 
 function registerIpc() {
   const saves=require('./saveStore').createSaveStore(app.getPath('userData'),safeStorage);
-  for(const action of ['list','write','read']){
+  for(const action of ['list','write','read','delete']){
     ipcMain.handle('holdlab:room-save-'+action,(event,request)=>queueRoomOperation(async()=>{
       const validate=()=>checkSaveRequest(event,request,action);
       validate();
       const {ownerUid,slot}=request;
       if(action==='list')return saves.list(ownerUid);
+      if(action==='delete')return saves.remove(slot,ownerUid);
       if(action==='write'){
         await saves.write(slot,room.exportSave(ownerUid),{overwrite:request.overwrite});
         return saves.list(ownerUid);
@@ -371,6 +372,21 @@ function registerIpc() {
     // Let the IPC reply reach the renderer before the updater takes over.
     if (result.ok) setTimeout(() => app.quit(), 400);
     return result;
+  });
+  ipcMain.handle('holdlab:open-wiki-rule',async (_e,title)=>{
+    const url=require('../games/fogbell/wiki').ruleURL(title);
+    if(!url)return false;
+    try{await shell.openExternal(url);return true;}catch{return false;}
+  });
+  ipcMain.handle('holdlab:open-role-page', async (_e, id) => {
+    const address = require('../games/fogbell/wiki').articleURL(id);
+    if (!address) return false;
+    try {
+      await shell.openExternal(address);
+      return true;
+    } catch {
+      return false;
+    }
   });
   ipcMain.handle('holdlab:open-external', async (_e, url) => {
     if (typeof url !== 'string' || !URL.canParse(url)) return false;
@@ -536,6 +552,10 @@ function runSmoke(win) {
         if(argv.includes('--smoke-saves')){
           if(!userDataArg)throw Error('save smoke requires isolated user data');
           await require('./saveSmoke')({argv,js,until,verifyControls,shot,getRoom:()=>room,wc});
+          return complete();
+        }
+        if(argv.includes('--smoke-fogbell')){
+          await require('./fogbellSmoke')({js,until,shot,getRoom:()=>room,argv,wc});
           return complete();
         }
         if(argv.includes('--smoke-club-mahjong')){
@@ -1102,11 +1122,15 @@ function runSmoke(win) {
               byId('btn-table-options').click();
               const add=[...document.querySelectorAll('#poker-terminal-seats button')].find(b=>b.textContent==='添加 AI');
               if(!add||add.disabled)return {ok:false,detail:'no club desk AI control'};
+              const initialStack=byId('create-stack').value;
+              byId('create-stack').value=String(Number(initialStack)+100);
               add.click();
               if(byId('add-ai-modal').hidden)return {ok:false,detail:'missing AI modal'};
               byId('add-ai-confirm').click();
               if(!await waitFor(()=>!walking()&&!byId('btn-start').disabled&&window.HoldLab3D.getClubPresentation().selfNameRect===null))return {ok:false,detail:'seated name or setup incorrect'};
-              byId('btn-table-options').click();
+              if(!await waitFor(()=>options.open&&[...document.querySelectorAll('#poker-terminal-seats button')].some(b=>b.textContent==='移除 AI')))return {ok:false,detail:'AI did not return to table settings'};
+              if(byId('create-stack').value!==String(Number(initialStack)+100))return {ok:false,detail:'adding AI reset table settings'};
+              byId('create-stack').value=initialStack;
               if(!options.open||byId('save-start').disabled)return {ok:false,detail:'no club start control'};
               byId('save-start').click();
             }else {
@@ -1166,15 +1190,19 @@ function runSmoke(win) {
             if (byId('walk-rules').hidden !== classic) return { ok: false, detail: 'walk rules visibility' };
             if (!classic) {
               const cost = byId('rule-punchCost');
+              const maxStamina = byId('rule-maxStamina'), sprint = byId('rule-sprintCostPerSec');
+              for(const [input,value] of [[maxStamina,'150'],[sprint,'32']]){
+                input.value=value;input.dispatchEvent(new Event('input',{bubbles:true}));
+              }
               document.querySelector('[data-for="rule-punchCost"][data-rule-step="1"]').click();
               if (cost.value !== '9') return { ok: false, detail: 'walk rule increment' };
               byId('walk-rules-save').click();
-              if (!await waitFor(() => byId('walk-rules-save').textContent === '已应用' && cost.value === '9')) {
+              if (!await waitFor(() => byId('walk-rules-save').textContent === '已应用' && cost.value === '9' && maxStamina.value==='150' && sprint.value==='32')) {
                 return { ok: false, detail: 'walk rules not confirmed' };
               }
               byId('walk-rules-reset').click();
               byId('walk-rules-save').click();
-              if (!await waitFor(() => byId('walk-rules-save').textContent === '已应用' && cost.value === '8')) {
+              if (!await waitFor(() => byId('walk-rules-save').textContent === '已应用' && cost.value === '8' && maxStamina.value==='100' && sprint.value==='20')) {
                 return { ok: false, detail: 'walk rules reset' };
               }
             }

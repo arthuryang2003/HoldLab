@@ -145,15 +145,17 @@ async function exercise() {
       const slots=[...document.querySelectorAll('#mj-round .mj-dora > .mj-mini')];
       const hand=[...document.querySelectorAll('#mj-hand .mj-dora-tile')];
       const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
-      const animation=hand[0]?getComputedStyle(hand[0],'::before').animationName:'none';
+      const style=hand[0]?getComputedStyle(hand[0],'::before'):null;
+      const animation=style?.animationName??'none';
+      const neutral=style?style.borderColor==='rgb(255, 255, 255)':true;
       const data=${renderer==='club'}?fixtureClub.getClubPresentation():document.getElementById('mj-stage').dataset;
       return {slots:slots.map(n=>n.dataset.tile??null),visible:slots.every(n=>n.checkVisibility()),
         indicatorGold:slots.some(n=>n.classList.contains('mj-dora-tile')),
-        hand:hand.map(n=>n.dataset.tile),animation,reduced,count:Number(data.doraCount),
+        hand:hand.map(n=>n.dataset.tile),animation,neutral,reduced,count:Number(data.doraCount),
         animated:String(data.doraAnimated)==='true'};
     })()`);
     assert.deepEqual(summary.slots,[...indicators,...Array(5-indicators.length).fill(null)]);
-    assert.equal(summary.visible,true);assert.equal(summary.indicatorGold,false);
+    assert.equal(summary.visible,true);assert.equal(summary.indicatorGold,false);assert.equal(summary.neutral,true);
     assert.deepEqual(summary.hand,expectedHand);
     assert.equal(summary.count,expectedCount);
     if(expectedHand.length)assert.equal(summary.animation,summary.reduced?'none':'mj-dora-sweep');
@@ -221,6 +223,9 @@ async function exercise() {
   assert.deepEqual(await js(`(()=>{const s=document.getElementById('mj-stage').dataset;return [Number(s.riverScale),Number(s.exposedScale)]})()`),[1,1]);
   await verifyDora('direct',5,['m0','m5','z1']);
   await screenshot('01-direct-riichi');
+  await render({...riichi,dora:['m0']},'direct');
+  await verifyDora('direct',0,['m0','m6'],['m0']);
+  await render(riichi,'direct');
   assert.equal(await js(`document.getElementById('mj-yaku').click();!!document.querySelector('dialog.yaku-guide[open] .yaku-card')`),true);
   await js(`document.querySelector('dialog.yaku-guide').close();document.getElementById('mj-pause').click()`);
   assert.deepEqual(await js(`moves.at(-1)`),{action:'pause',roundId:1,revision:2});
@@ -322,6 +327,9 @@ async function exercise() {
   assert.ok(p.centerWinds.some(w=>w.seat===2&&w.rel===0&&w.active));
   await verifyDora('club',5,['m0','m5','z1']);
   await screenshot('03-club-riichi');
+  await render({...declared,dora:['m0']},'club');
+  await verifyDora('club',0,['m0','m6'],['m0']);
+  await render(declared,'club');
   const overflowed={...declared,revision:4,seats:declared.seats.map((s,i)=>i===0?{...s,points:999999999}:s)};
   await render(overflowed,'club');
   const fallback=await requireSame(beforeSit);

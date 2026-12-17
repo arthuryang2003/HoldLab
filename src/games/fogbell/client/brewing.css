@@ -1,0 +1,79 @@
+#fogbell-floor .fog-brewing-editor {
+  width: min(740px, calc(100vw - 24px));
+  padding: 0;
+  overflow: hidden;
+  max-height: calc(100dvh - 24px);
+  color: #edf2f6;
+  background: #101e2e;
+}
+#fogbell-floor .fog-brewing-editor[open] { display: flex; flex-direction: column; }
+#fogbell-floor .fog-editor-header, #fogbell-floor .fog-editor-footer { flex: none; padding: 10px clamp(10px, 2vw, 20px); }
+#fogbell-floor .fog-editor-header { display: grid; gap: 7px; border-bottom: 1px solid #aa926151; }
+#fogbell-floor .fog-editor-footer { display: grid; gap: 6px; border-top: 1px solid #aa926151; }
+#fogbell-floor .fog-editor-heading { justify-content: space-between; align-items: center; }
+#fogbell-floor .fog-brewing-editor .fogbell-actions { align-items: center; }
+#fogbell-floor .fog-brewing-editor input:not([type=checkbox]), #fogbell-floor .fog-brewing-editor select,
+#fogbell-floor .fog-brewing-start select, #fogbell-floor .fog-brewing-controls select {
+  color: #edf2f6; background: #17283b; border: 1px solid #8b9da7; border-radius: 6px; padding: 5px 8px; max-width: 100%;
+}
+#fogbell-floor .fog-brewing-editor input:not([type=checkbox]) { width: min(30vw, 250px); min-width: 90px; }
+#fogbell-floor .fog-editor-scroll { min-height: 0; overflow: auto; overscroll-behavior: contain; background: #1a2b3c; padding: clamp(8px, 2vw, 20px); }
+#fogbell-floor .fog-editor-status:empty { display: none; }
+#fogbell-floor .fog-editor-verdict { color: #efc38f; font-size: .88rem; }
+#fogbell-floor .fog-editor-verdict[data-valid=true] { color: #b8e1d0; }
+#fogbell-floor .fog-editor-files { min-width: 0; color: #cdd9e0; }
+#fogbell-floor .fog-editor-files summary { cursor: pointer; color: #cdd9e0; font-size: .86rem; }
+#fogbell-floor .fog-editor-files .fogbell-actions { margin-top: 6px; }
+#fogbell-floor .fog-editor-files[open] { max-height: 22vh; overflow: auto; }
+#fogbell-floor .fog-editor-files select { min-width: 0; }
+
+#fogbell-floor .fog-role-sheet {
+  box-sizing: border-box;
+  width: min(100%, 690px);
+  margin: 0 auto;
+  padding: clamp(11px, 3.2vw, 38px);
+  background: #fffcf4;
+  color: #20272a;
+  color-scheme: light;
+  border: 1px solid #d6c5a6;
+  box-shadow: 0 9px 25px #0004, inset 0 0 0 4px #f2eadc;
+  font: 14px/1.52 system-ui, sans-serif;
+}
+#fogbell-floor .fog-role-sheet header { border-block: 1px solid #bdad90; padding-block: 13px; text-align: center; margin-bottom: 18px; }
+#fogbell-floor .fog-role-sheet h2 { color: #232729; font-family: Georgia, 'Songti SC', 'SimSun', serif; font-size: clamp(21px, 3.2vw, 33px); margin: 3px 0 5px; }
+#fogbell-floor .fog-sheet-kicker { font-size: 12px; letter-spacing: .15em; color: #77572e; font-weight: 700; }
+#fogbell-floor .fog-sheet-meta, #fogbell-floor .fog-sheet-empty { color: #505a60; font-size: 13px; }
+#fogbell-floor .fog-sheet-section + .fog-sheet-section { margin-top: 13px; }
+#fogbell-floor .fog-sheet-section h3 { display: flex; justify-content: space-between; align-items: center; margin: 0; padding: 4px 3px; border-block-end: 1px solid #b9ae98; font-size: 14px; letter-spacing: .12em; color: #174c62; }
+#fogbell-floor .fog-sheet-section h3 small { font-size: 12px; letter-spacing: normal; }
+#fogbell-floor .fog-sheet-section[data-category=minion] h3, #fogbell-floor .fog-sheet-section[data-category=demon] h3 { color: #8a3033; }
+#fogbell-floor .fog-sheet-section ul { list-style: none; margin: 0; padding: 0; }
+#fogbell-floor .fog-sheet-row {
+  display: grid; grid-template-columns: clamp(24px, 5vw, 36px) minmax(65px, 16%) minmax(0, 1fr);
+  gap: clamp(4px, 1.3vw, 10px); align-items: start; padding: 7px 3px; min-width: 0;
+  border-block-end: 1px solid #aaa48a38;
+}
+#fogbell-floor .fog-sheet-row strong, #fogbell-floor .fog-sheet-ability { overflow-wrap: anywhere; }
+#fogbell-floor .fog-sheet-icon { width: 23px; height: 23px; padding: 2px; color: #18566f; background: #dfedf2; border-radius: 6px; fill: none; stroke: currentColor; stroke-width: 1.45; stroke-linecap: round; stroke-linejoin: round; box-sizing: border-box; }
+#fogbell-floor [data-category=minion] > .fog-sheet-icon, #fogbell-floor [data-category=demon] > .fog-sheet-icon { color: #8f3436; background: #f5e4df; }
+#fogbell-floor .fog-brewing-role-edit { padding: 10px clamp(5px, 2vw, 15px); }
+#fogbell-floor .fog-brewing-role-edit h3 { margin: 10px 0 3px; padding: 3px 0; color: #ead49c; border-block-end: 1px solid #aa926177; }
+#fogbell-floor .fog-brewing-role-edit .fog-sheet-row { grid-template-columns: 16px 23px minmax(62px, 16%) minmax(0, 1fr); align-items: center; cursor: pointer; }
+#fogbell-floor .fog-brewing-role-edit .fog-sheet-row:has(input:checked) { background: #79b5b619; }
+#fogbell-floor .fog-brewing-role-edit .fog-sheet-row input { margin: 0; accent-color: #a9dbce; }
+#fogbell-floor .fog-brewing-start, #fogbell-floor .fog-brewing-controls { width: 100%; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+#fogbell-floor .fog-brewing-controls p, #fogbell-floor .fog-brewing-start p { flex-basis: 100%; }
+#fogbell-floor .fog-brewing-editor button[aria-pressed=true], #fogbell-floor .fog-brewing-controls button[aria-pressed=true] { background: #ecd5ad; color: #1b2433; }
+#fogbell-floor .fog-action-picker { display: grid; width: 100%; min-width: 0; gap: 7px; }
+#fogbell-floor .fog-action-picker select { width: 100%; font: inherit; }
+#fogbell-floor .fog-action-heading { color: #eed6a2; font-weight: 700; }
+#fogbell-floor .fog-action-detail { font-size: 12px; color: #c3d3dd; }
+#fogbell-floor .fog-action-receipt { padding: 6px 8px; background: #10423d79; border-inline-start: 2px solid #7bb8a6; border-radius: 4px; }
+#fogbell-floor .fog-brewing-script { width: min(745px, calc(100vw - 24px)); }
+#fogbell-floor .fog-sheet-rules { margin-block: 10px; padding: 8px; border: 1px solid #9a8c694d; border-radius: 6px; }
+#fogbell-floor .fog-sheet-rules summary { cursor: pointer; color: #ecd5ad; }
+#fogbell-floor .fog-sheet-rules p { margin-top: 6px; }
+
+#fogbell-floor .fog-brewing-script[open] { display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+#fogbell-floor .fog-brewing-script .fogbell-script-body { min-height: 0; overflow: auto; overscroll-behavior: contain; }
+#fogbell-floor .fog-brewing-script > button { flex: none; align-self: end; }

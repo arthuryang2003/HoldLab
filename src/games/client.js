@@ -1,1 +1,1 @@
-export const load=Object.freeze({pool:()=>import('./pool/client/index.js'),shanghai:()=>import('./mahjong/client/index.js'),poker:()=>import('./poker/client/index.js'),riichi:()=>import('./mahjong/client/index.js')});
+export const load=Object.freeze({fogbell:async()=>globalThis.HoldLabFogbell,pool:()=>import('./pool/client/index.js'),shanghai:()=>import('./mahjong/client/index.js'),poker:()=>import('./poker/client/index.js'),riichi:()=>import('./mahjong/client/index.js')});

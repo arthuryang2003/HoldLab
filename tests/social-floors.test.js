@@ -673,7 +673,7 @@ for(const game of ['riichi','shanghai'])test(`seated 3D ${game} observes only it
   const entered=sit();
   const seated=await host.next('floor_state',m=>m.seated,entered);
   const waiting=await host.next('mahjong_state',m=>m.selfSeat===0,entered);
-  const isEnvironment=m=>Object.keys(m).sort().join()==='floor,lifts,players,type';
+  const isEnvironment=m=>Object.keys(m).sort().join()==='floor,lifts,maxStamina,players,seatHits,type';
   const environment=await host.next('walk_state',isEnvironment,entered);
   assert.ok(host.history.indexOf(environment)>host.history.indexOf(seated));
   assert.deepEqual(environment.players.map(p=>p.clientUid),['room-walker']);
@@ -950,4 +950,68 @@ test('real WebSockets: SNG loser and standing champion get their floor state bef
   const champion=players[championSeat],standFrom=champion.history.length;
   champion.send('stand_up',{floorId:1});
   await assertWalking(championSeat,standFrom);
+});
+
+
+test('shared cars cannot be called away from passengers; only same-floor clients see a Mahjong chair hit', async t=>{
+  const {CLUB_LAYOUT:L,WALK_RULE_DEFAULTS}=require('../src/shared/protocol');
+  const room=new RoomServer({host:'127.0.0.1',port:0,startGame:'empty',walkEnabled:true,disableLanDiscovery:true,
+    liftTimes:{close:90,travel:140,open:80}});
+  const info=await room.start();t.after(()=>room.stop());
+  const a=await session(t,info,'seat-host',{hostKey:info.hostKey}),b=await session(t,info,'swing-peer'),g=await session(t,info,'ground-peer');
+  await Promise.all([a,b,g].map(c=>c.next('walk_state')));
+  const service=room.social,up=service.addFloor(null,'riichi'),floorId=up.id,lift=0;
+  const set=(id,uid,x,z)=>{
+    const p=[...service.world(id).actors.values()].find(p=>p.clientUid===uid);assert.ok(p);
+    return Object.assign(p,{x,z,y:0,dx:0,dz:0,expires:0});
+  };
+  function call(who,uid,id){
+    set(id,uid,L.liftCalls[lift],L.doorZ-1.05);
+    const mark=who.history.length;who.send('world_interact',{floorId:id,liftCall:lift});return mark;
+  }
+  const openAt=(id,i=lift)=>m=>m.floor===id&&m.lifts[i].here&&m.lifts[i].phase==='open';
+  const first=call(a,'seat-host',1);await a.next('walk_state',openAt(1),first);
+  set(1,'seat-host',L.lifts[lift],L.doorZ+L.keypadDepth-1.6);
+  set(1,'swing-peer',L.lifts[lift]-.95,L.cabinCenter);
+  a.send('lift_select',{floorId:1,floor:floorId,instance:up.instance,lift});
+  await Promise.all([a,b].map(c=>c.next('lift_ride',m=>m.to===floorId&&m.phase==='arrived')));
+  const occupied=call(g,'ground-peer',1);
+  await g.next('floor_notice',m=>/轿厢有人/.test(m.message),occupied);
+  assert.equal(service.cabins[lift].floor,floorId);
+  const chair=up.walk.seats[2],s=1+1.72/Math.hypot(chair.x,chair.z);
+  set(floorId,'seat-host',chair.x*s,chair.z*s);
+  a.send('world_interact',{floorId});
+  const seated=await a.next('mahjong_state',m=>m.floorId===floorId&&m.selfSeat===2);
+  const swing=set(floorId,'swing-peer',chair.x*s,chair.z*s);
+  const marks=[a,b,g].map(c=>c.history.length);
+  b.send('walk_input',{floorId,dx:0,dz:0,yaw:Math.atan2(chair.x-swing.x,chair.z-swing.z),attack:true});
+  const hit=m=>m.floor===floorId&&m.seatHits?.some(h=>h.seatIndex===2&&h.hit>0);
+  const [seen,local]=await Promise.all([a.next('walk_state',hit,marks[0]),b.next('walk_state',hit,marks[1])]);
+  assert.deepEqual(seen.seatHits,local.seatHits);assert.equal(seen.maxStamina,100);
+  assert.equal(Object.hasOwn(seen,'nearSeat'),false);assert.equal(Object.hasOwn(seen,'hand'),false);
+  assert.equal(up.table.view('seat-host').revision,seated.revision);
+  await g.barrier();assert.equal(g.history.slice(marks[2]).some(m=>m.seatHits?.some(h=>h.seatIndex===2)),false);
+
+  a.send('set_walk_rules',{rules:{...WALK_RULE_DEFAULTS,maxStamina:55,sprintCostPerSec:33}});
+  const updated=await b.next('walk_state',m=>m.maxStamina===55&&m.players.some(p=>p.clientUid==='swing-peer'&&p.stamina===55));
+  assert.equal(updated.floor,floorId);
+  await g.next('walk_state',m=>m.maxStamina===55&&m.players.some(p=>p.clientUid==='ground-peer'&&p.stamina===55));
+  const moved=call(g,'ground-peer',1);
+  await g.next('walk_state',m=>m.floor===1&&m.lifts[lift].phase==='moving'&&!m.lifts[lift].here,moved);
+  assert.throws(()=>room.exportSave('seat-host'),/电梯/);
+  const again=call(g,'ground-peer',1);
+  await g.next('floor_notice',m=>/正在运行/.test(m.message),again);
+  await g.next('walk_state',openAt(1),moved);
+  const upstairs=await b.next('walk_state',m=>m.floor===floorId&&m.lifts[lift].phase==='away'&&m.lifts[lift].carFloor===1);
+  assert.deepEqual({here:upstairs.lifts[lift].here,number:upstairs.lifts[lift].carFloorNumber},{here:false,number:1});
+  assert.equal(service.blocks(floorId,{x:L.lifts[lift],z:L.cabinCenter},.45),true);
+  const p=set(floorId,'swing-peer',L.lifts[lift],L.doorZ-1.15);
+  b.send('walk_input',{floorId,dx:0,dz:1,yaw:0});
+  await b.next('walk_state',m=>m.floor===floorId&&m.players.some(w=>w.clientUid==='swing-peer'&&w.z>L.doorZ-1.14),b.history.length);
+  await b.barrier();assert.equal(service.inside(p,lift),false);
+  const request=call(b,'swing-peer',floorId);
+  await b.next('walk_state',openAt(floorId),request);
+  assert.equal(service.blocks(floorId,{x:L.lifts[lift],z:L.cabinCenter},.45),false);
+  const away=await g.next('walk_state',m=>m.lifts[lift].phase==='away'&&m.lifts[lift].carFloor===floorId,moved);
+  assert.equal(away.lifts[1].carFloor,1);assert.equal(away.lifts[lift].carFloorNumber,2);
 });

@@ -1,0 +1,17 @@
+#fogbell-floor .fog-knowledge {
+  color: #eef0e8; background: #142538; pointer-events: auto; box-sizing: border-box;
+  width: min(620px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow: auto;
+  color-scheme: dark; padding: clamp(12px, 3vw, 24px); border: 1px solid #a38c5e; border-radius: 14px;
+  box-shadow: 0 20px 70px #0009;
+}
+#fogbell-floor .fog-knowledge::backdrop { background: #050b14b3; }
+#fogbell-floor .fog-knowledge header,#fogbell-floor .fog-knowledge nav { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+#fogbell-floor .fog-knowledge select { max-width: 100%; padding: 5px 8px; background: #21374d; color: #f4f0e6; border: 1px solid #9caebe; border-radius: 5px; font: inherit; }
+#fogbell-floor .fog-knowledge-body { padding: clamp(14px, 3vw, 22px); background: #fffaf0; color: #293237; border: 1px solid #dac8a7; border-radius: 7px; line-height: 1.65; }
+#fogbell-floor .fog-knowledge-status { color: #bed6d1; font-size: 12px; margin-bottom: 6px; }
+#fogbell-floor .fog-knowledge-meta { color: #5b5a54; font-size: 13px; }
+#fogbell-floor .fog-knowledge-body h2 { color: #213944; margin-top: 3px; }
+#fogbell-floor .fog-knowledge-body h3 { font-size: 15px; color: #25546b; margin: 10px 0 2px; }
+#fogbell-floor .fog-knowledge-body section + section { border-top: 1px solid #a38c5e52; margin-top: 13px; }
+#fogbell-floor .fog-knowledge-body ul { padding-inline-start: 20px; margin-block: 4px; }
+#fogbell-floor .fog-knowledge-body li + li { margin-block-start: 4px; }

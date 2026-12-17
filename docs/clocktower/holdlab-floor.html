@@ -1,0 +1,518 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HoldLab 的钟楼楼层设计 · HoldLab</title><style>*{box-sizing:border-box}html{scroll-padding-top:22px}body{margin:0;color:#1d3038;background:#f7f6f1;font:16px/1.82 "Microsoft YaHei UI","PingFang SC",sans-serif;--accent:#156359;--tint:#e3f0eb;--line:#d6dfdb}body.plan{--accent:#854032;--tint:#f7eae3;--line:#e1d8cd}main{margin:auto;max-width:1390px;display:grid;grid-template-columns:244px minmax(0,1fr);gap:clamp(25px,4vw,64px);padding:0 4% 90px}aside{position:sticky;top:0;height:100vh;overflow:auto;display:flex;flex-direction:column;gap:20px;padding:46px 0 28px}aside b,header small{font:700 13px/1.5 "Segoe UI",sans-serif;letter-spacing:.14em;color:var(--accent)}aside small{font-size:13px;color:#526668}nav{display:grid;gap:4px}nav a,aside>a{padding:10px 12px;border-radius:6px;font-size:14px;font-weight:600;line-height:1.55;color:#364951;text-decoration:none}nav a.active,nav a:hover,aside>a:hover{background:var(--tint);color:var(--accent)}aside>a{border:1px solid var(--line);color:var(--accent)}aside a.back{border:0;margin-top:auto}article{min-width:0;padding-top:32px}header{padding:32px 36px;color:white;background:#183837;border-radius:14px;margin-bottom:27px}body.plan header{background:#422e32}header small{color:#ffdb98;display:block}h1{font-size:clamp(27px,3vw,42px);letter-spacing:-.02em;line-height:1.36;margin:16px 0 20px}header div{display:flex;flex-wrap:wrap;gap:10px 25px;font-size:14px;color:#f4efe1}h2{margin:42px 0 18px;font-size:26px;line-height:1.5;color:var(--accent);border-top:1px solid var(--line);padding-top:18px}h3{margin:30px 0 10px;color:#233f42;font-size:20px}p{margin:14px 0}article>p.note{padding:15px 22px;border-left:4px solid var(--accent);background:var(--tint);border-radius:0 8px 8px 0}li{padding:3px 0}ol{padding-left:1.6em}li::marker{font-weight:bold;color:var(--accent)}a{color:var(--accent);text-underline-offset:4px;text-decoration-color:#a2b2ab}a:hover{color:#9e4119;text-decoration-thickness:2px}a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #bf7027;outline-offset:3px}p,td,th{overflow-wrap:anywhere}table{width:100%;font-size:14px;line-height:1.72;border-spacing:0;border-collapse:separate;border-radius:9px;overflow:hidden;background:#fff;border:1px solid var(--line);margin:12px 0 24px;text-align:left}th,td{padding:10px 14px;vertical-align:top}td:first-child{font-weight:600;min-width:7em}th{background:var(--tint);font-weight:700;color:var(--accent)}td{border-top:1px solid var(--line)}tr:nth-child(even) td{background:#fafbf9}tbody tr:hover td{background:#fff4dd}code,pre{font:14px/1.6 Consolas,monospace;overflow-wrap:anywhere;border-radius:5px;background:#eff1ed;color:#364954;padding:2px 4px}pre{padding:18px;overflow:auto}pre code{padding:0}table.roles{table-layout:fixed}table.roles th:nth-child(1){width:20%}table.roles th:nth-child(2){width:24%}table.roles th:nth-child(3){width:17%}.roles td{padding:7px 12px}.roles code{background:transparent;padding:0}button,input,select{border:1px solid #b6c5be;border-radius:6px;padding:9px 12px;font:inherit;font-size:14px;background:#fff;color:inherit}button{cursor:pointer;color:var(--accent);font-weight:600}button:hover{background:var(--tint)}form{background:var(--tint);padding:14px;display:flex;gap:9px;align-items:center;flex-wrap:wrap;position:sticky;top:0;z-index:1;border-radius:9px}form input{flex:1;min-width:160px}output{font-size:14px;color:var(--accent);font-weight:bold}footer{font-size:14px;padding-top:18px;border-top:1px solid var(--line);margin-top:30px}footer a{margin-right:20px}[hidden]{display:none!important}
+@media(max-width:960px){main{display:block;padding:0 4% 50px}aside{position:static;height:auto;padding:19px 0 0;gap:9px}nav{display:flex;overflow:auto}nav a{white-space:nowrap}aside small,aside button,aside .back{display:none}aside>a{width:fit-content;padding:4px 8px}article{padding-top:14px}header{padding:23px}h2{font-size:22px}}
+@media(max-width:640px){body{font-size:15px}table,tbody,tr,td{display:block;width:100%}thead{display:none}tr+tr{border-top:2px solid var(--line)}td,.roles td{padding:7px 12px;border:0}td:before{content:attr(data-name);display:inline-block;min-width:5.5em;margin-right:9px;color:var(--accent);font-weight:bold;font-size:13px}td:first-child{background:var(--tint)!important}.roles tr{display:grid;grid-template-columns:1fr 1fr}.roles td:nth-child(-n+2){background:var(--tint)!important}.roles td:before{display:none}.roles td:last-child{grid-column:1/3}.roles td{padding:5px 9px}form{padding:8px;gap:6px}form input{width:100%;flex-basis:100%}input,select,button{padding:6px 9px}}
+@page{size:A4;margin:16mm 14mm 18mm}
+@media print{*{print-color-adjust:exact}body{font-size:10pt;line-height:1.6;background:white}main{display:block;max-width:none;padding:0}aside,form,footer{display:none}article{padding:0}header{padding:16px 20px;margin-bottom:16px}h1{font-size:21pt}header div{font-size:10pt}h2{font-size:16pt;margin:14pt 0 8pt;padding-top:6pt}h3{font-size:13pt;margin-top:12pt}h2,h3,thead{break-after:avoid}p,tr,pre,li{break-inside:avoid}p{margin:7pt 0}table{display:table;overflow:visible;width:100%;font-size:9pt;line-height:1.5}thead{display:table-header-group}tr,.roles tr{display:table-row}tbody{display:table-row-group}td,th,.roles td{padding:5pt 6pt;display:table-cell}td:before{display:none}code,pre{font-size:9pt}a{text-decoration:none}body.plan{font-size:9.7pt}body.plan table{margin-bottom:11pt;line-height:1.45}body.plan td,body.plan th{padding:4.5pt 5pt}body.plan pre{line-height:1.25;padding:6pt}body.plan article>p.note{padding:7pt 9pt}.roles td{padding:4pt 5pt}}</style></head>
+<body id="top" class="plan"><main><aside><b>HOLDLAB　/　02</b><small>2026.12.17　·　阅读目录</small><nav><a href="#s01">01　先把一层楼走通</a><a href="#s02">02　现有项目已经做到哪里</a><a href="#s03">03　用 25 项剧本走一遍八人开桌</a><a href="#s04">04　系统说书人负责什么</a><a href="#s05">05　私聊和隐藏信息怎样保护</a><a href="#s06">06　给开发者的接入边界</a><a href="#s07">07　一个人也能测，联机才算验完</a></nav><a href="clocktower-guide.html">另册　资料手册 ↗</a><button>打印 / 保存完整 PDF</button><a href="#top" class="back">↑　回到顶部</a></aside>
+<article><header><small>楼层设计　/　DESIGN</small><h1>HoldLab 的钟楼楼层设计</h1><div><span>3D 俱乐部</span><span>5–8 个座位</span><span>系统主持与 AI 测试</span></div></header>
+<p>产品与工程评审稿 · 基于 2026 年 12 月 17 日的 v0.57.6 工作区。文中“现有”指源码观察，“建议”和“验收”指下一轮设计。本文没有变更游戏程序。</p>
+<p class="note"><strong>建议沿用俱乐部的「系统说书人」楼层。</strong> 电梯里保留短名称，楼层详情标注“支持《血染钟楼》剧本工具 JSON”，旁边放<a href="https://clocktower-wiki.gstonegames.com/index.php?title=首页" rel="noopener noreferrer" target="_blank">中文百科</a>和<a href="https://clocktower.gstonegames.com/script_tool/" rel="noopener noreferrer" target="_blank">剧本工具</a>入口。朋友留在同一房间，在桌边选剧本、坐下、私聊，系统主持已支持的内容。首期沿用八个座位，避免为同一桌再开一个房间。</p>
+<p class="note"><strong>应优先解决的风险是看起来能玩，实际裁决不对。</strong> 现在能识别剧本编号，也能给选入的角色配本地技能。两者之间缺少可靠的规则对应关系。举例来说，认识“月之子”这个名字，不能说明系统已经理解它在何时生效。只有编号时先展示剧本和缺失项。允许用明确标注的本地测试局体验流程，正式主持必须有经过验证的规则支持。</p>
+<p></p>
+<h2 id="s01">01　先把一层楼走通</h2>
+<table>
+<thead>
+<tr>
+<th>所在位置</th>
+<th>玩家看到什么</th>
+<th>玩家能做什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td data-name="所在位置">创建房间</td>
+<td data-name="玩家看到什么">俱乐部的楼层列表，标出游戏、人数、状态</td>
+<td data-name="玩家能做什么">为一个空楼层选择「系统说书人」，继续沿用房间号和邀请方式。</td>
+</tr>
+<tr>
+<td data-name="所在位置">电梯</td>
+<td data-name="玩家看到什么">例如「3F　系统说书人　3/8　等候中」</td>
+<td data-name="玩家能做什么">同一房间直接乘梯。3F 只是示例，楼层由房主决定。</td>
+</tr>
+<tr>
+<td data-name="所在位置">桌边</td>
+<td data-name="玩家看到什么">沿用德州的大桌、座椅和环境光。中央留一本书和阶段信息</td>
+<td data-name="玩家能做什么">靠近空椅按 E 入座。点桌上书本查看公共剧本，旁观不接收身份。</td>
+</tr>
+<tr>
+<td data-name="所在位置">入座后</td>
+<td data-name="玩家看到什么">自己在画面下方，椭圆桌比例与德州一致。主持人在原有荷官位置</td>
+<td data-name="玩家能做什么">看自己的身份，点人物私聊或选目标。默认不在头顶显示名牌。</td>
+</tr>
+<tr>
+<td data-name="所在位置">等待开局</td>
+<td data-name="玩家看到什么">房主能看剧本检查和空位，其他人看公开说明与准备状态</td>
+<td data-name="玩家能做什么">房主选择来源、人数和填充方式，所有人看到本桌采用的主持方式。</td>
+</tr>
+<tr>
+<td data-name="所在位置">进行中</td>
+<td data-name="玩家看到什么">中央显示阶段与倒计时，个人任务和收到的信息只在本人侧栏</td>
+<td data-name="玩家能做什么">根据提示行动、讨论和投票。房主可以暂停。无任务的人无需反复点确认。</td>
+</tr>
+<tr>
+<td data-name="所在位置">结算后</td>
+<td data-name="玩家看到什么">公共结果、胜因及可公开的时间线</td>
+<td data-name="玩家能做什么">继续同桌、换剧本或起身乘梯。再次开始时清空上局私有内容。</td>
+</tr>
+</tbody>
+</table>
+<p class="note"><strong>空间取舍。</strong> 在俱乐部内部复用入座、离座、相机、玩家模型和重连。桌布不印扑克牌区，不显示底池、筹码、公共牌、手牌、下注和庄位。主持人翻书、昼夜灯光和公共钟声只跟随公共事件。私密提醒留在本人屏幕和耳机里，其他人无法从人物转头或灯光猜到谁被叫醒。</p>
+<h3>坐下后的布局草图</h3>
+<figure aria-label="入座后的屏幕布局示意图" style="margin:10px 0;break-inside:avoid">
+<svg aria-label="八座椭圆桌。本人在正下方，主持人在上方，二号玩家是私聊对象。" role="img" viewBox="0 0 900 298" width="100%" xmlns="http://www.w3.org/2000/svg">
+<rect fill="#192b32" height="298" rx="14" width="900"></rect>
+<g fill="#f1f1e6" font-size="15">
+<circle cx="23" cy="22" fill="#74ceaa" r="5"></circle><text x="38" y="27">已连接　32 ms</text><text fill="#dbddd5" x="190" y="27">3F　系统说书人</text>
+<text x="681" y="27">公共剧本　　 暂停　　 设置</text>
+<path d="M0 43H900 M0 254H900" stroke="#4c5a5d"></path>
+<ellipse cx="450" cy="149" fill="#234c46" rx="293" ry="73" stroke="#936e48" stroke-width="8"></ellipse>
+<ellipse cx="450" cy="149" fill="none" rx="279" ry="63" stroke="#70917d"></ellipse>
+<g text-anchor="middle">
+<text fill="#efcd91" font-size="17" x="450" y="68">主持人</text>
+<text font-size="22" font-weight="bold" x="450" y="136">第 2 日　·　讨论</text>
+<text fill="#efcd91" font-size="21" x="450" y="165">01:20</text>
+<text font-size="14" x="450" y="190">公共记录</text>
+<g fill="#425962" stroke="#9eb0ad" stroke-width="1.6">
+<circle cx="450" cy="229" fill="#e2bd79" r="20" stroke="#ffe4b8"></circle>
+<circle cx="239" cy="216" fill="#235447" r="18" stroke="#74ceaa" stroke-width="2.5"></circle>
+<circle cx="136" cy="149" r="18"></circle>
+<circle cx="239" cy="82" r="18"></circle>
+<circle cx="349" cy="68" r="18"></circle>
+<circle cx="661" cy="82" r="18"></circle>
+<circle cx="764" cy="149" r="18"></circle>
+<circle cx="661" cy="216" r="18"></circle>
+</g>
+<g font-weight="bold"><text fill="#21302d" x="450" y="235">我</text>
+<text x="239" y="222">2</text><text x="136" y="155">3</text><text x="239" y="88">4</text><text x="349" y="74">5</text><text x="661" y="88">6</text><text x="764" y="155">7</text><text x="661" y="222">8</text></g>
+</g>
+<text x="20" y="282">我的身份</text><text fill="#93dfc4" x="159" y="282">私聊 2 号　·　1 条新消息</text><text x="777" y="282">本阶段已完成</text>
+</g></svg></figure>
+<p>图中号码用于说明顺序。实际画面只在鼠标指向、选择目标或确认表决时短暂显示座号与名字。自己的身份和消息默认收起，个人任务出现时给一条本地提示。没有管理权的玩家看不到暂停按钮。设置里放操作说明、音量、文字大小和减少动效选项。</p>
+<p></p>
+<h2 id="s02">02　现有项目已经做到哪里</h2>
+<table>
+<thead>
+<tr>
+<th>范围</th>
+<th>工作区已有行为</th>
+<th>建议保留或补齐</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td data-name="范围">楼层与房间</td>
+<td data-name="工作区已有行为"><a href="../../src/games/fogbell/manifest.js">楼层定义</a>使用 fogbell，3D、八座、椭圆桌。<a href="../../src/server/socialFloors.js">楼层服务</a>管理楼层与玩家</td>
+<td data-name="建议保留或补齐">保留内部标识和存档对应关系。通过已有楼层分配入口进入，不写死层号。进行中禁止直接乘梯离开。</td>
+</tr>
+<tr>
+<td data-name="范围">镜头与人物</td>
+<td data-name="工作区已有行为"><a href="../../src/client/scene3d.js">场景</a>按本人座位旋转显示顺序和适配镜头，<a href="../../src/client/fogbellScene.js">人物点击</a>已有私聊入口</td>
+<td data-name="建议保留或补齐">八个座位逐一截图比对。镜头旋转不改变服务端座号、邻接关系、私聊对象和投票目标。</td>
+</tr>
+<tr>
+<td data-name="范围">控件</td>
+<td data-name="工作区已有行为"><a href="../../src/games/fogbell/client/index.js">楼层面板</a>已有导入、个人身份、行动和测试入口</td>
+<td data-name="建议保留或补齐">把配置集中到桌上书本，进行中只露当前任务。公共资料可随时打开，个人信息不进 3D 场景。</td>
+</tr>
+<tr>
+<td data-name="范围">名单</td>
+<td data-name="工作区已有行为"><a href="../../src/games/fogbell/reference.js">导入逻辑</a>可读字符串、编号对象和部分带自定义字段的文件。<a href="../../src/games/fogbell/wiki.js">名称表</a>只覆盖本地样本对应的 25 项</td>
+<td data-name="建议保留或补齐">做出“已读到编号、能显示资料、能自动主持”三个独立结果。首份手册的 233 条索引并未写入客户端。</td>
+</tr>
+<tr>
+<td data-name="范围">主持</td>
+<td data-name="工作区已有行为"><a href="../../src/games/fogbell/narration.js">主持配置</a>按候选下标与本地技能配对，校验 5–8 项。<a href="../../src/games/fogbell/scripts.js">本地规则</a>有七种效果，含无夜间技能</td>
+<td data-name="建议保留或补齐">保留独立的本地玩法。官方工具的 ID 文件本身不给出这些映射。</td>
+</tr>
+<tr>
+<td data-name="范围">阶段与结算</td>
+<td data-name="工作区已有行为"><a href="../../src/games/fogbell/server/table.js">当前桌服务</a>按夜晚、讨论、一次投票运行。唯一最高票出局，平票无人出局。胜负采用本地关键身份、阵营人数和第 5 日条件</td>
+<td data-name="建议保留或补齐">将本地胜负说明固定在开局摘要。与<a href="clocktower-guide.html">资料手册</a>的提名、死亡投票和常规胜负有差异，不能共用同一说明。</td>
+</tr>
+<tr>
+<td data-name="范围">断线与保存</td>
+<td data-name="工作区已有行为"><a href="../../src/server/roomSave.js">房间存档</a>和<a href="../../src/main/saveStore.js">本地保存</a>已有恢复路径，桌内私聊不入档</td>
+<td data-name="建议保留或补齐">恢复时核对规则版本和正在等待的任务。禁止通过普通玩家导出得到其他人的私密记录。</td>
+</tr>
+</tbody>
+</table>
+<p class="note"><strong>现状复查。</strong> 打开当前俱乐部的「系统说书人」楼层，入座后选择「导入剧本 JSON」。可用项目的<a href="../narration-example.json">本地示例</a>检查技能配置，再与只有 ID 的文件对照。后一类文件在<a href="../../src/games/fogbell/client/narrationDialog.js">当前配置窗</a>里可能得到随机预选的本地技能。这正是建议先改的地方。以下流程都是设计目标。</p>
+<p></p>
+<h2 id="s03">03　用 25 项剧本走一遍八人开桌</h2>
+<h3>房主看到的第一屏</h3>
+<p>以本地 custom-list.json 为例。文件有 25 个互不重复的 ID，实际清单见<a href="clocktower-guide.html#s05">手册第 05 节</a>。文件中没有能力说明、玩家名单或可执行规则。以下假设房间里三人已入座，房主还没安装任何与这份文件对应的规则包。</p>
+<table>
+<thead>
+<tr>
+<th>检查项</th>
+<th>建议在屏幕上原样显示</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td data-name="检查项">公共剧本</td>
+<td data-name="建议在屏幕上原样显示">custom-list　·　25 个候选　·　13 镇民　4 外来者　4 爪牙　4 恶魔</td>
+</tr>
+<tr>
+<td data-name="检查项">桌上人数</td>
+<td data-name="建议在屏幕上原样显示">已入座 3 人　·　目标 8 人　·　5 个空位</td>
+</tr>
+<tr>
+<td data-name="检查项">读取结果</td>
+<td data-name="建议在屏幕上原样显示">25 个编号已识别　·　0 个重复　·　0 个未知</td>
+</tr>
+<tr>
+<td data-name="检查项">主持检查</td>
+<td data-name="建议在屏幕上原样显示">尚未关联可执行规则。可以查看名单，或体验本地测试局。</td>
+</tr>
+<tr>
+<td data-name="检查项">可用操作</td>
+<td data-name="建议在屏幕上原样显示">查看缺失项　·　更换文件　·　导出名单　·　使用本地规则测试</td>
+</tr>
+<tr>
+<td data-name="检查项">暂不可用</td>
+<td data-name="建议在屏幕上原样显示">正式自动主持。点击原因可查看缺失的规则和版本要求。</td>
+</tr>
+</tbody>
+</table>
+<ol>
+<li>房主选「使用本地规则测试」，确认 3 位真人和 5 位电脑。所有人看到「AI 测试 · 本地规则」。使用本地身份名称和说明，原文件保留在资料页，避免把临时分配的效果挂在原角色名下。</li>
+<li>房主若有已验证的自制或获许可规则包，选择对应版本，重新检查人数、候选覆盖、组合限制以及是否需要人工判定。检查结果只展示公开的支持范围，不向房主显示实际抽中了谁。</li>
+<li>所有人确认规则版本和 AI 数量，服务器固定本局座次与设置。主持人宣布开场，每位玩家只收到自己的信息。房主本人参与时也遵循这个限制。</li>
+<li>结算时公开胜因和允许公开的身份。点击「再来一局」沿用公开配置，重新产生本局记录。点击「换剧本」返回编辑页，旧局的行动按钮随即失效。</li>
+</ol>
+<h3>五种输入，五种明确反馈</h3>
+<table>
+<thead>
+<tr>
+<th>输入</th>
+<th>目标行为</th>
+<th>保留内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td data-name="输入">官网三套快捷剧本的导出文件</td>
+<td data-name="目标行为">走同一导入路径，可另存为常用剧本。内置入口只提供已有使用权限的内容</td>
+<td data-name="保留内容">原文件、标题来源、导入时间、差异报告。</td>
+</tr>
+<tr>
+<td data-name="输入">用户的 ID 数组</td>
+<td data-name="目标行为">按文件顺序展示，分组只用于显示。多余项或未知项可定位到具体行</td>
+<td data-name="保留内容">保留原始拼写和原顺序，不按相似名称自动合并。</td>
+</tr>
+<tr>
+<td data-name="输入">自制角色或本地配置</td>
+<td data-name="目标行为">展示作者、文字说明与可验证的技能支持情况。禁止执行文件携带的代码</td>
+<td data-name="保留内容">未识别字段仅留在房主本地原件中。</td>
+</tr>
+<tr>
+<td data-name="输入">随机或手工编辑</td>
+<td data-name="目标行为">先选候选池规格、来源和类别，再锁定必留项。无法满足时列出冲突，撤销回到上次有效版本</td>
+<td data-name="保留内容">记录锁定项与生成设置。锁定候选不等于指定某人身份。</td>
+</tr>
+<tr>
+<td data-name="输入">格式错误、过大、缺少编号</td>
+<td data-name="目标行为">预览差异和修改建议，原桌配置保持有效。不要把空结果当成清空操作</td>
+<td data-name="保留内容">只保存明确确认过的有效配置。</td>
+</tr>
+</tbody>
+</table>
+<p class="note"><strong>导出按钮要分开。</strong> 「保存原文件」保留导入内容。「导出工具名单」只写经过确认的编号对象数组，例如 <code>[{"id":"chef"},{"id":"imp"}]</code>，提示哪些自定义字段不会带回网站。「保存 HoldLab 配置」包含本地规则和设置，沿用独立文件名。「保存对局」则仅供房主恢复私有进度。当前 exportSetup 输出带 roles 的外层对象，本次官网工具实测拒绝这种格式。</p>
+<p class="note"><strong>编辑页建议。</strong> 左侧放来源、类型和搜索，中间是公共候选清单，右侧独立显示本桌人数与检查结果。按中文名、拼音和原始 ID 查找。切换筛选不删除已选项。读入小型剧本时，保留文件实际数量，标出中文百科的 12 项说明与工具随机的 11 项结果。切换规格只更新检查结果，覆盖前保留一次撤销。</p>
+<p></p>
+<h2 id="s04">04　系统说书人负责什么</h2>
+<p>让系统承担计时、发起询问、记录选择、传达信息、推进阶段和公布结果。内容层决定适用规则、哪些行动有效、哪些信息可以给谁。楼层只负责展示和交互。这样以后增加自制规则或接入获许可内容时，八座桌面、私聊和重连可以继续复用。</p>
+<table>
+<thead>
+<tr>
+<th>主持方式</th>
+<th>玩家承诺</th>
+<th>适用场景</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td data-name="主持方式">浏览剧本</td>
+<td data-name="玩家承诺">可在游戏里查看已提供的资料，缺失项有来源链接</td>
+<td data-name="适用场景">只有角色编号，准备讨论或核对名单。</td>
+</tr>
+<tr>
+<td data-name="主持方式">本地规则</td>
+<td data-name="玩家承诺">系统使用 HoldLab 已有的技能和胜负说明，整局标明规则来源</td>
+<td data-name="适用场景">快速试玩、AI 测试、作者自制的兼容配置。</td>
+</tr>
+<tr>
+<td data-name="主持方式">已验证的自动主持</td>
+<td data-name="玩家承诺">本局允许出现的内容及相互作用都在已测范围内，服务器才能确认开局</td>
+<td data-name="适用场景">有明确版本、使用权限、测试记录和完整裁决定义的内容。</td>
+</tr>
+<tr>
+<td data-name="主持方式">需人工裁量</td>
+<td data-name="玩家承诺">开局前列明涉及哪些公开条目。无独立裁判时只能修改剧本或返回浏览</td>
+<td data-name="适用场景">涉及发言意图、创意判断或当前无法可靠自动处理的情况。默认不启用此模式。</td>
+</tr>
+</tbody>
+</table>
+<p class="note"><strong>建议优先保持全自动承诺。</strong> 如果用户不想另找说书人，给出「返回编辑」和「另存为可主持版本」，后者逐项列出准备移除或替换的内容，确认后才生效。不能通过先暗抽再提示哪条能力不支持来泄露本局选择。遇到异常时暂停在最近一次已确认结果，公共提示写“主持暂停，正在核对本阶段”，保留私密诊断供恢复。</p>
+<h3>一轮的界面与争议处理</h3>
+<table>
+<thead>
+<tr>
+<th>状态</th>
+<th>中央桌面</th>
+<th>本人侧栏</th>
+<th>何时继续</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td data-name="状态">等待</td>
+<td data-name="中央桌面">人数、剧本、模式、准备状态</td>
+<td data-name="本人侧栏">本人座位与设置</td>
+<td data-name="何时继续">配置通过且房主确认。</td>
+</tr>
+<tr>
+<td data-name="状态">夜间</td>
+<td data-name="中央桌面">柔和暗光、阶段名，不显示等待哪一位</td>
+<td data-name="本人侧栏">仅在需要时出现任务、可选对象、确认或允许的跳过</td>
+<td data-name="何时继续">主持端按已选规则处理完成。没有定义的超时不替真人乱选。</td>
+</tr>
+<tr>
+<td data-name="状态">日间</td>
+<td data-name="中央桌面">公共变化、讨论倒计时、发言状态</td>
+<td data-name="本人侧栏">个人记录、私聊和可用操作</td>
+<td data-name="何时继续">主持端确认阶段结束。</td>
+</tr>
+<tr>
+<td data-name="状态">议事</td>
+<td data-name="中央桌面">明确当前讨论对象、倒计时和本轮已公开结果</td>
+<td data-name="本人侧栏">有资格者看到自己的操作及确认结果</td>
+<td data-name="何时继续">按所选规则处理。若提供提名与辩护，单独显示待决状态，避免把暂时领先写成已出局。</td>
+</tr>
+<tr>
+<td data-name="状态">公布结果</td>
+<td data-name="中央桌面">本轮公开结果、接下来发生什么</td>
+<td data-name="本人侧栏">个人能获知的变化与剩余权利</td>
+<td data-name="何时继续">主持端决定继续或结束。</td>
+</tr>
+<tr>
+<td data-name="状态">暂停</td>
+<td data-name="中央桌面">冻结公共时间，说明原因</td>
+<td data-name="本人侧栏">保留已经确认的选择</td>
+<td data-name="何时继续">恢复后重发当前视图，旧计时器不再生效。</td>
+</tr>
+</tbody>
+</table>
+<p class="note"><strong>死亡与离席分开。</strong> 死亡后镜头仍在原座，不自动变为全知旁观者。按所选规则分别显示发言、私聊、表决和其他资格。若有一次性投票权，确认区明确提示消耗，服务器确认后才置灰。主动断线不触发游戏死亡。当前本地玩法的出局后权限应继续按本地说明展示。</p>
+<p></p>
+<h2 id="s05">05　私聊和隐藏信息怎样保护</h2>
+<p class="note"><strong>推荐默认沿用你的私聊偏好。</strong> 点对应人物，选「私聊」，输入框反复显示收件人座号与名字。消息只给两端，房主与旁观者没有额外查看入口。单击人物时若正在选行动目标，先展示任务确认，私聊留在次级按钮，防止把聊天点成行动。相同名字的两个人用座号区分。</p>
+<p><a href="https://clocktower-wiki.gstonegames.com/index.php?title=规则概要" rel="noopener noreferrer" target="_blank">中文规则概要</a>对线上私聊有公开交谈对象的要求。建议开局摘要明确两种约定，整局不临时切换。</p>
+<table>
+<thead>
+<tr>
+<th>约定</th>
+<th>其余玩家能看到什么</th>
+<th>适合的桌</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td data-name="约定">私密联系</td>
+<td data-name="其余玩家能看到什么">看不到谁与谁联系，也不显示输入状态、转身或音效</td>
+<td data-name="适合的桌">HoldLab 好友桌默认，清楚标为本桌约定。</td>
+</tr>
+<tr>
+<td data-name="约定">公开交谈关系</td>
+<td data-name="其余玩家能看到什么">仅显示哪两人开始或结束交谈，不显示内容、消息计数或逐条时间</td>
+<td data-name="适合的桌">希望参照中文线上交流约定的房间。</td>
+</tr>
+</tbody>
+</table>
+<h3>一个跨客户端验收例子</h3>
+<p>假设本局编号 G18，当前版本 42。服务器座号从 0 起，画面从 1 起。甲在 1 号位，乙在 3 号位，丙是 5 号位的房主，另有一位旁观者。采用私密联系，甲给乙发“等会先听 4 号发言”，随后甲收到一项仅本人可见的任务。</p>
+<table>
+<thead>
+<tr>
+<th>接收人</th>
+<th>私聊</th>
+<th>私人任务</th>
+<th>公共信息</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td data-name="接收人">甲，座号 0</td>
+<td data-name="私聊">乙的对话框显示一份已送达消息</td>
+<td data-name="私人任务">看到自己的任务与可选对象</td>
+<td data-name="公共信息">与全桌一致。</td>
+</tr>
+<tr>
+<td data-name="接收人">乙，座号 2</td>
+<td data-name="私聊">只收到一份来自甲的消息</td>
+<td data-name="私人任务">看不到甲的任务</td>
+<td data-name="公共信息">与全桌一致。</td>
+</tr>
+<tr>
+<td data-name="接收人">丙，座号 4</td>
+<td data-name="私聊">无消息、无红点、无对象关系</td>
+<td data-name="私人任务">管理按钮不提供查看甲身份的能力</td>
+<td data-name="公共信息">可见公共状态，另有暂停权限。</td>
+</tr>
+<tr>
+<td data-name="接收人">旁观者和其他楼层</td>
+<td data-name="私聊">无消息</td>
+<td data-name="私人任务">无任务</td>
+<td data-name="公共信息">同层旁观者只见允许公开的桌况，其他楼层只见楼层摘要。</td>
+</tr>
+</tbody>
+</table>
+<p>乙断线重回后，甲再次发送时必须仍指向乙的玩家标识。若座位已换人，旧会话立即关闭，不转交新玩家。测试时检查实际收到的消息、场景对象、日志和恢复文件，不能只检查屏幕上有没有画出来。</p>
+<p class="note"><strong>信任范围。</strong> HoldLab 由房主电脑运行服务。这里的隔离目标是其他普通客户端、旁观界面和误操作。控制服务进程或能读取完整房主存档的人仍可能看到隐藏状态。界面不应承诺端到端加密或防恶意房主。</p>
+<p></p>
+<h2 id="s06">06　给开发者的接入边界</h2>
+<h3>沿用原有通路</h3>
+<ol>
+<li><a href="../../src/games/registry.js">游戏注册</a>、<a href="../../src/games/server.js">服务入口</a>和<a href="../../src/games/client.js">客户端入口</a>保留同一个 fogbell 标识。房间管理负责人员和楼层，规则变化只进入本桌服务。</li>
+<li><a href="../../src/shared/protocol.js">共享协议</a>已有 fog_config、fog_action、fog_state。分别承接房主配置、座位意图和按接收者裁剪的状态。客户端不提交自称的身份、票数、胜方或其他人的座位权限。</li>
+<li><a href="../../src/client/app.js">桌面入口</a>的 fogSceneView 只传入绘制所需字段。个人说明、任务、私聊和未公开结果留在本人界面。公共事件写入公共记录前应再次检查字段。</li>
+<li><a href="../../src/server/roomServer.js">房间服务</a>的单条消息上限为 64 KiB。当前本地参考文件读取上限为 2 MiB、256 条，整理后传桌预算为 60 KiB。导入前分别显示文件读取结果与上桌结果。大文件不应静默裁掉后半段，先给出精简预览。</li>
+<li>现有主持配置通过 indices、keys、test 表示候选下标、本地规则键和是否测试。建议提交时附名单版本，防止重新排序后同一个下标指向另一位角色。外部编号、候选记录和实际玩家继续独立保存。</li>
+</ol>
+<h3>建议新增的最少信息</h3>
+<table>
+<thead>
+<tr>
+<th>对象</th>
+<th>建议字段</th>
+<th>可见范围与用处</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td data-name="对象">剧本版本</td>
+<td data-name="建议字段">scriptRevision、source、entryId</td>
+<td data-name="可见范围与用处">公共。显示来源并防止编辑旧版本。entryId 标记一条候选记录，允许诊断重复。</td>
+</tr>
+<tr>
+<td data-name="对象">主持契约</td>
+<td data-name="建议字段">mode、rulesetVersion、coverage、chatPolicy</td>
+<td data-name="可见范围与用处">公共。明确测试标识、规则版本、未支持项及私聊约定。只发公开检查结论。</td>
+</tr>
+<tr>
+<td data-name="对象">对局进度</td>
+<td data-name="建议字段">gameId、revision、phase、deadline、paused</td>
+<td data-name="可见范围与用处">同桌公开。区分新旧局，倒计时依据服务端剩余时间校准。</td>
+</tr>
+<tr>
+<td data-name="对象">个人任务</td>
+<td data-name="建议字段">promptId、allowedTargets、expiresAt、receipt</td>
+<td data-name="可见范围与用处">只发目标玩家。receipt 表示已经确认的操作结果，重连时不要求重复提交。</td>
+</tr>
+<tr>
+<td data-name="对象">隐藏记录</td>
+<td data-name="建议字段">实际分配、未公开选择、裁决过程、随机状态</td>
+<td data-name="可见范围与用处">仅服务端与必要的恢复文件。记录实际状态、本人所见和对外结果的区别。</td>
+</tr>
+</tbody>
+</table>
+<p class="note"><strong>验收例子。</strong> 甲在 G18 的版本 42 确认任务 P7，选择画面 3 号的乙，提交包含本局、任务、目标座号 2 和请求编号 A9。服务端从连接确定甲的身份，通过检查后只记一次。确认回包丢失时，同一 A9 重发得到原回执。另一个请求若仍引用已结束的 P7，返回“任务已结束”并刷新。乙没有收到“甲选了你”的提示，除非规则明确允许。镜头换位不改变目标。</p>
+<p class="note"><strong>保存与恢复。</strong> 配置变动应生成新版本，活动局固定使用开局版本。保存时带上剩余时间、已确认任务和电脑席状态，不保存私聊正文。读档先暂停，再核对玩家与规则版本。缺少版本时允许查看公开摘要和补齐依赖，不自动套用新版或重新抽签。旧本地存档沿用原解释。</p>
+<p></p>
+<h2 id="s07">07　一个人也能测，联机才算验完</h2>
+<p>现有 AI 测试支持一位真人入座，电脑补空位，夜间、讨论、投票分别使用 5 秒、10 秒和 5 秒。普通非练习开局至少两位真人。测试快进用于检查流程，无法证明社交推理的质量。建议把测试入口放在主持设置内，公共桌面全程显示测试标志。</p>
+<table>
+<thead>
+<tr>
+<th>验收场景</th>
+<th>实际操作</th>
+<th>通过条件</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td data-name="验收场景">一人试桌</td>
+<td data-name="实际操作">一位真人选择八座测试，补七个 AI，走完并再开一局</td>
+<td data-name="通过条件">无死等，旧任务和消息不带到新局。AI 只能读各自视图，不读全局隐藏记录。</td>
+</tr>
+<tr>
+<td data-name="验收场景">三人混合</td>
+<td data-name="实际操作">三人入座，配置五个 AI，房主暂停再恢复</td>
+<td data-name="通过条件">人数明确，暂停不走时，快进只在允许测试的进行中生效。</td>
+</tr>
+<tr>
+<td data-name="验收场景">名单往返</td>
+<td data-name="实际操作">样本 25 项、重复项、未知项、空数组、错误 JSON 和附加角色分别导入</td>
+<td data-name="通过条件">对每份给出差异。标准名单导回中文工具核对 ID 集合，原件保留，错误不覆盖当前桌。</td>
+</tr>
+<tr>
+<td data-name="验收场景">正式主持</td>
+<td data-name="实际操作">只有编号、规则版本缺失、缺少组合处理分别尝试开局</td>
+<td data-name="通过条件">开始前看见具体原因，不发生随机替代或部分发身份。</td>
+</tr>
+<tr>
+<td data-name="验收场景">姿态与视角</td>
+<td data-name="实际操作">八个位置逐一入座，分别在 1280×720、1920×1080 和宽屏上选人</td>
+<td data-name="通过条件">自己始终在下方，桌面完整，人物点击与确认框指向同一人，屏幕上没有扑克控件。</td>
+</tr>
+<tr>
+<td data-name="验收场景">信息隔离</td>
+<td data-name="实际操作">用甲乙丙和旁观者复现第 05 节，切换私聊约定后另开一局</td>
+<td data-name="通过条件">只有获准的客户端收到正文和任务。两种约定的公开记录符合各自说明。</td>
+</tr>
+<tr>
+<td data-name="验收场景">重连与恢复</td>
+<td data-name="实际操作">确认后立即断线、重复提交、暂停存档、恢复、旧客户端重发</td>
+<td data-name="通过条件">无重复结算，不多扣次数，不改变身份，不泄露其他人的信息。</td>
+</tr>
+<tr>
+<td data-name="验收场景">楼层互不干扰</td>
+<td data-name="实际操作">同房间另开一桌德州，旁观者来回乘梯</td>
+<td data-name="通过条件">一桌的暂停、聊天、设置和结算不影响另一桌，退出后不残留上层面板。</td>
+</tr>
+<tr>
+<td data-name="验收场景">异常与裁量</td>
+<td data-name="实际操作">模拟规则加载失败或缺少必要判断</td>
+<td data-name="通过条件">保留最后一次确认，暂停并解释可采取的操作，不擅自宣布胜负。</td>
+</tr>
+</tbody>
+</table>
+<h3>推荐交付顺序</h3>
+<p class="note"><strong>第一轮先让名单可信。</strong> 分离原件、工具名单和本地配置，增加支持清单与缺失原因，移除正式模式下的随机预选。用 25 项样本和本地示例分别演示“资料可读”和“规则可运行”。</p>
+<p class="note"><strong>第二轮让朋友能在同一层玩完。</strong> 做完整的八座视角、可收起的个人区、人物私聊、测试标识和重连回执。先做本机多实例，再用两台 Windows 电脑验证消息隔离与楼层切换。两项均为待执行验收。</p>
+<p class="note"><strong>第三轮再扩展主持范围。</strong> 从有明确使用权限、规则完整且能回放的内容开始。每次扩展都附版本、适用人数、已测组合、裁量限制和回归记录。官网图标、角色原文和整套材料不随本方案打包，来源标注与可使用范围分别管理。</p>
+<p class="note"><strong>首版完成的判断。</strong> 让第一次进楼的玩家在开局前回答三个问题就够了。今天用哪套规则？谁能看到我发出的信息？如果系统不支持某一项，会在哪里提醒我？这三点说得清，再增加角色和人数才有意义。</p><footer><a href="#top">↑　回到顶部</a><a href="clocktower-guide.html">另册　资料手册 →</a></footer></article></main><script>const all = selector=>[...document.querySelectorAll(selector)]
+document.querySelector('aside button').onclick=()=>window.print()
+const headings=all('h2'),menu=all('nav a')
+function follow(){
+ const i=Math.max(0,headings.filter(e=>e.getBoundingClientRect().top<=110).length-1)
+ menu.forEach((a,j)=>a.classList.toggle('active',i===j))
+}
+addEventListener('scroll',follow,{passive:true});follow()
+const form=document.querySelector('form')
+if(form){
+ const groups=all('table.roles').map(t=>({t,h:t.previousElementSibling,rows:[...t.tBodies[0].rows]}))
+ const q=form.elements.query,cat=form.elements.category
+ function filter(reset=false){
+  const words=reset?[]:q.value.trim().toLowerCase().split(/\s+/)
+  let count=0
+  for(const {t,h,rows} of groups){
+   let n=0
+   for(const r of rows){
+    const plain=(t.dataset.category+' '+[...r.cells].map(c=>c.textContent).join(' ')).toLowerCase()
+    r.hidden=!reset&&((cat.value&&cat.value!==t.dataset.category)||!words.every(w=>plain.includes(w)))
+    if(!r.hidden)n++
+   }
+   h.hidden=t.hidden=n===0;count+=n
+  }
+  form.querySelector('output').textContent=count?count+' / 233 项':'没有匹配项'
+ }
+ form.onsubmit=e=>e.preventDefault()
+ form.oninput=()=>filter()
+ form.onreset=()=>{filter(true);q.focus()}
+ addEventListener('beforeprint',()=>filter(true))
+ addEventListener('afterprint',()=>filter())
+ filter()
+}</script></body></html>

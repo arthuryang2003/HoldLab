@@ -1,11 +1,12 @@
 'use strict';
 
-const { PHASES, MAX_SEATS, clubGame } = require('../shared/protocol');
+const { PHASES, MAX_SEATS, clubGame, isWalkRules, normalizeWalkRules } = require('../shared/protocol');
 
 const SAVE_VERSION = 1;
 const MAX_TIMER_MS = 2_147_483_647;
 const PHASE_SET = new Set(Object.values(PHASES));
 const SUMMARY_PHASES = new Set([...PHASE_SET, 'playing', 'finished']);
+const FOG_PHASES = new Set(['night','day','vote']);
 const ROOM_CODE = /^[A-Z0-9]{1,20}$/;
 const UUID = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 const CARD = /^[2-9TJQKA][shdc]$/;
@@ -49,7 +50,7 @@ function copyJson(data) {
 function publicSaveSummary(summary) {
   if (!isRecord(summary)) invalid('楼层摘要');
   const { game: current, floorNumber, floorCount, phase } = summary;
-  if (!game(current) || !integer(floorCount, 1, 8) || !integer(floorNumber, 1, floorCount) || !SUMMARY_PHASES.has(phase)) {
+  if (!game(current) || !integer(floorCount, 1, 8) || !integer(floorNumber, 1, floorCount) || !(SUMMARY_PHASES.has(phase)||current==='fogbell'&&FOG_PHASES.has(phase))) {
     invalid('楼层摘要');
   }
   const visible = { game: current, floorNumber, floorCount, phase };
@@ -165,6 +166,10 @@ function decodeSave(data) {
       !timer(snapshot.turnTimeLimitMs) || !timer(snapshot.allInRunoutDelayMs) || typeof snapshot.steppedAllInRunout !== 'boolean' ||
       !nullable(snapshot.clubPracticeAiCount, n => integer(n, 0, MAX_SEATS - 1)) ||
       !nullable(snapshot.pausedRemainingMs, timer) || !nullable(snapshot.pausedHandOverMs, timer) || !nullable(snapshot.pausedRunoutMs, timer)) invalid('房间或计时');
+  if (Object.hasOwn(snapshot, 'walkRules')) {
+    snapshot.walkRules = normalizeWalkRules(snapshot.walkRules);
+    if (!isWalkRules(snapshot.walkRules)) invalid('房间体力设置');
+  }
   const visible = publicSaveSummary(summary);
   if (visible.floorCount !== club.floors.length ||
       (visible.roomCode !== undefined && visible.roomCode !== snapshot.roomCode) ||

@@ -75,8 +75,8 @@ class RoomServer {
     const override = opts.handOverCooldownMs;
     const rawCooldown = override !== undefined ? Number(override) : snapshot?.handOverCooldownOverrideMs;
     this.handOverCooldownOverrideMs = Number.isFinite(rawCooldown) ? Math.max(0, rawCooldown) : null;
-    this.walkRules = protocol.isWalkRules(snapshot?.walkRules)
-      ? { ...snapshot.walkRules } : { ...protocol.WALK_RULE_DEFAULTS };
+    const walkRules = protocol.normalizeWalkRules(snapshot?.walkRules);
+    this.walkRules = protocol.isWalkRules(walkRules) ? walkRules : { ...protocol.WALK_RULE_DEFAULTS };
     const { foldMs, showdownMs } = snapshot?.settlementTimes ?? {};
     this.settlementTimes = {
       foldMs: protocol.isSettlementMs(foldMs) ? foldMs : protocol.SETTLEMENT_DEFAULTS.foldMs,
@@ -2187,12 +2187,16 @@ class RoomServer {
       this._sendError(ws, ERROR_CODES.NOT_HOST, '只有房主可以调整房间体力与拾取设置');
       return;
     }
+    rules = protocol.normalizeWalkRules(rules && { ...rules,
+      maxStamina: Object.hasOwn(rules, 'maxStamina') ? rules.maxStamina : this.walkRules.maxStamina,
+      sprintCostPerSec: Object.hasOwn(rules, 'sprintCostPerSec') ? rules.sprintCostPerSec : this.walkRules.sprintCostPerSec });
     if (!this.walkEnabled || !protocol.isWalkRules(rules)) {
       this._sendError(ws, ERROR_CODES.BAD_MESSAGE, '请检查 3D 房间的体力消耗和拾取等待时间');
       return;
     }
     this.walkRules = Object.fromEntries(Object.keys(protocol.WALK_RULE_DEFAULTS).map(key => [key, rules[key]]));
     this.social.publishFloors();
+    for (const floor of this.social.floors.values()) this.social.world(floor.id)?.send();
     this._broadcast();
   }
 

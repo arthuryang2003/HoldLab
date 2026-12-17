@@ -117,20 +117,52 @@ test('all seats use a centered close view with the near wall clear of the local 
       const left=project(-3.82,2.68,0),right=project(3.82,2.68,0);
       assert.ok(left.x>-.93&&left.x<-.25&&right.x>.25&&right.x<.93,`${label} side occupants`);
       assert.ok(Math.abs(left.x+right.x)<1e-9&&Math.abs(left.y-right.y)<1e-9,`${label} symmetric opponents`);
-      // Use the actual seated model dimensions: the tallest ears peak around
-      // world y=2.05 and lean forward, while the far sprite is about y=2.66.
-      const far=project(0,2.12,-3.82), farLabel=project(0,2.66,-3.82);
-      assert.ok(far.y<.91&&far.y>.35&&farLabel.y<.86,`${label} opposite head and name`);
-      const crown=project(0,2.15,3.62), shoulder=project(0,1.25,3.80);
-      const center=project(0,1.1,0), wall=project(0,1.27,2.24);
-      assert.ok(Math.abs(crown.x)<1e-9&&Math.abs(center.x)<1e-9,`${label} actor and table align dead center`);
-      const crownToWallPixels=(wall.y-crown.y)*h*.5;
-      assert.ok(crownToWallPixels>=28&&crown.y>-.70,`${label} local head remains visible with >=28px clearance from the near wall`);
-      if(w/h>=1.4)assert.ok(wall.y-crown.y>.12,`${label} landscape near wall clearance`);
-      assert.ok(shoulder.y<crown.y-.1,`${label} shoulder lies below the table rather than covering it`);
+      const far=project(0,2.12,-3.82), farLabel=project(0,3.112,-3.82);
+      assert.ok(far.y<.91&&far.y>.35&&(1-farLabel.y)*h/2>49,`${label} opposite head and name`);
+      const chair=project(0,2.15,3.82), center=project(0,1.1,0);
+      assert.ok(Math.abs(chair.x)<1e-9&&Math.abs(center.x)<1e-9,`${label} actor and table align dead center`);
       const rails=[-3.07,3.07].map(x=>project(x,1.035,3.07));
-      for(const near of rails)assert.ok(Math.abs(near.x)>=.75&&Math.abs(near.x)<=.85&&near.y>-.85,`${label} close table should fill 75–85% width with rail in view`);
+      const minTableWidth=h<680&&w/h>1.55?.72:.75;
+      for(const near of rails)assert.ok(Math.abs(near.x)>=minTableWidth&&Math.abs(near.x)<=.85&&near.y>-.85,`${label} keep the rail in view with short-screen toolbar clearance`);
       assert.ok(Math.abs(rails[0].x+rails[1].x)<1e-9&&Math.abs(rails[0].y-rails[1].y)<1e-9,`${label} horizontal near rail`);
+    }
+  }
+});
+
+test('actual full-size avatar ears keep clear of the near wall, including during seated recoil',async t=>{
+  const {createSeatedAnimalSet}=await import('../src/client/scene3d.js');
+  const T=await import('../src/client/vendor/three.module.js');
+  const {fitClubMahjongCamera}=await cameraModel;
+  const oldDocument=global.document;
+  t.after(()=>{if(oldDocument===undefined)delete global.document;else global.document=oldDocument;});
+  const context=new Proxy({createRadialGradient:()=>({addColorStop(){}}),createLinearGradient:()=>({addColorStop(){}}),
+    measureText:()=>({width:180})},{get:(target,key)=>target[key]??(()=>{})});
+  global.document={createElement:()=>({getContext:()=>context})};
+  const avatars=createSeatedAnimalSet();t.after(()=>avatars.close());
+  const cameras=[[1024,700],[1280,820],[1920,1080]].map(([w,h])=>{
+    const camera=new T.PerspectiveCamera();fitClubMahjongCamera(camera,w,h,0);
+    const wall=new T.Vector3(0,1.27,2.24).project(camera).y;
+    return {w,h,camera,wall};
+  });
+  for(const kind of ['bear','shark','lion','shiba','fox','rabbit']){
+    avatars.set(0,kind,kind);
+    const actor=avatars.get(0);
+    assert.equal(actor.root.scale.x,.90);
+    for(const recoilMs of [0,85,170,260]){
+      avatars.animateHits(new Map([[0,recoilMs]]),0);
+      actor.root.updateMatrixWorld(true);
+      const crowns=Array(cameras.length).fill(-Infinity),point=new T.Vector3();
+      actor.headGroup.traverse(mesh=>{
+        const position=mesh.geometry?.getAttribute('position');if(!position)return;
+        for(let i=0;i<position.count;i++){
+          point.fromBufferAttribute(position,i).applyMatrix4(mesh.matrixWorld);
+          for(const [j,{camera}] of cameras.entries())crowns[j]=Math.max(crowns[j],point.clone().project(camera).y);
+        }
+      });
+      for(const [i,{w,h,wall}] of cameras.entries()){
+        assert.ok(crowns[i]>-.89&&crowns[i]<wall-56/h,
+          `${kind} at ${w}x${h} / recoil ${recoilMs} must keep 28 px between near wall and visible head (NDC ${crowns[i].toFixed(3)})`);
+      }
     }
   }
 });
@@ -175,7 +207,15 @@ test('Dora follows each suit or honor cycle, including red-five equivalents',asy
   assert.deepEqual([...targets],['m5','z1','z5']);
   for(const code of ['m0','m5','z1','z5'])assert.equal(isDoraTile(code,targets),true);
   for(const code of ['m4','m6','z4','z7',null])assert.equal(isDoraTile(code,targets),false);
-  assert.equal(publicDoraTargets({game:'shanghai',dora:['m4']}).size,0);
+  const different=publicDoraTargets({dora:['m0','p1']});
+  assert.deepEqual([...different],['m6','p2']);
+  assert.equal(isDoraTile('m0',different),true);
+  assert.equal(isDoraTile('p0',different),true);
+  assert.equal(isDoraTile('s0',publicDoraTargets({dora:[]})),true);
+  assert.equal(isDoraTile('m5',different),false);
+  assert.equal(isDoraTile('m0',publicDoraTargets(null)),false);
+  const shanghai=publicDoraTargets({game:'shanghai',dora:['m4']});
+  assert.equal(shanghai.size,0);assert.equal(isDoraTile('m0',shanghai),false);
 });
 
 test('only the published Riichi winner uses their ura indicators',async()=>{
@@ -192,9 +232,10 @@ test('only the published Riichi winner uses their ura indicators',async()=>{
   assert.equal(winnerDoraTargets({...normal,game:'shanghai'},win).size,0);
 });
 
-test('Dora material keeps a static border when reduced motion is requested',async()=>{
+test('Dora material keeps a neutral white rim when reduced motion is requested',async()=>{
   const T=await three,{makeDoraGlow}=await import('../src/games/mahjong/client/doraHighlights.js');
   const preference={matches:false},glow=makeDoraGlow(T,preference);
+  assert.match(glow.material.fragmentShader,/gl_FragColor=vec4\(vec3\(0\.94\+0\.06\*band\)/,'RGB shares one neutral intensity');
   assert.equal(glow.update(590),true);
   const first=glow.material.uniforms.phase.value;
   assert.equal(glow.update(790),true);

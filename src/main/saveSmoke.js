@@ -34,6 +34,26 @@ module.exports=async function saveSmoke({argv,js,until,verifyControls,shot,getRo
   const click=selector=>js(`(()=>{const node=[...document.querySelectorAll(${JSON.stringify(selector)})].find(e=>e.checkVisibility()&&!e.disabled);if(!node)throw Error('missing smoke control: '+${JSON.stringify(selector)});node.click();return true;})()`);
   const status=()=>js("document.getElementById('save-status')?.textContent||''");
   const confirmOpen=()=>visible('#save-confirm:not([hidden]) #save-confirm-apply');
+  const deleteSlot=slot=>`#room-saves [data-delete-slot="${slot}"]`;
+  async function confirmDelete(slot, apply) {
+    await waitSave(()=>visible(deleteSlot(slot)),`missing delete control for slot ${slot}`);
+    await click(deleteSlot(slot));
+    await waitSave(confirmOpen,`deletion of slot ${slot} did not ask for confirmation`);
+    assertThat(await js(`document.activeElement.id==='save-confirm-cancel'&&
+      document.getElementById('save-question').textContent.includes('删除存档 ${slot}')`),
+      `delete confirmation for slot ${slot} did not default to cancel`);
+    await click(apply?'#save-confirm-apply':'#save-confirm-cancel');
+    if(apply)await waitSave(async()=>String(await status()).includes(`已删除存档 ${slot}`),`delete of slot ${slot} did not succeed`);
+    else await waitSave(async()=>!(await confirmOpen()),`deletion of slot ${slot} did not cancel`);
+  }
+  async function requireEmpty(slot, uid) {
+    await waitSave(()=>js(`(()=>{
+      const del=document.querySelector(${JSON.stringify(deleteSlot(slot))});
+      const load=document.querySelector('#room-saves [data-load-slot="${slot}"]');
+      return !!(del?.disabled&&load?.disabled&&del.parentElement.textContent.includes('空存档'));
+    })()`),`slot ${slot} did not remain empty in the save dialog`);
+    assertThat((await store.list(uid))[slot-1].empty,`slot ${slot} was not removed on disk`);
+  }
   let before=null;
   async function waitSave(test,label){
     try{await until(test,label);}catch{throw new Error(`${label}; #save-status: ${await status()||'空'}`);}
@@ -144,7 +164,7 @@ module.exports=async function saveSmoke({argv,js,until,verifyControls,shot,getRo
     const lift=0;
     stand(1,L.liftCalls[lift],L.doorZ-1,0);
     send(C.WORLD_INTERACT,{floorId:1,liftCall:lift});
-    await until(()=>downstairs.lifts[lift].phase==='open','could not call the lift in saved hall');
+    await until(()=>downstairs.lifts[lift].here&&downstairs.lifts[lift].phase==='open','could not call the lift in saved hall');
     stand(1,L.lifts[lift]+L.keypadOffset-.35,L.doorZ+L.keypadDepth-1.6,0);
     send(C.LIFT_SELECT,{floorId:1,lift,create:true});
     await until(()=>entry()?.floor===2&&!entry().ride,'host did not ride to the second floor');
@@ -185,6 +205,8 @@ module.exports=async function saveSmoke({argv,js,until,verifyControls,shot,getRo
         text.includes('1F 德州扑克')&&text.includes('2F 上海麻将');
     },'lobby whole-room summary did not show room code, player count and both games');
     await shot('whole-room-lobby-summary');
+    await confirmDelete(slot,false);
+    assertThat(seal(await store.read(slot,uid))===seal(disk),'canceling deletion in the lobby removed the saved room');
     await click(wholeLoad);
     await waitSave(confirmOpen,'resume entire room lacked confirmation');
     await click('#save-confirm-apply');
@@ -211,6 +233,15 @@ module.exports=async function saveSmoke({argv,js,until,verifyControls,shot,getRo
       'whole-room restore did not render the original second-floor scene');
     await shot('whole-room-restored-floor2');
     console.log('WHOLE_ROOM_OK');
+    await leaveVia('#btn-leave');
+    await click('#lobby-saves');
+    await confirmDelete(slot,true);
+    await requireEmpty(slot,uid);
+    await click('#close-room');
+    await click('#lobby-saves');
+    await requireEmpty(slot,uid);
+    await shot('save-lobby-deleted');
+    console.log('SAVE_DELETE_OK');
   }
 
   if(!readOnly){
@@ -276,6 +307,17 @@ module.exports=async function saveSmoke({argv,js,until,verifyControls,shot,getRo
     await shot('save-restored-paused');
     await click('#mj-pause');await discard(live,uid);
     await shot('save-resumed-discard');
+    if(!readOnly){
+      await click('#mj-pause');
+      await until(()=>live.paused,'could not freeze the live hand before deleting its disk checkpoint');
+      const roomBefore=getRoom(),handBefore=seal(viewCore(live,uid));
+      await click('#mahjong-floor [data-room-settings]');
+      await confirmDelete(SLOT,true);
+      await requireEmpty(SLOT,uid);
+      assertThat(getRoom()===roomBefore&&seal(viewCore(live,uid))===handBefore,'deleting slot 2 changed the active room or hand');
+      await shot('save-room-deleted');
+      await click('#close-room');
+    }
   }
   console.log(`SAVE_SLOTS_OK ${writeOnly?'write':readOnly?'read':'roundtrip'}`);
   if(!writeOnly&&!readOnly)await wholeRoom();

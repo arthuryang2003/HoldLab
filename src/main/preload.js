@@ -5,6 +5,7 @@ contextBridge.exposeInMainWorld('holdlab', {
   setFullscreen: (enabled) => ipcRenderer.invoke('holdlab:set-fullscreen', enabled),
   isFullscreen: () => ipcRenderer.invoke('holdlab:is-fullscreen'),
   createRoom: (opts) => ipcRenderer.invoke('holdlab:create-room', opts),
+  deleteRoomSave: request => ipcRenderer.invoke('holdlab:room-save-delete', request),
   listRoomSaves: request => ipcRenderer.invoke('holdlab:room-save-list', request),
   saveRoomSlot: request => ipcRenderer.invoke('holdlab:room-save-write', request),
   loadRoomSlot: request => ipcRenderer.invoke('holdlab:room-save-read', request),
@@ -28,6 +29,8 @@ contextBridge.exposeInMainWorld('holdlab', {
     ipcRenderer.on('holdlab:update-progress', listener);
     return () => ipcRenderer.removeListener('holdlab:update-progress', listener);
   },
+  openWikiRule: title => ipcRenderer.invoke('holdlab:open-wiki-rule', title),
+  openRolePage: id => ipcRenderer.invoke('holdlab:open-role-page', id),
   openExternal: (url) => ipcRenderer.invoke('holdlab:open-external', url),
   copyText: (text) => ipcRenderer.invoke('holdlab:copy-text', text),
   solvePostflopGto: (input) => ipcRenderer.invoke('holdlab:solve-postflop-gto', input),

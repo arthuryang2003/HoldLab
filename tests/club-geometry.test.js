@@ -157,6 +157,17 @@ test('shared Mahjong seated models reuse their absolute objects across nickname 
   shown.set(2,'shiba','本人 · 西 · 25,000');
   const original=shown.get(0);
   const originalPos=original.root.getWorldPosition(new Vector3());
+  assert.equal(original.root.scale.x,.9);
+  const other=shown.get(2);
+  shown.animateHits(new Map([[0,1260]]),1000);
+  assert.ok(original.reactionPivot.rotation.x<-.28);
+  assert.ok(original.reactionPivot.position.y>0);
+  assert.equal(other.reactionPivot.rotation.x,0);
+  assert.equal(other.reactionPivot.position.y,0);
+  shown.animateHits(new Map([[0,1260]]),1261);
+  assert.equal(Math.abs(original.reactionPivot.rotation.x),0);
+  assert.equal(original.reactionPivot.position.y,0);
+  assert.deepEqual(original.root.getWorldPosition(new Vector3()),originalPos);
   const label=formatClubSeatName({name:'松风',wind:0,points:24000},true);
   shown.set(0,'rabbit',label,'#a6ffca');
   assert.equal(shown.get(0),original);

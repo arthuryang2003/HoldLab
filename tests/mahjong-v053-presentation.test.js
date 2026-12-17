@@ -134,24 +134,59 @@ test('reconnect and reduced motion snap to public terminal state; flowers and dr
 test('actual physical table handles exposure, static world seats, and replay without DOM or hidden tile data',async t=>{
   const original=global.document;
   t.after(()=>{if(original===undefined)delete global.document;else global.document=original;});
-  const ctx=new Proxy({createRadialGradient:()=>({addColorStop(){}}),measureText:()=>({actualBoundingBoxAscent:40,actualBoundingBoxDescent:0})},
-    {get(target,key){return target[key]??(()=>{});}});
-  global.document={createElement:()=>({getContext:()=>ctx})};
-  const {createMahjongTable}=await import('../src/games/mahjong/client/mahjongTable3d.js');
+  global.document={createElement(){
+    const calls=[];
+    const ctx=new Proxy({fillStyle:'#000',strokeStyle:'#000',font:'10px sans-serif',lineWidth:1,
+      createRadialGradient:()=>({addColorStop(){}}),
+      measureText:()=>({actualBoundingBoxAscent:40,actualBoundingBoxDescent:0})},
+      {get(target,key){return target[key]??((...args)=>calls.push([key,args,ctx.fillStyle,ctx.strokeStyle,ctx.font,ctx.lineWidth]));}});
+    return {getContext:()=>ctx,calls};
+  }};
+  const {SRGBColorSpace}=await import('../src/client/vendor/three.module.js');
+  const {createMahjongTable,tileArt}=await import('../src/games/mahjong/client/mahjongTable3d.js');
+  const meshesFor=(code,game)=>meshesForRaster(tileArt(code,game,{supersample:true}));
+  function meshesForRaster(raster){
+    const meshes=[];
+    table.root.traverse(mesh=>{if(mesh.material?.map?.image===raster)meshes.push(mesh);});
+    return meshes;
+  }
   const table=createMahjongTable();t.after(()=>table.close());
-  const riichi=view({hand:['z7'],seats:[seat(0,{riichi:true,points:24000}),seat(1),seat(2,{melds:['m123-']}),seat(3)]});
+  const riichi=view({dora:['z4'],hand:['m0','z1','m9'],seats:[seat(0,{riichi:true,points:24000}),
+    seat(1,{river:['m0','m5','z1'],riverSlots:['m0','m5','z1']}),seat(2,{melds:['m123-']}),seat(3,{hand:['p9']})]});
   table.update(riichi,{privateSeat:true});table.frame(performance.now());
   const seated=table.presentation();
   assert.deepEqual(seated.sticks,[{seat:0,progress:1}]);
+  assert.equal(seated.doraCount,2,'public red five and z1 only: ordinary m5, indicator, and private hand must not add marks');
+  for(const code of ['m0','m5','z1','m1','m2','m3']){
+    const faces=meshesFor(code,'riichi');
+    assert.equal(faces.length,1,'each public discard or meld tile uses its standard face');
+    const {map,toneMapped}=faces[0].material;
+    assert.deepEqual([map.image.width,map.image.height],[384,512]);
+    assert.equal(map.colorSpace,SRGBColorSpace);
+    assert.equal(map.anisotropy,8);
+    assert.equal(toneMapped,false);
+  }
+  assert.equal(meshesFor('m9','riichi').length,0,'the local hand stays off the physical table');
+  assert.equal(meshesFor('p9','riichi').length,0,'an opponent hand cannot supply a world face');
+  for(const [game,codes] of [['riichi',['m5','m0','z5','s1','s8','p9']],['shanghai',['z5','z7','f1']]]){
+    for(const code of codes){
+      const standard=tileArt(code,game), detailed=tileArt(code,game,{supersample:true});
+      assert.deepEqual(detailed.calls[0].slice(0,2),['scale',[2,2]]);
+      assert.deepEqual(detailed.calls.slice(1),standard.calls,'both rasters use identical fonts, strokes, colors and geometry');
+    }
+  }
   assert.deepEqual(seated.exposed.find(s=>s.seat===2),{seat:2,count:3,rows:1,rightAligned:true});
   table.update({...riichi,selfSeat:-1},{privateSeat:false});
   assert.deepEqual(table.presentation().sticks,seated.sticks);
   assert.deepEqual(table.presentation().exposed,seated.exposed);
   const shanghai=view({game:'shanghai',config:{variant:'qiao'},roundId:5,revision:21,remaining:91,
-    seats:[seat(0,{flowers:['f5','f1'],riichi:true}),seat(1),seat(2),seat(3)]});
+    seats:[seat(0,{flowers:['f5','f1'],riichi:true}),seat(1,{river:['z5'],riverSlots:['z5']}),seat(2),seat(3)]});
   table.update(shanghai,{privateSeat:true});
+  for(const code of ['f5','f1','z5'])assert.equal(meshesFor(code,'shanghai').length,1);
+  assert.equal(meshesFor('z5','riichi').length,0,'Shanghai red dragon uses its game-specific standard artwork');
   assert.equal(table.presentation().wallCount,91);
   assert.deepEqual(table.presentation().sticks,[]);
+  assert.equal(table.presentation().doraCount,0);
   table.update({...shanghai,revision:22,remaining:89});
   assert.equal(table.presentation().wallCount,89);
   table.update({...shanghai,settling:true,reconnected:true,revision:23,result:[{winner:2,hand:['p3'],winTile:'m5'}]});

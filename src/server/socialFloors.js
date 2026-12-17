@@ -9,6 +9,8 @@ const { CLIENT_MSG: C, SERVER_MSG: S, CLUB_LAYOUT: L, clubGame, AVATARS } = requ
 const FRAME_PATTERN = /^[A-Za-z0-9+/]{854}==$/;
 const RESUME_MS = 60_000, FLOOR_LIMIT = 8;
 const MAHJONG_GAMES = new Set(['riichi','shanghai']);
+const reconnectSeat = game => game==='poker'||game==='fogbell';
+const fogActive = table => ['night','day','vote'].includes(table?.phase);
 const walkPoint = ({x,z,yaw}) => ({x,z,yaw});
 const GAME_MODULES = require('../games/server');
 
@@ -30,8 +32,10 @@ class SocialFloors {
     this.startFloor=1;this.nextFloorId=1;
     this.liftTimes = opts.liftTimes ?? { open:420, close:480, travel:1250 };
     this.floors = new Map();
+    this.cabins=L.lifts.map(()=>({floor:1,phase:'idle',since:Date.now(),target:null}));
     if(this.startGame==='poker'){
-      this.floors.set(1,{id:1,number:1,instance:randomUUID(),game:'poker',label:'德州扑克',lifts:this.cabins()});
+      const service=this;
+      this.floors.set(1,{id:1,number:1,instance:randomUUID(),game:'poker',label:'德州扑克',get lifts(){return service.liftsAt(1);}});
       this.nextFloorId=2;
     }else{
       const floor=this.addFloor(null,this.startGame);
@@ -42,7 +46,7 @@ class SocialFloors {
     if(Number.isSafeInteger(snapshot?.nextFloorId))this.nextFloorId=Math.max(this.nextFloorId,snapshot.nextFloorId);
   }
   exportSave(){
-    if([...this.members.values()].some(e=>e.ride)||[...this.floors.values()].some(f=>f.lifts.some(l=>!['idle','open'].includes(l.phase)))){
+    if([...this.members.values()].some(e=>e.ride)||this.cabins.some(c=>c.target!==null)){
       throw new Error('请等所有电梯到站后再保存。');
     }
     const floors=[...this.floors.values()].map(f=>({
@@ -56,7 +60,7 @@ class SocialFloors {
       const index=f.table?f.table.seats.indexOf(uid):baseSeat??-1;
       roster.set(uid,{clientUid:uid,floor:f.id,instance:f.instance,seat:index<0?null:index,
         seated:!!seated&&index>=0,holdingCue:!!held,cueFloor:held?.floor??null,cueSlot:held?.slot??null,
-        cueInstance:held?.instance??null,walk:walk??null});
+        cueInstance:held?.instance??null,walk:this.safeLiftPose(f.id,walk)});
     };
     for(const [uid,r] of this.resume){
       const f=this.floors.get(r.floor);
@@ -74,7 +78,8 @@ class SocialFloors {
     // Dormant wandering identities remain eligible to reconnect, but do not reserve a seat.
     for(const p of this.room.walkProfiles.values())if(p.playerToken&&!roster.has(p.clientUid))remember(p.clientUid,base,false,false,null);
     return {startGame:this.startGame,practice:this.practice,clubPractice:this.clubPractice,flatTable:this.flatTable,
-      nextFloorId:this.nextFloorId,floors,members:[...roster.values()].map(m=>({...m,walk:m.walk&&{...m.walk}}))};
+      nextFloorId:this.nextFloorId,cabins:this.cabins.map(({floor,phase})=>({floor,phase})),
+      floors,members:[...roster.values()].map(m=>({...m,walk:m.walk&&{...m.walk}}))};
   }
   restoreSave(club){
     if(this.room.wss||this.members.size)throw new Error('只能在启动房间前恢复会所。');
@@ -85,22 +90,24 @@ class SocialFloors {
     for(const f of this.floors.values())if(f!==base)this.disposeFloor(f);
     this.floors.clear();this.nextFloorId=club.nextFloorId;
     for(const saved of club.floors){
-      const {id,instance,number,owner,game,capacity,table,lifts,practiceSeeded}=saved;
+      const {id,instance,number,owner,game,capacity,table,practiceSeeded}=saved;
       const restoredOwner=profiles.has(owner)?owner:null;
       const f=this.isBasePoker(id)?base:this.addFloor(restoredOwner,game,{id,instance});
       f.owner=restoredOwner;f.instance=instance;f.number=number;f.practiceSeeded=practiceSeeded;
-      f.lifts=lifts.map(phase=>({phase,since:Date.now()}));this.floors.set(id,f);
+      this.floors.set(id,f);
       if(!f.table){
         if(f.capacity!==capacity&&!(this.isBasePoker(id)&&this.room.config.maxSeats===capacity))throw new Error('存档房间的桌位数不匹配。');
         continue;
       }
+      if(game==='fogbell'&&table.practice!==Boolean(this.practice||this.clubPractice))throw new Error('血染钟楼存档练习模式不一致。');
       if(f.table.restoreSave(table,profiles)===false)throw new Error('无法恢复楼层牌桌。');
       const descriptor=clubGame(game),limit=game==='poker'?f.table.config.maxSeats:descriptor.capacity;
       if(limit!==capacity)throw new Error('存档楼层的桌位数不匹配。');
       f.capacity=limit;f.walkPhase=f.table.phase;
       f.walk.room.config.maxSeats=limit;f.walk.reconfigureSeats(limit,descriptor.layout==='square',game==='pool');
+      const botSeats=new Set(game==='fogbell'?table.botSeats:[]);
       if(f.table.seats.some((uid,seat)=>{
-        if(!uid)return false;
+        if(!uid||botSeats.has(seat))return false;
         const m=roster.get(uid);
         if(game==='pool')return m?.cueFloor!==id||m.cueSlot!==seat;
         if(game==='poker'&&f.table.players.get(seat)?.leftTable&&(m?.floor!==id||m.seat!==seat))return !profiles.has(uid);
@@ -111,21 +118,39 @@ class SocialFloors {
       const f=this.floors.get(m.floor);
       if(f.table&&m.seat!==null&&f.table.seats[m.seat]!==m.clientUid)throw new Error('存档中有玩家找不到对应的牌桌座位。');
       if(m.holdingCue&&this.floors.get(m.cueFloor).table.seats[m.cueSlot]!==m.clientUid)throw new Error('存档中有玩家找不到所属球杆。');
-      // A walker saved in a stationary cabin must be able to walk back out.
-      if(m.walk)for(let i=0;i<f.lifts.length;i++)if(this.inside(m.walk,i))f.lifts[i]={phase:'open',since:Date.now()};
     }
+    this.cabins=L.lifts.map((_,i)=>{
+      const people=[...roster.values()].filter(m=>this.inside(m.walk,i));
+      const saved=club.cabins?.[i];
+      const oldOpen=club.floors.find(f=>f.lifts[i]==='open');
+      const floor=saved?.floor??people[0]?.floor??oldOpen?.id??this.startFloor;
+      if(saved&&people.some(m=>m.floor!==floor))throw new Error('存档玩家与电梯轿厢位置不一致。');
+      // Legacy saves could have actors in the same shaft on different floors.
+      // Keep one real cabin and place the other passengers outside their doors.
+      for(const m of people)if(m.floor!==floor)m.walk={...m.walk,z:L.doorZ-1.1};
+      const phase=people.some(m=>m.floor===floor)?'open':saved?.phase??(oldOpen?'open':'idle');
+      return {floor,phase,since:Date.now(),target:null};
+    });
     this.savedMembers=roster;
   }
-  cabins() { return L.lifts.map(()=>({ phase:'idle', since:Date.now() })); }
+  liftsAt(id){
+    return this.cabins.map(c=>({
+      phase:c.floor===id?c.phase:c.target===id?'moving':'away',since:c.since,
+      here:c.floor===id&&(c.phase!=='moving'||c.target===id),
+      carFloor:c.floor,carFloorNumber:this.floors.get(c.floor)?.number??1
+    }));
+  }
   addFloor(owner=null,game='empty',identity=null) {
     if(this.floors.size>=FLOOR_LIMIT)return null;
     // A number is presentation only. Never recycle IDs, including after a migration.
     const id=identity?.id??this.nextFloorId++;
     const service=this;
-    const floor={id,number:this.floors.size+1,instance:identity?.instance??randomUUID(),game:'empty',label:'未设置',capacity:0,lifts:this.cabins(),owner,walkers:new Map(),table:null};
+    const floor={id,number:this.floors.size+1,instance:identity?.instance??randomUUID(),game:'empty',label:'未设置',capacity:0,
+      get lifts(){return service.liftsAt(id);},owner,walkers:new Map(),table:null};
     const facade={config:{maxSeats:0},players:new Map(),spectators:floor.walkers,
       get walkRules(){return service.room.walkRules;},social:{blocks:(...a)=>service.blocks(...a),projection:(...a)=>service.projection(...a)},
-      walkObservers:()=>this.mahjongScene(floor)?this.walkObservers(id):[],
+      walkObservers:()=>this.seatedScene(floor)?this.walkObservers(id):[],
+      occupiedWalkSeats:()=>this.seatedScene(floor)?this.sceneWalkSeats(floor):undefined,
       poolCueSlots:()=>floor.game==='pool'?floor.table.seats.flatMap((uid,index)=>uid?[]:[index]):[],
       hasPoolCue:uid=>this.hasPoolCue(uid),
       poolCueSlot:ws=>{
@@ -146,6 +171,7 @@ class SocialFloors {
     const reserved=table.seats.indexOf(uid);
     if(game==='poker')return table.available(uid,seat);
     if(reserved>=0)return seat===reserved;
+    if(game==='fogbell')return table.phase==='waiting'&&!table.draw.some(i=>i!==null)&&table.seats.filter(Boolean).length<table.capacity&&table.seats[seat]===null;
     // Null identities are bots until a Mahjong match and its final board have
     // been cleared. A newcomer must not claim a bot's previous private hand.
     if(MAHJONG_GAMES.has(game))return table.phase==='waiting'&&table.seats[seat]===null;
@@ -157,6 +183,9 @@ class SocialFloors {
     floor.game=game;floor.label=descriptor.label;floor.capacity=descriptor.capacity;
     floor.table=GAME_MODULES[game](deskResult=>{
       if(this.floors.get(floor.id)!==floor)return;
+      if(game==='fogbell'&&Array.isArray(deskResult?.privateTo)){
+        this.publishTable(floor.id,new Set(deskResult.privateTo));return;
+      }
       let seatingChanged=false;
       if(game==='poker'){
         floor.capacity=floor.table.config.maxSeats;
@@ -165,12 +194,14 @@ class SocialFloors {
           for(const [ws,e] of this.members)if(e.floor===floor.id&&this.owner(ws,e,floor))this.notice(ws,deskResult.message);
         }
       }
-      this.publishTable(floor.id);
+      if(game!=='fogbell')this.publishTable(floor.id);
       const phase=floor.table.phase;
-      const key=[floor.capacity,phase,floor.table.seats.join('|'),floor.table.occupied,floor.table.paused].join(':');
+      const key=[floor.capacity,phase,floor.table.seats.join('|'),this.tableOccupancy(floor),floor.table.paused].join(':');
       if(seatingChanged||key!==floor.lastKey){
         floor.lastKey=key;this.publishFloors();
       }
+      // A fog viewer changes from public to private only after its seating frame.
+      if(game==='fogbell')this.publishTable(floor.id);
       // sync() emits immediately, so publish the seat change before the actor.
       if(seatingChanged)floor.walk.sync();
       else if(game==='poker'&&deskResult?.message)floor.walk.send();
@@ -178,7 +209,7 @@ class SocialFloors {
         floor.walkPhase=phase;
         // Starting a match replaces unclaimed chairs with AI, even for a walker
         // holding still beside one. Refresh their E prompt with the new rule.
-        if(this.mahjongScene(floor))floor.walk.send();
+        if(this.seatedScene(floor))floor.walk.send();
       }
     },this);
     floor.walkPhase=floor.table.phase;
@@ -260,7 +291,7 @@ class SocialFloors {
     const saved=authenticated?(previous?.[1] ?? record):null;
     const restored=saved&&(!saved.instance||this.floors.get(saved.floor)?.instance===saved.instance)?saved.floor:null;
     const playableFloor=this.floors.get(restored);
-    const keepSeat=this.flatTable||playableFloor?.game==='poker'&&!!playableFloor.table;
+    const keepSeat=this.flatTable||reconnectSeat(playableFloor?.game)&&!!playableFloor.table;
     const retainOnlineSeat=keepSeat&&authenticated&&previous?.[1].seated;
     if(previous)this.remove(previous[0],false,retainOnlineSeat);
     this.resume.delete(uid);
@@ -269,14 +300,16 @@ class SocialFloors {
     const entry={player,floor,seated:false,tokens:12,last:now,ride:null,joining:true};
     this.members.set(ws,entry);
     if(this.flatTable)this.sitFlat(entry,solo?0:undefined);
-    else if(playableFloor?.game==='poker'&&playableFloor.table&&(saved.seated??saved.reserve)&&playableFloor.table.members.has(uid)){
-      entry.seated=true;playableFloor.table.setConnected(uid,true);
-    }else if(solo){entry.seated=true;this.floors.get(floor).owner=uid;this.floors.get(floor).table.enter(player,0);}
+    else if(reconnectSeat(playableFloor?.game)&&playableFloor.table&&(saved.seated??saved.reserve)&&playableFloor.table.seats.includes(uid)){
+      entry.seated=true;
+      if(playableFloor.game==='fogbell')playableFloor.table.members.set(uid,player);
+      playableFloor.table.setConnected(uid,true);
+    }else if(solo){const f=this.floors.get(floor);entry.seated=f.table.enter(player,0)!==false;if(entry.seated)f.owner=uid;}
     entry.joining=false;
     this.publishFloors();
     if(!this.isBasePoker(floor)){
       this.publishOne(ws,entry);
-      if(entry.seated&&this.mahjongScene(this.floors.get(floor)))this.world(floor).send();
+      if(entry.seated&&this.seatedScene(this.floors.get(floor)))this.world(floor).send();
       else if(!entry.seated&&!this.flatTable)this.attachWalk(ws,entry,saved?.walk);
     }
   }
@@ -286,12 +319,15 @@ class SocialFloors {
     if(holdingCue)entry.poolCue={slot:cueSlot,floor:cueFloor,instance:cueInstance,origin:{...walk}};
     this.savedMembers.delete(player.clientUid);
     this.members.set(ws,entry);
-    if(seated)f.table?.setConnected?.(player.clientUid,true);
+    if(seated&&f.table){
+      if(f.game==='fogbell')f.table.members.set(player.clientUid,player);
+      f.table.setConnected?.(player.clientUid,true);
+    }
     entry.joining=false;
     this.publishFloors();
     if(!this.flatTable&&(!seated||holdingCue)&&player.walk)this.attachWalk(ws,entry,walk,true);
     if(f.table)this.publishTable(floor);
-    if(seated&&this.mahjongScene(f))f.walk.send();
+    if(seated&&this.seatedScene(f))f.walk.send();
   }
   missingSaved(floor){
     return floor.table?.seats.some(uid=>{
@@ -300,7 +336,12 @@ class SocialFloors {
     })===true;
   }
   waitingSaved(ws){this.notice(ws,'请让存档中的玩家用原连接凭据返回原座，再继续这桌。');}
-  mahjongScene(floor){return !this.flatTable&&MAHJONG_GAMES.has(floor.game);}
+  seatedScene(floor){return !this.flatTable&&(MAHJONG_GAMES.has(floor.game)||floor.game==='fogbell');}
+  sceneWalkSeats(floor){
+    const seated=new Set([...this.walkObservers(floor.id)].map(ws=>this.members.get(ws).player.clientUid));
+    if(floor.game==='fogbell')return floor.table.view(null).seats.flatMap((seat,index)=>seat&&(seat.bot||seated.has(seat.uid))?[index]:[]);
+    return floor.table.seats.flatMap((uid,index)=>((uid?seated.has(uid):!!floor.table.game)?[index]:[]));
+  }
   *walkObservers(floorId){
     for(const [ws,e] of this.members)if(e.floor===floorId&&e.seated&&!e.ride&&!e.joining)yield ws;
   }
@@ -314,6 +355,7 @@ class SocialFloors {
     const world=this.world(entry.floor); world?.sync();
     const actor=world?.actors.get(ws);
     if(point&&actor){
+      point=this.safeLiftPose(floor.id,point);
       const fits=!restoring||!world.movementBlocked(actor,point);
       Object.assign(actor,{...(fits?{x:point.x,z:point.z}:{}),y:0,yaw:point.yaw??Math.PI,aimYaw:null,dx:0,dz:0,expires:0});
     }
@@ -337,7 +379,7 @@ class SocialFloors {
     }
     if(!this.isBasePoker(entry.floor)){
       const floor=this.floors.get(entry.floor),uid=entry.player.clientUid;
-      const reserve=retainSeat||(remember&&(this.flatTable&&entry.seated||floor.game==='poker'&&floor.table.members.has(uid)));
+      const reserve=retainSeat||(remember&&(this.flatTable&&entry.seated||reconnectSeat(floor.game)&&floor.table.seats.includes(uid)));
       if(remember&&entry.player.playerToken){
         const actor=floor.walk.actors.get(ws);
         const record={token:entry.player.playerToken,expiry:Date.now()+RESUME_MS,floor:entry.floor,instance:floor.instance,reserve,
@@ -352,7 +394,7 @@ class SocialFloors {
       }
       floor.walkers.delete(ws);
       if(!reserve)this.releaseSeat(floor,uid);
-      else if(!retainSeat&&floor.game==='poker')floor.table.setConnected(uid,false);
+      else if(!retainSeat&&reconnectSeat(floor.game))floor.table.setConnected(uid,false);
       else this.publishTable(floor.id);
       // Release a cue before sending the frame that removes its previous holder.
       floor.walk.sync();
@@ -374,9 +416,9 @@ class SocialFloors {
   deleteBlock(floor, now=Date.now()){
     if(floor.id===this.startFloor)return '首层不能删除';
     for(const e of this.members.values())if(e.ride&&(e.ride.from===floor.id||e.ride.to===floor.id))return '有乘客正在进出本层';
-    if(floor.lifts.some(l=>l.phase==='moving'||l.phase==='closing'))return '电梯正在运行';
+    if(this.cabins.some(c=>c.target!==null&&(c.floor===floor.id||c.target===floor.id)))return '电梯正在运行';
     if([...this.members.values()].some(e=>e.floor===floor.id))return '还有玩家在本层';
-    if(floor.table?.phase==='playing'||floor.table?.paused)return '牌局尚未结束';
+    if(floor.table?.phase==='playing'||floor.table?.paused||fogActive(floor.table))return '牌局尚未结束';
     if(floor.table?.seats.some(Boolean))return '还有玩家保留座位';
     if([...this.savedMembers.values()].some(r=>r.floor===floor.id))return '正在等待存档玩家返回';
     if([...this.resume.values()].some(r=>r.floor===floor.id&&r.expiry>now))return '正在等待断线玩家重连';
@@ -391,17 +433,22 @@ class SocialFloors {
     if(reason){this.notice(ws,`无法删除 ${floor.number}F：${reason}。`);return;}
     const deletedNumber=floor.number;
     this.floors.delete(floor.id);this.disposeFloor(floor);
+    for(const c of this.cabins)if(c.floor===floor.id)Object.assign(c,{floor:this.startFloor,phase:'idle',since:Date.now()});
     let number=1;for(const remaining of this.floors.values())remaining.number=number++;
     for(const [uid,r] of this.resume)if(r.floor===floor.id)this.resume.delete(uid);
-    this.publishFloors();this.notice(ws,`已删除 ${deletedNumber}F · ${floor.label}。`);
+    this.publishFloors();this.publishLifts();this.notice(ws,`已删除 ${deletedNumber}F · ${floor.label}。`);
   }
   later(ms,fn){const timer=setTimeout(()=>{this.timers.delete(timer);fn();},ms);this.timers.add(timer);timer.unref?.();}
   host(ws){return this.room._memberOf(ws)?.isHost===true;}
   owner(ws,entry,floor){return this.host(ws)||floor.owner===entry.player.clientUid;}
+  tableOccupancy(f){
+    const t=f.table;
+    return f.game==='fogbell'?t.seats.filter(Boolean).length:t.occupied??(t.phase==='playing'?4:t.seats.filter(Boolean).length);
+  }
   descriptors() {
     return [...this.floors.values()].map(f=>({id:f.id,instance:f.instance,number:f.number,deleteBlocked:this.deleteBlock(f),game:f.game,label:f.label,
       people:[...this.members.values()].filter(e=>e.floor===f.id).length,capacity:this.isBasePoker(f.id)?this.room.config.maxSeats:f.capacity,
-      occupied:f.table?(f.table.occupied??(f.table.phase==='playing'?4:f.table.seats.filter(Boolean).length)):this.isBasePoker(f.id)?[...this.room.players.values()].filter(p=>!p.leftTable).length:0,
+      occupied:f.table?this.tableOccupancy(f):this.isBasePoker(f.id)?[...this.room.players.values()].filter(p=>!p.leftTable).length:0,
       phase:f.table?.phase??(this.isBasePoker(f.id)?this.room.engine.phase:'waiting'),paused:f.table?.paused??(this.isBasePoker(f.id)&&this.room.paused),ownerUid:f.owner??null}));
   }
   publishFloors() {
@@ -427,6 +474,13 @@ class SocialFloors {
       this.send(ws,{...msg,floorId:f.id});
       return;
     }
+    if(f.game==='fogbell'){
+      const canManage=this.owner(ws,e,f),uid=e.seated&&!e.ride?e.player.clientUid:null;
+      this.send(ws,{...f.table.view(uid),type:S.FOG_STATE,floorId:f.id,canManage,
+        canStart:canManage&&!missing&&f.table.ready,canStand:e.seated&&!fogActive(f.table),
+        ...(missing?{waitReason}:{})});
+      return;
+    }
     const view=f.table.view(e.seated?e.player.clientUid:null);
     if(f.game==='pool'&&!missing&&!f.table.canResume()){
       view.waitReason=view.notice='等待持杆者回到所属球桌';
@@ -439,8 +493,16 @@ class SocialFloors {
       canManage:this.owner(ws,e,f),canStart:!missing&&(f.game==='pool'?this.owner(ws,e,f)&&f.table.ready&&f.table.phase!=='playing':
         e.seated&&(this.practice||this.owner(ws,e,f))),reserved:f.table.seats.includes(e.player.clientUid)});
   }
-  publishTable(id){for(const [ws,e] of this.members)if(e.floor===id)this.publishOne(ws,e);}
+  publishTable(id,only){
+    for(const [ws,e] of this.members)if(e.floor===id&&(!only||e.seated&&!e.ride&&only.has(e.player.clientUid)))this.publishOne(ws,e);
+  }
   inside(p,i){return p&&Math.abs(p.x-L.lifts[i])<L.cabinHalf&&p.z>=L.doorZ+.62&&p.z<L.cabinBack;}
+  safeLiftPose(id,point){
+    if(!point)return null;
+    const i=L.lifts.findIndex((_,index)=>this.inside(point,index));
+    const cabin=this.cabins[i];
+    return cabin&&(cabin.floor!==id||cabin.phase!=='open')?{...point,z:L.doorZ-1.1}:point;
+  }
   atKeypad(p,i){return this.inside(p,i)&&Math.hypot(p.x-(L.lifts[i]+L.keypadOffset),p.z-(L.doorZ+L.keypadDepth))<=L.keypadReach;}
   atCall(p,i){return p&&p.z<L.doorZ+.32&&Math.hypot(p.x-L.liftCalls[i],p.z-L.doorZ)<2.85;}
   zone(p,i){return this.inside(p,i)||this.atCall(p,i)||p&&Math.abs(p.x-L.lifts[i])<L.doorHalf&&Math.abs(p.z-L.doorZ)<1.55;}
@@ -450,17 +512,50 @@ class SocialFloors {
     return !L.lifts.some((x,i)=>{
       const dx=Math.abs(p.x-x);
       if(p.z>L.cabinBack-r)return false;
-      if(Math.abs(p.z-L.doorZ)>r+.12)return dx<L.cabinHalf-r;
-      return dx<L.doorHalf-r&&floor.lifts[i].phase==='open';
+      if(p.z<L.doorZ-r-.12)return dx<L.cabinHalf-r;
+      const c=this.cabins[i];
+      if(c.floor!==id||c.phase!=='open')return false;
+      return dx<(p.z>L.doorZ+r+.12?L.cabinHalf:L.doorHalf)-r;
     });
   }
   projection(id,ws,p){
     const f=this.floors.get(id);if(!f)return {};
     const i=L.lifts.findIndex((_,n)=>this.zone(p,n));
-    return { floorCount:this.floors.size, lifts:f.lifts.map(({phase,since})=>({phase,since})), nearLift:i>=0?i:null,
-      insideLift:i>=0&&!!this.inside(p,i), atKeypad:i>=0&&!!this.atKeypad(p,i), atLiftCall:i>=0&&!!this.atCall(p,i), nearTerminal:!!this.terminal(id,p) };
+    const localOpen=i>=0&&f.lifts[i].phase==='open';
+    return { floorCount:this.floors.size, lifts:f.lifts, nearLift:i>=0?i:null,
+      insideLift:i>=0&&this.cabins[i].floor===id&&!!this.inside(p,i), atKeypad:localOpen&&!!this.atKeypad(p,i),
+      atLiftCall:i>=0&&!!this.atCall(p,i), nearTerminal:!!this.terminal(id,p) };
   }
-  setCabin(floor,i,phase){floor.lifts[i]={phase,since:Date.now()};this.world(floor.id)?.send();}
+  publishLifts(){for(const f of this.floors.values())this.world(f.id)?.send();}
+  updateCabin(c,fields){Object.assign(c,fields,{since:Date.now()});this.publishLifts();}
+  onThreshold(a,i){return Math.abs(a.x-L.lifts[i])<L.doorHalf+.5&&Math.abs(a.z-L.doorZ)<.63;}
+  savedPassenger(floor,i){return [...this.savedMembers.values()].some(m=>m.floor===floor&&this.inside(m.walk,i));}
+  callCabin(ws,e,i){
+    const c=this.cabins[i],p=this.actor(ws,e);
+    if(!c||e.ride||!this.atCall(p,i))return;
+    if(c.target!==null){this.notice(ws,'电梯正在运行，请等轿厢到站。');return;}
+    if(c.floor===e.floor){
+      if(c.phase==='idle')this.updateCabin(c,{phase:'open'});
+      return;
+    }
+    if(this.savedPassenger(c.floor,i)||[...this.world(c.floor).actors.values()].some(a=>this.inside(a,i)||this.onThreshold(a,i))){
+      this.notice(ws,'轿厢有人，请等乘客离开或完成乘梯。');return;
+    }
+    this.moveCabin(c,e.floor);
+  }
+  moveCabin(c,target,onArrive=()=>{},onOpen=()=>{}){
+    this.updateCabin(c,{target,phase:'closing'});
+    this.later(this.liftTimes.close,()=>{
+      this.updateCabin(c,{phase:'moving'});
+      this.later(this.liftTimes.travel,()=>{
+        Object.assign(c,{floor:target,since:Date.now()});
+        onArrive();this.publishLifts();
+        this.later(this.liftTimes.open??210,()=>{
+          this.updateCabin(c,{target:null,phase:'open'});onOpen();
+        });
+      });
+    });
+  }
   showTerminal(ws,e){
     const f=this.floors.get(e.floor);
     if(!this.owner(ws,e,f)){this.notice(ws,'只有房主或本桌桌主可以修改牌桌设置。');return;}
@@ -514,9 +609,7 @@ class SocialFloors {
     const p=this.actor(ws,e);if(!p||e.ride||!p.clientUid)return;
     const f=this.floors.get(e.floor),i=L.lifts.findIndex((_,n)=>this.zone(p,n));
     if(i>=0){
-      const cabin=f.lifts[i];
-      if(cabin.phase==='idle'&&this.atCall(p,i)){this.setCabin(f,i,'open');return;}
-      return;
+      this.callCabin(ws,e,i);return;
     }
     if(this.terminal(e.floor,p)){this.showTerminal(ws,e);return;}
     // Pool cues use F, and carrying one does not grant a seat at another table.
@@ -579,7 +672,7 @@ class SocialFloors {
     }
     f.walkers.delete(ws);
     this.publishFloors();this.publishTable(e.floor);
-    const switchingScene=this.mahjongScene(f),hadWalkTimer=f.walk.timer;
+    const switchingScene=this.seatedScene(f),hadWalkTimer=f.walk.timer;
     f.walk.sync();
     if(switchingScene&&!hadWalkTimer&&!f.walk.actors.size)f.walk.send();
   }
@@ -587,7 +680,8 @@ class SocialFloors {
     const f=this.floors.get(e.floor);if(!f.table||!e.seated||e.ride)return;
     if(e.poolCue){this.cue(ws,e,false);return;}
     if(f.game==='poker'){f.table.stand(e.player.clientUid);return;}
-    if(this.practice||this.flatTable)return;
+    if(f.game==='fogbell'&&fogActive(f.table)){this.notice(ws,'请等本局结束后再离座。');return;}
+    if((this.practice&&f.game!=='fogbell')||this.flatTable)return;
     if(f.game!=='poker'&&f.table.phase==='playing'&&!f.table.paused){
       if(!pauseFirst||!this.owner(ws,e,f)){this.notice(ws,'请先暂停本局，再离座。');return;}
       f.table.pause(true);
@@ -600,57 +694,45 @@ class SocialFloors {
   }
   ride(ws,e,msg){
     if(this.flatTable||msg.floorId!==e.floor)return;
-    const i=msg.lift, p=this.actor(ws,e), from=this.floors.get(e.floor);
-    if(!Number.isInteger(i)||!from.lifts[i]||!this.atKeypad(p,i)||from.lifts[i].phase!=='open'||e.ride){this.notice(ws,'请先走进轿厢，到按键面板旁操作。');return;}
-    const onThreshold=a=>Math.abs(a.x-L.lifts[i])<L.doorHalf+.5&&Math.abs(a.z-L.doorZ)<.63;
+    const i=msg.lift,p=this.actor(ws,e),from=this.floors.get(e.floor),c=this.cabins[i];
+    if(!Number.isInteger(i)||c?.floor!==from.id||!this.atKeypad(p,i)||c.phase!=='open'||e.ride){this.notice(ws,'请先走进轿厢，到按键面板旁操作。');return;}
+    const onThreshold=a=>this.onThreshold(a,i);
     if([...this.world(from.id).actors.values()].some(onThreshold)){this.notice(ws,'等门口的乘客走进轿厢再关门。');return;}
+    if(this.savedPassenger(from.id,i)){this.notice(ws,'请等轿厢内的存档玩家回来后再乘梯。');return;}
     const target=msg.create===true?(msg.game===undefined?this.addFloor(e.player.clientUid):null):this.floors.get(msg.floor);
     if(!target||(!msg.create&&msg.instance!==undefined&&msg.instance!==target.instance)||target===from){
       this.notice(ws,target===from?'已经在这一层。':'无法新建或前往该楼层。');return;
     }
-    if(!['idle','open'].includes(target.lifts[i].phase)||[...this.world(target.id).actors.values()].some(a=>this.inside(a,i)||onThreshold(a))){
-      this.notice(ws,'目标层轿厢正在使用，请稍后再试。');return;
-    }
     const occupants=[...this.members].filter(([socket,entry])=>entry.floor===from.id&&!entry.ride&&this.inside(this.actor(socket,entry),i));
-    this.setCabin(from,i,'closing');this.setCabin(target,i,'moving');
     const ride={from:from.id,to:target.id,lift:i};
     for(const [socket,entry] of occupants){
       entry.ride=ride;const a=this.actor(socket,entry);
-      Object.assign(a,{dx:0,dz:0,expires:0,sprint:false,jump:false,attack:false,pickup:false});
+      Object.assign(a,{dx:0,dz:0,expires:0,sprint:false,jump:false,attack:false,pickup:false,knockX:0,knockZ:0});
       if(this.cueHome(entry)===from){from.table.pause(true);from.table.setConnected(entry.player.clientUid,false);}
       this.send(socket,{type:S.LIFT_RIDE,...ride,phase:'closing'});
     }
     this.publishFloors();
-    const stillCurrent=()=>this.floors.get(from.id)===from&&this.floors.get(target.id)===target;
-    this.later(this.liftTimes.close,()=>{
-      if(!stillCurrent())return;
-      this.setCabin(from,i,'moving');
-      this.later(this.liftTimes.travel,()=>{
-        if(!stillCurrent())return;
-        this.setCabin(from,i,'idle');
-        const arrived=occupants.filter(([socket,entry])=>this.members.get(socket)===entry&&entry.ride===ride);
-        for(const [socket,entry] of arrived){
-          this.world(from.id).transferWalker(socket,this.world(target.id));
-          from.walkers?.delete(socket);
-          const home=this.cueHome(entry),uid=entry.player.clientUid;
-          if(home!==from)this.releaseSeat(from,uid,true);
-          entry.floor=target.id;entry.micOn=false;entry.seated=home===target;
-          if(entry.seated&&!target.owner)target.owner=uid;
-          target.walkers?.set(socket,{...entry.player,walk:true});
-        }
-        this.world(from.id).sync();this.publishFloors();this.room._broadcast();
-        for(const [socket,entry] of arrived){this.attachWalk(socket,entry);this.publishOne(socket,entry);}
-        this.later(this.liftTimes.open??210,()=>{
-          if(this.floors.get(target.id)!==target)return;
-          this.setCabin(target,i,'open');
-          for(const [socket,entry] of arrived)if(this.members.get(socket)===entry){
-            entry.ride=null;
-            if(this.cueHome(entry)===target)target.table.setConnected(entry.player.clientUid,true);
-            this.send(socket,{type:S.LIFT_RIDE,...ride,phase:'arrived'});
-          }
-          this.publishFloors();
-        });
-      });
+    let arrived;
+    this.moveCabin(c,target.id,()=>{
+      arrived=occupants.filter(([socket,entry])=>this.members.get(socket)===entry&&entry.ride===ride);
+      for(const [socket,entry] of arrived){
+        this.world(from.id).transferWalker(socket,this.world(target.id));
+        from.walkers?.delete(socket);
+        const home=this.cueHome(entry),uid=entry.player.clientUid;
+        if(home!==from)this.releaseSeat(from,uid,true);
+        entry.floor=target.id;entry.micOn=false;entry.seated=home===target;
+        if(entry.seated&&!target.owner)target.owner=uid;
+        target.walkers?.set(socket,{...entry.player,walk:true});
+      }
+      this.world(from.id).sync();this.publishFloors();this.room._broadcast();
+      for(const [socket,entry] of arrived){this.attachWalk(socket,entry);this.publishOne(socket,entry);}
+    },()=>{
+      for(const [socket,entry] of arrived)if(this.members.get(socket)===entry){
+        entry.ride=null;
+        if(this.cueHome(entry)===target)target.table.setConnected(entry.player.clientUid,true);
+        this.send(socket,{type:S.LIFT_RIDE,...ride,phase:'arrived'});
+      }
+      this.publishFloors();
     });
   }
   setPause(ws,floor,paused){
@@ -662,6 +744,51 @@ class SocialFloors {
     if(!paused&&[...this.members.values()].some(e=>e.floor===floor.id&&!e.seated&&floor.table.seats.includes(e.player.clientUid))){this.notice(ws,'请先让暂离的玩家回到原座，再继续本局。');return;}
     floor.table.pause(paused);
   }
+  configureFog(ws,e,f,msg){
+    if(!this.owner(ws,e,f)){this.notice(ws,'只有房主或本桌桌主可以设置剧本。');return;}
+    const t=f.table;
+    if((msg.roundId!==undefined&&msg.roundId!==t.roundId)||(msg.revision!==undefined&&msg.revision!==t.revision)){
+      this.notice(ws,'系统说书人状态已变化，请重新确认。');return;
+    }
+    if(Object.hasOwn(msg,'narration')||Object.hasOwn(msg,'stepTest')){
+      if(this.missingSaved(f)){this.waitingSaved(ws);return;}
+      const step=Object.hasOwn(msg,'stepTest');
+      if(msg.roundId!==t.roundId||msg.revision!==t.revision||
+        ['start','end','paused','config','draw','reference'].some(k=>Object.hasOwn(msg,k))||
+        step&&(msg.stepTest!==true||Object.hasOwn(msg,'narration'))){
+        this.notice(ws,'本桌状态已变化，请重新确认。');return;
+      }
+      if(step){
+        if(!t.stepTest())this.notice(ws,'只有进行中的 AI 测试局可以快进。');
+      }else if(!t.startNarration(msg.narration)){
+        this.notice(ws,'请检查技能配置及在线人数。AI 测试需至少一人入座，联机正式局需两位真人。');
+      }
+      return;
+    }
+    if(Object.hasOwn(msg,'draw')){
+      this.notice(ws,'本桌只支持系统说书人开局，不再单独分配身份。');return;
+    }
+    if(Object.hasOwn(msg,'reference')){
+      if(this.missingSaved(f)){this.waitingSaved(ws);return;}
+      if(msg.roundId!==t.roundId||msg.revision!==t.revision||!t.setReference(msg.reference)){
+        this.notice(ws,'无法应用剧本，请确认本桌仍在等待开局。');
+      }
+      return;
+    }
+    if(Object.hasOwn(msg,'paused')){
+      if(typeof msg.paused==='boolean'&&msg.config===undefined&&msg.start!==true&&msg.end!==true)this.setPause(ws,f,msg.paused);
+      return;
+    }
+    if(this.missingSaved(f)){this.waitingSaved(ws);return;}
+    if(msg.end===true){
+      if(msg.start!==true&&msg.config===undefined&&t.phase!=='waiting')t.end();
+      return;
+    }
+    if(msg.config!==undefined&&(!msg.config||!t.configure({script:msg.config.script}))){
+      this.notice(ws,'无法应用血染钟楼剧本。请检查剧本及当前座位，并在开局前设置。');return;
+    }
+    if(msg.start===true&&!t.start())this.notice(ws,'无法开始。请等所需玩家入座，缺位会由电脑补齐。');
+  }
   handle(ws,msg){
     const e=this.members.get(ws);
     if(msg.type===C.FLOOR_CHANGE){if(e)this.notice(ws,'请在电梯轿厢内操作楼层按键。');return true;}
@@ -670,8 +797,8 @@ class SocialFloors {
       if(msg.poolCue!==undefined){
         if(msg.floorId===e.floor&&typeof msg.poolCue==='boolean'&&msg.liftCall===undefined)this.cue(ws,e,msg.poolCue);
       }else if(msg.liftCall!==undefined){
-        const f=this.floors.get(e.floor), i=msg.liftCall;
-        if(!e.ride&&msg.floorId===e.floor&&Number.isInteger(i)&&f.lifts[i]?.phase==='idle'&&this.atCall(this.actor(ws,e),i))this.setCabin(f,i,'open');
+        const i=msg.liftCall;
+        if(msg.floorId===e.floor&&Number.isInteger(i))this.callCabin(ws,e,i);
       }else this.interact(ws,e);
       return true;
     }
@@ -684,6 +811,18 @@ class SocialFloors {
       return true;
     }
     const floor=this.floors.get(e?.floor);
+    if(msg.type===C.FOG_ACTION||msg.type===C.FOG_CONFIG){
+      if(!e||e.ride||floor?.game!=='fogbell'||msg.floorId!==e.floor)return true;
+      if(msg.type===C.FOG_CONFIG)this.configureFog(ws,e,floor,msg);
+      else if(msg.kind==='stand')this.stand(ws,e);
+      else if(e.seated&&floor.table.seats.includes(e.player.clientUid)){
+        if(!floor.table.act(e.player.clientUid,msg)){
+          this.notice(ws,msg.kind==='whisper'?'私聊未发送：请确认对方仍在线并已入座。':'操作未生效：请检查当前阶段和可选目标。');
+          this.publishOne(ws,e);
+        }
+      }
+      return true;
+    }
     if(msg.type===C.SET_AVATAR&&e&&!this.isBasePoker(e.floor)){
       if(e.ride||msg.floorId!==e.floor||!AVATARS.some(a=>a.id===msg.avatar))return true;
       e.player.avatar=msg.avatar;
@@ -721,7 +860,7 @@ class SocialFloors {
       return true;
     }
     if(msg.type===C.MAHJONG_SEAT){
-      if(floor?.table&&floor.game!=='poker'&&!e.ride&&msg.floorId===e.floor){
+      if(floor?.table&&floor.game!=='poker'&&floor.game!=='fogbell'&&!e.ride&&msg.floorId===e.floor){
         if(this.flatTable){
           if(!e.seated&&msg.stand!==true&&this.sitFlat(e)){this.publishFloors();this.publishTable(e.floor);}
         }else if(msg.stand===true)this.stand(ws,e,msg.pauseFirst===true);
@@ -732,7 +871,7 @@ class SocialFloors {
     if(msg.type===C.MAHJONG_CONFIG){
       if(floor?.game==='pool'&&msg.start===true){this.configureAndStartPool(ws,e,floor,msg);return true;}
       if(msg.heldPool!==undefined){this.configureHeldPool(ws,e,floor,msg);return true;}
-      if(floor?.table&&floor.game!=='poker'&&msg.floorId===e.floor&&!e.ride){
+      if(floor?.table&&floor.game!=='poker'&&floor.game!=='fogbell'&&msg.floorId===e.floor&&!e.ride){
         const f=this.floors.get(e.floor);
         if(this.owner(ws,e,f)){
           if(this.missingSaved(f)&&(msg.end===true&&f.game!=='pool'||msg.config!==undefined)){this.waitingSaved(ws);return true;}
@@ -758,7 +897,7 @@ class SocialFloors {
     }
     if(msg.type===C.MAHJONG_ACTION||msg.type===C.POOL_ACTION){
       if((msg.type===C.POOL_ACTION)!==(floor?.game==='pool'))return true;
-      if(floor?.table&&floor.game!=='poker'&&!e.ride&&msg.floorId===e.floor){
+      if(floor?.table&&floor.game!=='poker'&&floor.game!=='fogbell'&&!e.ride&&msg.floorId===e.floor){
         const canManage=this.owner(ws,e,floor);
         if(floor.game==='pool'&&msg.action==='start')this.startPool(ws,e,floor,msg);
         else if(msg.action==='pause'||msg.action==='resume'){

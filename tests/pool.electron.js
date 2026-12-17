@@ -59,6 +59,26 @@ async function run(){
     await js(`window.poolState=${JSON.stringify(changed)};poolScene.setClubFloor(7,poolState,'pool',2);poolFixture.update(poolState);true`);
     await wait(()=>marker('poolRevision',String(revision)),'shared ball art did not advance');
   }
+  async function publishResult(view){
+    const next={...view,floorId:7,canStart:false};
+    await js(`window.poolState=${JSON.stringify(next)};poolScene.setClubFloor(7,poolState,'pool',2);poolFixture.update(poolState);true`);
+    await wait(()=>marker('poolRevision',String(next.revision)),'shared table did not draw the result revision');
+  }
+  let finishRound=state.roundId+20;
+  function finishBlackEight(duel,early){
+    const d=new PoolTable(()=>{},!duel);d.roundId=finishRound++;
+    assert.ok(d.enter({clientUid:'a',nickname:'玩家甲',avatar:'fox'},0));
+    if(duel)assert.ok(d.enter({clientUid:'b',nickname:'玩家乙',avatar:'shiba'},1));
+    assert.ok(d.start());
+    for(const b of d.balls)if(b.id&&b.id!==8)b.pocketed=!early||b.id!==1;
+    Object.assign(d.balls[0],{x:0,z:.20});Object.assign(d.balls[8],{x:0,z:.53});
+    assert.ok(d.act('a',{action:'shoot',roundId:d.roundId,revision:d.revision,dx:0,dz:1,power:.38}));
+    const moving=d.view('a');
+    clearInterval(d.timer);d.advance(4000);
+    assert.equal(d.phase,'finished');assert.equal(d.foul,early);assert.deepEqual(d.potted,[8]);
+    return {moving,result:d.view('a')};
+  }
+  const victoryVisible=()=>js(`document.querySelector('.pool-victory').checkVisibility()`);
   const down=button=>js(`poolFixture.mouseDown(${button})`);
   const up=button=>js(`poolFixture.mouseUp(${button})`);
   async function sightline(){
@@ -130,6 +150,41 @@ async function run(){
     await shot(`0${i}-pool-shared-edge`);await js('poolFixture.dismiss();true');
     assert.equal(await marker('aiming','false'),true);assert.deepEqual(await identity(),before);
   }
+  const loss=finishBlackEight(true,true);
+  assert.equal(loss.result.winner,1);
+  await publishResult(loss.moving);await publishResult(loss.result);
+  assert.equal(await victoryVisible(),false);
+  assert.equal(await js(`document.querySelector('.pool-status').textContent`),'玩家乙 获胜');
+
+  const victory=finishBlackEight(false,false);
+  assert.equal(victory.result.winner,0);
+  await publishResult(victory.moving);
+  await js(`(()=>{
+    const banner=document.querySelector('.pool-victory');let started;
+    new MutationObserver(()=>{
+      if(!banner.hidden)started=performance.now();
+      else if(started!=null)window.poolVictoryLifetime=performance.now()-started;
+    }).observe(banner,{attributes:true,attributeFilter:['hidden']});return true;
+  })()`);
+  await publishResult(victory.result);
+  assert.equal(await victoryVisible(),true);
+  assert.equal(await js(`document.querySelector('.pool-victory strong').textContent`),'恭喜 玩家甲 成功清台！');
+  assert.equal(await js(`(()=>{
+    const banner=document.querySelector('.pool-victory'),b=banner.getBoundingClientRect();
+    return b.width>0&&b.left>=0&&b.right<=innerWidth&&b.top>=0&&b.bottom<=innerHeight&&
+      getComputedStyle(banner).pointerEvents==='none'&&!document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)?.closest('.pool-victory');
+  })()`),true);
+  await js(`Promise.all(document.querySelector('.pool-victory').getAnimations().map(a=>a.finished)).then(()=>true)`);
+  await shot('09-pool-victory');assert.deepEqual(await identity(),before);
+  assert.equal(await down(0),false);assert.equal(await down(2),false);
+  await delay(2850);await publishResult(victory.result);assert.equal(await victoryVisible(),true);
+  await wait(async()=>!await victoryVisible(),'5.5 second victory banner did not expire');
+  const lifetime=await js('poolVictoryLifetime');assert.ok(lifetime>=5450&&lifetime<6250,`victory lifetime ${lifetime} ms`);
+  await publishResult(victory.result);assert.equal(await victoryVisible(),false,'result refresh replayed the banner');
+  await js(`poolFixture.close();window.poolFixture=makePool(move=>poolMoves.push(move),{stage:poolStage});
+    poolFixture.update(poolState);poolScene.setPoolController(poolFixture);true`);
+  assert.equal(await victoryVisible(),false,'opening an already finished game replayed the banner');
+
   await project(leftEnd,false);
   await js(`poolScene.setPoolController(null);poolFixture.close();document.getElementById('pool-stage').hidden=true;true`);
   await paint();assert.deepEqual(await identity(),before);

@@ -6,6 +6,7 @@ module.exports=async function clubSmoke({argv,js,until,verifyControls,shot,getRo
   const choice=pool?(argv.includes('--duel')||argv.includes('--local-duel')?'duel':'solo'):(argv.includes('--qing')?'qing':'qiao');
   const wait=ms=>new Promise(r=>setTimeout(r,ms));
   const key=(type,code)=>js(`window.dispatchEvent(new KeyboardEvent('${type}',{code:'${code}',bubbles:true,cancelable:true}));true`);
+  const mouse=(type,button,buttons)=>js(`document.querySelector('#scene3d-mount').dispatchEvent(new MouseEvent('${type}',{bubbles:true,clientX:innerWidth*.72,clientY:innerHeight*.48,button:${button},buttons:${buttons}}));true`);
   const interact=async()=>{await key('keydown','KeyE');await key('keyup','KeyE');};
   const press=letter=>{for(const type of ['keyDown','keyUp'])wc.sendInputEvent({type,keyCode:letter});};
   const desk=()=>getRoom()?.social?.floors.get(1)?.table;
@@ -108,7 +109,6 @@ module.exports=async function clubSmoke({argv,js,until,verifyControls,shot,getRo
         const actors=[...walk.actors.values()].map(({x,z,yaw})=>({x,z,yaw}));
         throw new Error(error.message+' '+JSON.stringify({direction,before,actors}));
       }finally{await key('keyup',direction);}
-      const mouse=(type,button,buttons)=>js(`document.querySelector('#scene3d-mount').dispatchEvent(new MouseEvent('${type}',{bubbles:true,clientX:innerWidth*.72,clientY:innerHeight*.48,button:${button},buttons:${buttons}}));true`);
       const rackFits=await js(`(()=>{const dots=[...document.querySelectorAll('.pool-rack .pool-dot')];return dots.length===15&&dots.every(el=>{const b=el.getBoundingClientRect(),r=el.parentElement.getBoundingClientRect();return b.width>0&&b.left>=Math.max(r.left,0)&&b.right<=Math.min(r.right,innerWidth)&&b.bottom<=Math.min(r.bottom,innerHeight)})})()`);
       if(!rackFits)throw Error('pool rack clipped or incomplete');
       console.log('POOL_RACK_BOUNDS_OK');
@@ -267,18 +267,42 @@ module.exports=async function clubSmoke({argv,js,until,verifyControls,shot,getRo
         const ride=async(key,dest)=>{
           await js(`window.dispatchEvent(new KeyboardEvent('keydown',{key:'${key}',bubbles:true,cancelable:true}));true`);
           await until(()=>entry().floor===dest&&!entry().ride,'cue did not travel to '+dest);
+          const car=social.floors.get(dest).lifts[0];
+          if(!car.here||car.phase!=='open'||car.carFloor!==dest||car.carFloorNumber!==dest)throw Error('wrong shared lift arrival');
           if(!entry().poolCue||entry().poolCue.floor!==1||!desk().seats.includes(uid)||!desk().paused)throw Error('lost cue or match on ride');
           await until(()=>js(`HoldLab3D.getClubPresentation()?.floor===${dest}&&HoldLab3D.getClubPresentation()?.selfHasCue===true&&document.getElementById('pool-stage').hidden===${dest!==1}`),'wrong HUD after ride');
           await wait(450);
         };
         await place(L.liftCalls[0],L.doorZ-1.05);await interact();
-        await until(()=>social.floors.get(1).lifts[0].phase==='open','cue lift call failed');
+        await until(()=>{const car=social.floors.get(1).lifts[0];return car.here&&car.phase==='open';},'cue lift call failed');
         await place(L.lifts[0],L.doorZ+L.keypadDepth-2.3);
         await ride('+',2);await shot('pool-cue-lift');await ride('1',1);
         walker=[...social.world(1).actors.values()].find(a=>a.clientUid===uid);
         await openTerminal();await clickText('继续比赛');await until(()=>!desk().paused,'pool not resumed after ride');
         await until(locked,'missing lock on return');console.log('POOL_LIFT_OK');
         await js('window.rackWorld=HoldLab3D.getClubPresentation();true');
+        // Start from the last ball but let the real mouse action, authority and
+        // physics settle the rack. Never inject a finished renderer snapshot.
+        const finish=desk();
+        for(const ball of finish.balls)if(ball.id&&ball.id!==8)ball.pocketed=true;
+        Object.assign(finish.balls[0],{x:0,z:.20});Object.assign(finish.balls[8],{x:0,z:.53});
+        finish.revision++;finish.changed();
+        walker.yaw=0;await place(0,-2.85);
+        await until(()=>js(`(()=>{const f=document.getElementById('pool-stage').dataset;return f.canAim==='true'&&Number(f.poolRevision)===${finish.revision}&&document.pointerLockElement?.id==='scene3d-mount';})()`),'no final black-eight aim');
+        await mouse('mousedown',0,1);
+        await until(()=>js("document.getElementById('pool-stage').dataset.target==='8'"),'final shot did not target the eight');
+        await mouse('mousedown',2,3);
+        await until(()=>js("document.getElementById('pool-stage').dataset.charging==='true'"),'final shot did not charge');
+        await wait(570);await mouse('mouseup',2,1);await mouse('mouseup',0,0);
+        await until(()=>finish.phase==='finished','final shot did not settle');
+        if(finish.shots!==1||finish.foul||finish.seats[finish.winner]!==uid||!finish.potted.includes(8))throw Error('authoritative black-eight finish incorrect');
+        await until(()=>js(`(()=>{const banner=document.querySelector('.pool-victory');return banner?.checkVisibility()&&banner.textContent.includes('成功清台')&&getComputedStyle(banner).pointerEvents==='none';})()`),'winner banner missing');
+        await js(`Promise.all(document.querySelector('.pool-victory').getAnimations().map(a=>a.finished)).then(()=>true)`);
+        await shot('pool-victory');await sameRoom();
+        if(!await locked())throw Error('victory interrupted pointer lock');
+        const priorX=walker.x;
+        await move('KeyA',()=>Math.abs(walker.x-priorX)>.18);
+        console.log('POOL_VICTORY_OK');
       }
       await place(rack.x-.8,rack.z+1.12);
       await until(()=>js("document.getElementById('walk-interaction').textContent==='还杆'"),'return prompt missing');

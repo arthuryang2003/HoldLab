@@ -7,6 +7,17 @@ const HEIGHT = 6.25;
 const fallbackCueRack = { x: -9, z: 4, halfWidth: .625, halfDepth: .28, spacing: .26 };
 const unitBox = new THREE.BoxGeometry(1, 1, 1);
 
+export function liftFrameVisual(frame,fallbackNumber){
+  const here=frame?.here!==false;
+  const floor=frame?.carFloorNumber;
+  return {
+    here,
+    open:here&&frame?.phase==='open',
+    callable:frame?.phase==='idle'||frame?.phase==='away'||!frame?.phase,
+    number:Number.isInteger(floor)&&floor>0?floor:here?fallbackNumber:null
+  };
+}
+
 export function liftKeyLayout(floors, floor, number) {
   const keys = floors.slice(0,8).map(item => ({
     id: item.id, current: item.id===floor,
@@ -229,18 +240,49 @@ export function createRoomArt(scene) {
   }
   const steel=standards(0x252c31,.39,{metalness:.59}), copper=standards(0x825342,.33,{metalness:.66}), lining=standards(0x302420,.68);
   const glow=new THREE.MeshBasicMaterial({color:0x9feadd});
-  function deviceSign(parent,w,h,x,y,z,turned=false) {
-    const canvas=document.createElement('canvas');canvas.width=512;canvas.height=128;
-    const tex=new THREE.CanvasTexture(canvas);tex.colorSpace=THREE.SRGBColorSpace;
-    const m=new THREE.MeshBasicMaterial({map:tex,side:THREE.DoubleSide});const o=surface(parent,m,w,h,x,y,z);
+  function deviceSign(parent,w,h,x,y,z,turned=false,display={}) {
+    const m=new THREE.MeshBasicMaterial({side:THREE.DoubleSide});const o=surface(parent,m,w,h,x,y,z);
     if(turned)o.rotation.y=Math.PI;
-    let text='';const set=value=>{
-      if(value===text)return;text=value;const c=canvas.getContext('2d');c.fillStyle='#132726';c.fillRect(0,0,512,128);
-      c.strokeStyle='#a97a52';c.lineWidth=5;c.strokeRect(6,6,500,116);c.fillStyle='#a8f3dd';c.font='bold 43px sans-serif';c.textAlign='center';c.textBaseline='middle';c.fillText(value,256,64,477);tex.needsUpdate=true;
+    let text, drawnHeight;
+    const set=(value, worldHeight=h)=>{
+      if(value===text&&worldHeight===drawnHeight)return;
+      if(worldHeight!==drawnHeight){
+        // CanvasTexture storage has fixed dimensions after its first upload.
+        const canvas=document.createElement('canvas');
+        canvas.height=256;canvas.width=Math.max(48,Math.round(canvas.height*w/worldHeight));
+        m.map?.dispose();
+        m.map=new THREE.CanvasTexture(canvas);m.map.colorSpace=THREE.SRGBColorSpace;m.map.anisotropy=4;
+        m.needsUpdate=true;
+      }
+      text=value;drawnHeight=worldHeight;
+      const canvas=m.map.image, c=canvas.getContext('2d'),{width,height}=canvas;
+      const gradient=c.createLinearGradient(0,0,0,height);
+      gradient.addColorStop(0,'#19334d');gradient.addColorStop(1,'#091727');
+      c.fillStyle=gradient;c.fillRect(0,0,width,height);
+      c.strokeStyle='#bfa16b';c.lineWidth=5;c.strokeRect(7,7,width-14,height-14);
+      c.fillStyle='#efdaab';c.textAlign='center';c.textBaseline='middle';
+      if(display.terminal){
+        c.font='700 81px "Microsoft YaHei", "Segoe UI", sans-serif';
+        c.fillText('牌桌设置',width*.5,height*.37,width-68);
+        c.fillStyle='#dabd82';c.fillRect(width*.12,height*.61,width*.76,3);
+        c.font='650 43px "Microsoft YaHei", "Segoe UI", sans-serif';
+        c.fillText('E  ·  操作',width*.5,height*.80,width-68);
+      }else if(display.elevator){
+        const font=size=>`700 ${size}px "Segoe UI", "Microsoft YaHei", sans-serif`;
+        const size=display.font??88;
+        c.font=font(size);
+        const measured=c.measureText(value).width;
+        if(measured>width-36)c.font=font(Math.floor(size*(width-36)/measured));
+        c.fillText(value,width/2,height/2);
+      }else{
+        c.font=`700 ${display.font??88}px "Segoe UI", "Microsoft YaHei", sans-serif`;
+        c.fillText(value,width/2,height/2,width-26);
+      }
+      m.map.needsUpdate=true;
     };set.mesh=o;return set;
   }
   const cabins=vertical?.lifts.map((x,i)=>{
-    const g=new THREE.Group();g.position.set(x,0,vertical.doorZ);devices.add(g);
+    const g=new THREE.Group();g.name=`Elevator ${i}`;g.position.set(x,0,vertical.doorZ);devices.add(g);
     const half=vertical.cabinHalf, aperture=vertical.doorHalf, depth=vertical.cabinBack-vertical.doorZ;
     const h=vertical.cabinHeight, pocket=half-aperture;
     const stone=standards(0x655a52,.5), satin=standards(0x6a5851,.37,{metalness:.68});
@@ -260,9 +302,9 @@ export function createRoomArt(scene) {
     for (const z of [1.75,4.20,6.65])fixture(g,light,0,h-.09,z,half*1.67,.052,.12);
     const lamp=new THREE.PointLight(0xffdeb5,22,7,2);lamp.position.set(0,h-.48,depth*.57);g.add(lamp);
     fixture(g,walnut,0,h+.22,-.03,2*half+.13,.48,.32);
-    const sign=deviceSign(g,1.22,.27,0,h+.22,-.205,true);
+    const sign=deviceSign(g,1.22,.27,0,h+.22,-.205,true,{elevator:true});
     const door=[-1,1].flatMap(side=>[0,1].map(n=>{
-      const item=new THREE.Group();g.add(item);
+      const item=new THREE.Group();item.name='Lift sliding door';g.add(item);
       const w=aperture*.5+.012;
       fixture(item,n?satin:copper,0,h/2,.20+n*.10,w,h-.055,.092);
       fixture(item,brass,-side*(w*.5-.06),h/2,.147+n*.10,.022,h-.12,.009);
@@ -270,7 +312,10 @@ export function createRoomArt(scene) {
     }));
     const call=vertical.liftCalls[i]-x;
     fixture(g,steel,call,1.67,-.16,.60,.86,.10);
-    const callCap=fixture(g,glow,call,1.67,-.236,.45,.61,.07);
+    const callCap=fixture(g,glow,call,1.60,-.236,.45,.48,.07);
+    const carNumber=deviceSign(g,.48,.23,call,2.114,-.245,true,{elevator:true,font:130});
+    carNumber.mesh.name=`Lift car number ${i}`;
+    carNumber('—');
     const keypad=new THREE.Group();
     keypad.position.set(vertical.keypadOffset,2.42,vertical.keypadDepth);keypad.rotation.y=Math.PI;g.add(keypad);
     const backing=fixture(keypad,steel,0,0,0,3.12,1,.16);
@@ -279,16 +324,18 @@ export function createRoomArt(scene) {
     for(let row=0;row<8;row++){
       const cap=fixture(keypad,lining,0,0,.131,2.82,1,.08);
       const frame=fixture(keypad,brass,0,0,.100,2.88,1,.035);
-      const label=deviceSign(keypad,2.74,1,0,0,.176);
+      const label=deviceSign(keypad,2.74,1,0,0,.176,false,{elevator:true,font:108});
       keys.push({row,id:null,cap,frame,label});
     }
-    return {door,sign,g,opening:0,keys,backing};
+    return {door,sign,carNumber,g,opening:0,keys,backing};
   }) ?? [];
   const terminal=new THREE.Group();devices.add(terminal);
   fixture(terminal,steel,0,.06,0,.64,.12,.58);fixture(terminal,copper,0,.68,0,.22,1.25,.24);
   const head=new THREE.Group();head.position.y=1.33;head.rotation.x=-.35;terminal.add(head);
   fixture(head,steel,0,0,0,.77,.45,.16);
-  deviceSign(head,.68,.33,0,0,.086)('E  ·  牌桌设置');
+  const terminalDisplay=deviceSign(head,.68,.33,0,0,.086,false,{terminal:true});
+  terminalDisplay.mesh.name='Table settings display';
+  terminalDisplay('table settings');
   function painting(file, width, height) {
     const map = new THREE.TextureLoader().load(new URL('./assets/' + file, import.meta.url).href);
     map.colorSpace = THREE.SRGBColorSpace;
@@ -563,25 +610,27 @@ export function createRoomArt(scene) {
       const {keys,sign}=layout, pitch=Math.min(.78,3.72/keys.length);
       cabins.forEach((c,i)=>{
         const frame=liftFrames[i]||{phase:'idle'};
-        c.opening += ((frame.phase==='open'?1:0)-c.opening)*.15;
+        const car=liftFrameVisual(frame,Number(sign));
+        c.opening = car.here ? c.opening+(Number(car.open)-c.opening)*.15 : 0;
         for(const {item,side,start,end} of c.door)item.position.x=side*THREE.MathUtils.lerp(start,end,c.opening);
         c.sign(sign);
+        c.carNumber(car.number==null?'—':`${car.number}F`);
         c.backing.scale.y=keys.length*pitch+.17;
         for(const key of c.keys){
           const {row,cap,frame:rim,label}=key;
           if(key.id==='call'){
-            cap.userData.active=panelState.lift===i&&panelState.atCall&&frame.phase==='idle';
+            cap.userData.active=panelState.lift===i&&panelState.atCall&&car.callable;
             cap.material=panelState.focus==='call'&&cap.userData.active?light:glow;
             continue;
           }
           const item=keys[row], id=key.id=item?.id??null;
           cap.visible=rim.visible=label.mesh.visible=Boolean(item);
-          cap.userData.active=Boolean(item&&!item.current&&!panelState.atCall&&panelState.lift===i);
+          cap.userData.active=Boolean(item&&car.open&&!item.current&&!panelState.atCall&&panelState.lift===i);
           if(!item)continue;
           cap.position.y=rim.position.y=label.mesh.position.y=(row-(keys.length-1)/2)*pitch;
           cap.scale.y=pitch-.08;rim.scale.y=pitch-.04;label.mesh.scale.y=pitch-.12;
           rim.material=panelState.lift===i&&panelState.focus===id?glow:brass;
-          label(item.text);
+          label(item.text,label.mesh.scale.y);
         }
       });
       const { x, y, z } = camera.position;

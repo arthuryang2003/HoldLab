@@ -1,0 +1,69 @@
+.fog-script-editor {
+  --fog-editor-border: #b6a07173;
+  --fog-editor-muted: #c0cddd;
+  display: grid;
+  gap: .85rem;
+  width: 100%;
+  max-height: min(70vh, 46rem);
+  overflow: auto;
+  padding: .25rem .3rem .5rem;
+  box-sizing: border-box;
+  scrollbar-gutter: stable;
+  color: #f4ecd9;
+}
+.fog-script-editor h3 { margin: 0; color: #e8cc94; }
+.fog-editor-muted { margin: 0; color: var(--fog-editor-muted); line-height: 1.45; }
+.fog-editor-presets, .fog-editor-fields, .fog-editor-roster { display: grid; gap: .55rem; }
+.fog-editor-presets { grid-template-columns: minmax(8rem,1fr) auto auto; align-items: end; }
+.fog-editor-fields { grid-template-columns: minmax(0,2fr) minmax(0,1fr); }
+.fog-editor-times { grid-template-columns: repeat(3,minmax(0,1fr)); }
+.fog-editor-roster { grid-template-columns: repeat(2,minmax(0,1fr)); }
+.fog-editor-field { display: grid; min-width: 0; gap: .25rem; }
+.fog-editor-field > span { font-size: .84rem; color: #eee0bf; }
+.fog-editor-field small { color: var(--fog-editor-muted); overflow-wrap: anywhere; }
+.fog-script-editor :is(input:not([type=file],[type=checkbox]),textarea,select) {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  width: 100%;
+  min-height: 2.35rem;
+  padding: .45rem .55rem;
+  border: 1px solid var(--fog-editor-border);
+  border-radius: .45rem;
+  background: #0f2034;
+  color: #fff2db;
+  font: inherit;
+}
+.fog-script-editor textarea { resize: vertical; }
+.fog-editor-skill { display: flex; align-items: flex-start; gap: .45rem; line-height: 1.4; }
+.fog-editor-skill svg {
+  flex: 0 0 1.15rem;
+  height: 1.15rem;
+  color: #e8cc94;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.fog-script-editor :is(button,summary,input,textarea,select):focus-visible { outline: 2px solid #f1d69b; outline-offset: 2px; }
+.fog-editor-roles, .fog-editor-transport {
+  min-width: 0;
+  margin: 0;
+  padding: .5rem .65rem .6rem;
+  border: 1px solid var(--fog-editor-border);
+  border-radius: .55rem;
+}
+.fog-editor-roles legend, .fog-editor-transport summary { color: #e8cc94; }
+.fog-editor-roles .fog-editor-muted, .fog-editor-transport .fog-editor-field, .fog-editor-transport .fog-editor-buttons { margin-top: .55rem; }
+.fog-editor-transport textarea { font: .82rem/1.45 ui-monospace, Consolas, monospace; }
+.fog-editor-buttons { display: flex; flex-wrap: wrap; gap: .45rem; }
+.fog-editor-buttons button { min-height: 2.3rem; }
+.fog-editor-footer { justify-content: end; position:sticky; bottom:0; background:#102231; padding:.55rem 0 .25rem; border-top:1px solid #c4b08055; }
+.fog-editor-status { min-height: 1.25em; margin: 0; color: #aee4ce; overflow-wrap: anywhere; }
+.fog-editor-status.is-error { color: #ffbbaf; }
+@media (max-width: 430px) {
+  .fog-editor-presets { grid-template-columns: 1fr 1fr; }
+  .fog-editor-presets label { grid-column: 1 / -1; }
+  .fog-editor-roster { grid-template-columns: 1fr; }
+}

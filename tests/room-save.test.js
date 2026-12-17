@@ -190,10 +190,11 @@ test('checkpoint creation rejects non-owner and transit, and validation rejects 
   room.roomClosing = true;
   assert.throws(() => room.exportSave('host-saves'), /迁移或关闭/);
   room.roomClosing = false;
-  const floor = room.social.floors.get(1);
-  floor.lifts[0].phase = 'moving';
+  const nextFloor = room.social.addFloor();
+  const cabin = room.social.cabins[0];
+  Object.assign(cabin, { phase:'moving', target:nextFloor.id });
   assert.throws(() => room.exportSave('host-saves'), /电梯/);
-  floor.lifts[0].phase = 'idle';
+  Object.assign(cabin, { phase:'idle', target:null });
   const saved = room.exportSave('host-saves');
   for (const mutate of [
     x => { x.version = 50; }, x => { x.owner.clientUid = 'guest-saves'; },
@@ -331,10 +332,11 @@ function placeWalker(room, floorId, uid, x, z) {
 async function rideFloor(room, player, from, to) {
   const uid = player.welcome.clientUid;
   const lift = 0, mark = player.messages.length;
-  if (room.social.floors.get(from).lifts[lift].phase === 'idle') {
+  const atFloor = state => state.here && state.phase === 'open';
+  if (!atFloor(room.social.floors.get(from).lifts[lift])) {
     placeWalker(room, from, uid, L.liftCalls[lift], L.doorZ - 1);
     player.send(C.WORLD_INTERACT, { floorId: from, liftCall: lift });
-    await player.next(S.WALK_STATE, m => m.floor === from && m.lifts[lift].phase === 'open', mark);
+    await player.next(S.WALK_STATE, m => m.floor === from && atFloor(m.lifts[lift]), mark);
   }
   placeWalker(room, from, uid, L.lifts[lift] + L.keypadOffset - .35, L.doorZ + L.keypadDepth - 1.6);
   player.send(C.LIFT_SELECT, { floorId: from, floor: to, lift });
@@ -447,4 +449,96 @@ test('base poker gifts stay on their floor and a peek is scoped to its actual re
   otherFloor.send(C.PEEK_CARDS, { floorId: 1, handId: live.handId, seatIndex: 0 });
   await Promise.all([host, guest, otherFloor].map(client => client.barrier()));
   for (const client of [host, guest, otherFloor]) assert.equal(client.messages.some(m => m.type === S.PEEK_CARDS), false);
+});
+
+
+test('room and lobby deletion require confirmation; cancel leaves the slot and a confirmed deletion stays cleared on reopen', async () => {
+  const { readFileSync } = require('node:fs');
+  const vm = require('node:vm');
+  const { setImmediate: render } = require('node:timers/promises');
+  const nodes = new Map();
+  const document = {};
+  class Element {
+    constructor(tagName) {
+      this.tagName = tagName;
+      this.children = [];
+      this.dataset = {};
+      this.events = {};
+      this.hidden = this.disabled = this.open = false;
+      this.classList = { toggle() {}, remove() {} };
+    }
+    append(...children) { this.children.push(...children); }
+    replaceChildren(...children) { this.children = children; }
+    querySelectorAll(selector) {
+      return this.children.flatMap(child => [...(child.tagName === selector ? [child] : []), ...child.querySelectorAll(selector)]);
+    }
+    focus() { document.activeElement = this; }
+    click() { if (!this.disabled) this.onclick?.(); }
+    addEventListener(name, fn) { this.events[name] = fn; }
+    close() { this.open = false; this.events.close?.(); }
+    showModal() { this.open = true; }
+  }
+  function node(id, tag = 'div') {
+    const element = new Element(tag);
+    nodes.set(id, element);
+    return element;
+  }
+  const dialog = node('room-settings');
+  const panel = node('room-saves'), slots = node('save-slots');
+  const confirm = node('save-confirm'), cancel = node('save-confirm-cancel', 'button'), apply = node('save-confirm-apply', 'button');
+  const question = node('save-question');
+  const status = node('save-status');
+  const lobbyButton = node('lobby-saves', 'button');
+  node('close-room', 'button');node('room-title');
+  confirm.append(cancel, apply);panel.append(slots, confirm);
+  document.getElementById = id => nodes.get(id);
+  document.createElement = tag => new Element(tag);
+  document.querySelectorAll = () => [lobbyButton];
+  const deleted = [];
+  let contents = [1, 2, 3].map(slot => ({ slot, empty: slot === 3,
+    ...(slot===3?{}:{savedAt:2,summary:{game:'poker',floorCount:1,floorNumber:1}}) }));
+  const window = { holdlab: {
+    listRoomSaves: async () => contents,
+    async deleteRoomSave(credentials) {
+      deleted.push(credentials);
+      contents = contents.map(row => row.slot === credentials.slot ? { slot: row.slot, empty: true } : row);
+      return contents;
+    }
+  } };
+  vm.runInNewContext(readFileSync(require.resolve('../src/client/roomSaves'), 'utf8'), { document, window });
+  const controller = window.createRoomSaves(lobby => ({ ownerUid: 'local-host', ...(lobby?{}:{roomId:'active-room'}) }),
+    () => assert.fail('deleting a checkpoint must not restore or close the live room'));
+  const deleteButton = slot => slots.querySelectorAll('button').find(button => button.dataset.deleteSlot === slot);
+  const loadButton = slot => slots.querySelectorAll('button').find(button => button.dataset.loadSlot === slot);
+
+  dialog.showModal();controller.open(false);await render();
+  assert.equal(deleteButton(3).disabled,true);
+  deleteButton(3).click();assert.equal(confirm.hidden,true);
+  const roomDelete = deleteButton(1);
+  roomDelete.click();
+  assert.equal(confirm.hidden,false);
+  assert.match(question.textContent,/删除存档 1/);
+  assert.equal(document.activeElement,cancel);
+  assert.equal(deleted.length,0);
+  cancel.click();apply.click();await render();
+  assert.equal(document.activeElement,roomDelete);
+  assert.equal(confirm.hidden,true);
+  assert.equal(deleted.length,0);
+  roomDelete.click();apply.click();await render();
+  assert.deepEqual({ ...deleted[0] },{ ownerUid:'local-host',roomId:'active-room',slot:1 });
+  assert.equal(status.textContent,'已删除存档 1');
+  assert.equal(deleteButton(1).disabled,true);
+  assert.equal(loadButton(1).disabled,true);
+  assert.equal(dialog.open,true);
+
+  dialog.close();lobbyButton.click();await render();
+  assert.equal(deleteButton(1).disabled,true);
+  deleteButton(2).click();
+  assert.equal(confirm.hidden,false);
+  assert.equal(deleted.length,1);
+  apply.click();await render();
+  assert.deepEqual({ ...deleted[1] },{ ownerUid:'local-host',slot:2 });
+  dialog.close();lobbyButton.click();await render();
+  assert.equal(loadButton(2).disabled,true);
+  assert.equal(deleteButton(2).disabled,true);
 });

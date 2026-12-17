@@ -15,13 +15,14 @@ function validateClubSave(club, service, profiles, floorLimit) {
       !Array.isArray(club.floors) || !int(club.floors.length, 1, floorLimit) ||
       !Array.isArray(club.members) || club.members.length > profiles.size ||
       !int(club.nextFloorId, 2, Number.MAX_SAFE_INTEGER - 1)) throw new Error('存档的会所配置不完整或不匹配。');
+  const explicitCabins=Object.hasOwn(club,'cabins');
   const floors = new Map(), instances = new Set();
   for (const [i,f] of club.floors.entries()) {
     if (!object(f) || !int(f.id, 1, club.nextFloorId-1) || (i === 0 && f.id !== 1) || f.number !== i+1 ||
         (f.game !== 'empty' && !clubGame(f.game)) || !instance(f.instance) || (f.owner !== null && !uid(f.owner)) ||
         !int(f.capacity, 0, MAX_SEATS) || typeof f.practiceSeeded !== 'boolean' ||
         !Array.isArray(f.lifts) || f.lifts.length !== CLUB_LAYOUT.lifts.length ||
-        !f.lifts.every(phase => phase === 'idle' || phase === 'open') || floors.has(f.id) || instances.has(f.instance)) {
+        !f.lifts.every(phase => phase === 'idle' || phase === 'open' || explicitCabins && phase === 'away') || floors.has(f.id) || instances.has(f.instance)) {
       throw new Error('存档包含无效或重复的楼层。');
     }
     const base = service.isBasePoker(f.id), empty = f.game === 'empty';
@@ -29,6 +30,12 @@ function validateClubSave(club, service, profiles, floorLimit) {
         (empty ? f.capacity !== 0 : f.capacity < 2)) throw new Error('存档的楼层与牌桌不匹配。');
     if (i === 0 && service.startGame !== 'empty' && f.game !== service.startGame) throw new Error('存档的入口牌桌不匹配。');
     floors.set(f.id,f);instances.add(f.instance);
+  }
+  if(explicitCabins){
+    const valid=Array.isArray(club.cabins)&&club.cabins.length===CLUB_LAYOUT.lifts.length&&
+      club.cabins.every((c,i)=>object(c)&&floors.has(c.floor)&&['idle','open'].includes(c.phase)&&
+        [...floors.values()].every(f=>f.lifts[i]===(f.id===c.floor?c.phase:'away')));
+    if(!valid)throw new Error('存档电梯轿厢或停靠楼层无效。');
   }
   const roster=new Map(), seats=new Set();
   for (const m of club.members) {
