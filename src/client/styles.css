@@ -22,16 +22,16 @@
   --hud-text: #fff8ee;
   --hud-muted: #bcc4ce;
 
-  --gold: #d4af37;
-  --gold-bright: #f4d992;
-  --gold-deep: #e0bd68;
-  --gold-border: rgba(212, 175, 55, 0.62);
-  --gold-soft: rgba(212, 175, 55, 0.18);
+  --gold: var(--club-accent, #cbb995);
+  --gold-bright: var(--club-focus, #e3d6bd);
+  --gold-deep: #b8a27f;
+  --gold-border: rgba(203, 185, 149, 0.56);
+  --gold-soft: rgba(203, 185, 149, 0.18);
 
-  --champagne: #d4af37;
-  --champagne-hover: #ebca77;
-  --champagne-deep: #e5c786;
-  --champagne-soft: rgba(212, 175, 55, 0.18);
+  --champagne: var(--gold);
+  --champagne-hover: var(--gold-bright);
+  --champagne-deep: var(--gold-deep);
+  --champagne-soft: var(--gold-soft);
   --champagne-fill: linear-gradient(180deg, #d8c8aa, #b8a27f);
   --champagne-fill-hover: linear-gradient(180deg, #e1d3b9, #c4af8e);
   --champagne-rim: #d9cbb2;

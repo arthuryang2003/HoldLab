@@ -57,9 +57,13 @@
   border: 1px solid var(--club-line);
   border-radius: calc(var(--club-radius) + 2px);
   background: linear-gradient(145deg, #1a2232f5, #101622f5 72%);
-  box-shadow: var(--club-shadow), inset 0 1px rgb(255 244 208 / 6%);
+  border-top-color: rgb(227 214 189 / 54%);
+  box-shadow: var(--club-shadow), inset 0 1px rgb(255 244 208 / 10%), 0 0 54px rgb(76 117 154 / 9%);
 }
-#lobby #form-create { background: linear-gradient(145deg, #1a2232f5, #101622f5 72%); }
+#lobby #form-create { background: radial-gradient(ellipse at top right, #cbb99514, transparent 65%), linear-gradient(145deg, #1a2232, #101622 72%); }
+#lobby #form-ai { background: radial-gradient(ellipse at top left, #599db81c, transparent 65%), linear-gradient(145deg, #1a2232, #101622 72%); }
+#lobby :is(#btn-ai-start, #btn-create, #btn-join) { box-shadow: inset 0 1px #fff6dc99, 0 3px 9px #03071142; }
+#lobby :is(input, select, button):focus-visible { outline: 2px solid var(--club-focus); outline-offset: 3px; }
 #lobby #form-join {
   grid-template-columns: minmax(166px, .85fr) minmax(0, 1.45fr) auto;
   padding-block: clamp(13px, 2dvh, 18px);
@@ -87,11 +91,13 @@
   padding: 5px 8px;
   border: 1px solid var(--club-line);
   border-radius: 10px;
-  background: rgb(14 20 31 / 92%);
+  background: linear-gradient(180deg, #192335f5, #0d1420f2);
+  border-color: rgb(203 185 149 / 28%);
   color: var(--club-text);
   box-shadow: 0 4px 16px rgb(4 8 16 / 31%);
 }
 .club-toolbar { display: flex; flex-wrap: wrap; align-items: center; }
+:is(#conn-bar, #mj-toolbar, .club-toolbar) .btn.small:hover:enabled { border-color: var(--club-focus); box-shadow: inset 0 1px #fff4d81a; }
 :is(#conn-bar, #mj-toolbar, .club-toolbar) :is(.conn-pill, .conn-ping, .hud-pill) {
   min-block-size: var(--toolbar-control-height);
   padding: 0 9px;
@@ -103,7 +109,8 @@
   font-variant-numeric: tabular-nums;
 }
 :is(#conn-bar, #mj-toolbar, .club-toolbar) .hud-pill { color: var(--club-accent); }
-:is(#conn-bar, #mj-toolbar, .club-toolbar) .conn-ping { flex: 0 0 auto; }
+:is(#conn-bar, #mj-toolbar, .club-toolbar) .conn-pill { background: #79d7c314; border-color: #83ccbe52; }
+:is(#conn-bar, #mj-toolbar, .club-toolbar) .conn-ping { flex: 0 0 auto; background: transparent; border-color: transparent; color: var(--club-muted); }
 :is(#conn-bar, #mj-toolbar, .club-toolbar) .btn.small {
   min-block-size: var(--toolbar-control-height);
   padding: 0 9px;

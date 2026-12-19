@@ -358,6 +358,21 @@ function registerIpc() {
     return true;
   });
   ipcMain.handle('holdlab:p2p-status', () => easyTierManager.getStatus());
+  const MODEL_ALLOWLIST = new Set([
+    'dealer-miku.glb', 'dealer-sakura.glb', 'dealer-yuki.glb', 'exterior-bund.glb',
+    'avatar-bear.glb', 'avatar-shark.glb', 'avatar-lion.glb', 'avatar-shiba.glb', 'avatar-fox.glb', 'avatar-rabbit.glb'
+  ]);
+  ipcMain.handle('holdlab:read-model', async (event, fileName) => {
+    if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame ||
+        typeof fileName !== 'string' || !MODEL_ALLOWLIST.has(fileName)) return null;
+    try {
+      const data = await require('node:fs').promises.readFile(path.join(__dirname, '..', 'client', 'assets', 'models', fileName));
+      return data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
+    } catch (error) {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    }
+  });
   ipcMain.handle('holdlab:get-app-version', () => app.getVersion());
   ipcMain.handle('holdlab:check-update', () => getUpdateService().checkForUpdates());
   ipcMain.handle('holdlab:download-update', ({ sender }, opts) => getUpdateService().downloadUpdate({
@@ -443,7 +458,7 @@ function runSmoke(win) {
   wc.on('render-process-gone', (_e, d) => finish(false, `render-process-gone ${d && d.reason}`));
   wc.on('preload-error', (_e, p, err) => errors.push(`preload ${err && err.message}`));
   wc.on('did-fail-load', (_e, code, desc) => finish(false, `did-fail-load ${code} ${desc}`));
-  const timer = setTimeout(() => finish(false, 'timeout'), argv.some(a=>['--smoke-lift','--smoke-pool','--smoke-saves'].includes(a))?120000:60000);
+  const timer = setTimeout(() => finish(false, 'timeout'), argv.some(a=>['--smoke-lift','--smoke-pool','--smoke-saves','--smoke-characters'].includes(a))?120000:60000);
   wc.once('did-finish-load', () => {
     setTimeout(async () => {
       try {
@@ -1236,6 +1251,14 @@ function runSmoke(win) {
             dealerSel.value = 'sakura';
             dealerSel.dispatchEvent(new Event('change', { bubbles: true }));
           }
+          const checkCharacters = ${argv.includes('--smoke-characters')};
+          const pose = () => window.HoldLab3D?.getCharacterPose();
+          if (checkCharacters && !await waitFor(() => {
+            const sample = pose();
+            return sample?.dealer === 'dealer-sakura.glb' && sample.textured && sample.animals >= expected;
+          })) {
+            return { ok: false, detail: ['character GLBs not ready', pose()] };
+          }
           const coachBtn = document.getElementById('btn-coach-toggle');
           if (coachBtn) coachBtn.click();
           await new Promise((r) => setTimeout(r, 250));
@@ -1255,6 +1278,24 @@ function runSmoke(win) {
             const pause = byId('btn-pause-toggle');
             pause.click();
             if (!await waitFor(() => !byId('paused-status').hidden)) return { ok: false, detail: 'pause failed' };
+            // Pause auto-deal first: the public celebration continues while the hand timer is frozen.
+            if (checkCharacters) {
+              let opened = false, touched = false, reopened = false;
+              // Software rendering may need many seconds for the chip sweep and 16+ animation frames.
+              const deadline = performance.now() + 85000;
+              let minDistance = Infinity;
+              while (performance.now() < deadline && !reopened) {
+                await new Promise(resolve => requestAnimationFrame(resolve));
+                const sample = pose();
+                if (!sample?.cheering) continue;
+                minDistance = Math.min(minDistance, sample.palmDistance);
+                if (sample.palmDistance > .35) {
+                  opened = true;
+                  reopened = touched;
+                } else if (opened && sample.palmDistance < .175) touched = true;
+              }
+              if (!reopened) return { ok: false, detail: ['applause', opened, touched, minDistance, pose(), window.__holdlabErrors?.slice(-3)] };
+            }
             byId('settlement-reset').click();
             if (!await waitFor(() => byId('settlement-fold').value === '3')) {
               return { ok: false, detail: 'settlement defaults not restored' };
@@ -1336,6 +1377,7 @@ function runSmoke(win) {
         const allErrors = errors.concat(res.pageErrors || []);
         if (!res.ok) return finish(false, `dom check failed: ${JSON.stringify(res.detail)}`);
         if (!res.hasBridge) return finish(false, 'preload bridge missing');
+        if(argv.includes('--smoke-characters') && (argv.includes('--smoke-friend') || argv.includes('--smoke-walk'))) process.stdout.write('DEALER_APPLAUSE_OK\n');
         if(argv.includes('--smoke-walk'))process.stdout.write('CLUB_POKER_SETTINGS_AUTO_SNG_OK\n');
         await verifyControls('#conn-bar');
         if (allErrors.length) return finish(false, `renderer errors: ${allErrors.join(' | ')}`);

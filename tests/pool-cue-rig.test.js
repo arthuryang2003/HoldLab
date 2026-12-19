@@ -226,15 +226,19 @@ test('impossible far aim stays in carry, return restores the same avatar and rem
   assert.ok(actor.arms.every(arm=>arm.visible));
 });
 
-test('scaled table shares measured top, floor, ball and physics coordinates',async()=>{
-  const [T,g,,{createPoolArt}]=await modules;
-  const {CLUB_LAYOUT}=require('../src/shared/protocol');
+function tableWithCanvas(createPoolArt){
   const context={createImageData:(w,h)=>({data:new Uint8Array(w*h*4)}),putImageData(){},
     createRadialGradient:()=>({addColorStop(){}}),fillRect(){},beginPath(){},ellipse(){},fill(){},fillText(){}};
   const before=globalThis.document;
   globalThis.document={createElement:()=>({getContext:()=>context})};
-  try{
-    const table=createPoolArt();
+  try{return createPoolArt();}finally{globalThis.document=before;}
+}
+
+test('scaled table shares measured top, floor, ball and physics coordinates',async t=>{
+    const [T,g,,{createPoolArt}]=await modules;
+    const {CLUB_LAYOUT}=require('../src/shared/protocol');
+    const table=tableWithCanvas(createPoolArt);
+    t.after(()=>table.close());
     assert.equal(table.root.scale.x,CLUB_LAYOUT.poolTable.scale);
     near(table.root.position.y,g.FELT_Y);
     table.root.updateWorldMatrix(true,true);
@@ -248,8 +252,110 @@ test('scaled table shares measured top, floor, ball and physics coordinates',asy
     table.update({roundId:1,balls:[{id:0,x:-.64,z:.2}]});
     const ball=table.root.localToWorld(table.ballPosition(0).clone());
     near(ball.y,g.FELT_Y+g.WORLD_R);near(ball.x,-.64*g.POOL_SCALE);near(ball.z,.2*g.POOL_SCALE);
-    table.close();
-  }finally{globalThis.document=before;}
+});
+
+test('all six pocket approaches are flush up to the drop, with no raised lip or false floor',async t=>{
+  const [T,g,,{createPoolArt,width,depth,pocketRadius}]=await modules;
+  const table=tableWithCanvas(createPoolArt);
+  t.after(()=>table.close());
+  table.root.updateWorldMatrix(true,true);
+  // Raycast the visible solids, not a list of trim names or just the cloth.
+  // Invisible balls and their contact shadows are not part of the table.
+  const solids=[];
+  table.root.traverseVisible(node=>{if(node.isMesh)solids.push(node);});
+  const ray=new T.Raycaster(new T.Vector3(),new T.Vector3(0,-1,0));
+  function surface(x,z){
+    ray.ray.origin.set(x*g.POOL_SCALE,g.FELT_Y+1,z*g.POOL_SCALE);
+    const hit=ray.intersectObjects(solids,false)[0];
+    assert.ok(hit,`open seam at ${x},${z}`);
+    return (hit.point.y-g.FELT_Y)/g.POOL_SCALE;
+  }
+  near(width,1.27);near(depth,.635);near(pocketRadius,.061);
+  for(const x of [-width,0,width])for(const z of [-depth,depth]){
+    const angle=Math.atan2(Math.sign(z),Math.sign(x));
+    const dx=Math.cos(angle),dz=Math.sin(angle);
+    const height=(u,v=0)=>surface(x+u*dx-v*dz,z+u*dz+v*dx);
+    // u runs out through the mouth. The nose line is diagonal at a corner;
+    // the cloth continues past it, but never forms a lip in front of the well.
+    const nose=x===0?0:-.058;
+    const nearEdge=x===0?-.002:-.032,farEdge=x===0?.010:-.016;
+    for(const offset of [-.36,0,.36]){
+      for(const u of [-.14,-.111,-.096,-.085,-.073,-.067,-.062,-.061,-.05,-.04,nearEdge]){
+        const y=height(u,(u-nearEdge)*Math.tan(offset));
+        assert.ok(Math.abs(y)<1e-5,`pocket ${x},${z} at ${u}: raised or missing cloth (y=${y})`);
+      }
+      for(const u of [farEdge,.018,.030,.042]){
+        assert.ok(height(u,(u-farEdge)*Math.tan(offset))<0,`blocked well at ${x},${z}, u=${u}`);
+      }
+    }
+    assert.ok(height(.030)<-g.BALL_R,'pocket must have visible depth');
+    // Both cheeks have to meet the back of the cut. A circle punched into
+    // exposed green cloth with independent rail caps fails this profile.
+    for(const sign of [-1,1]){
+      const half=x===0?.0645:.058;
+      assert.ok(height(nose+.007,sign*(half-.009))<.001,'mouth too narrow');
+      assert.ok(height(nose+.007,sign*(half+.009))>.015,'missing cushion nose');
+    }
+  }
+});
+
+test('balls roll level into the six physical openings and only drop when potted',async t=>{
+  const [,g,,{createPoolArt,width,depth,pocketRadius}]=await modules;
+  const {step}=require('../src/games/pool/table');
+  const table=tableWithCanvas(createPoolArt);
+  t.after(()=>table.close());
+  let roundId=0;
+  for(const x of [-width,0,width])for(const z of [-depth,depth]){
+    const direction=Math.atan2(Math.sign(z),Math.sign(x));
+    const vx=Math.cos(direction),vz=Math.sin(direction);
+    const b={id:1,x:x-.135*vx,z:z-.135*vz,vx,vz,pocketed:false};
+    const state={roundId:++roundId,balls:[b]},stroke={potted:[]};
+    table.update(state);
+    for(let i=0;i<60&&!b.pocketed;i++){
+      const distance=Math.hypot(b.x-x,b.z-z);
+      assert.ok(distance>=pocketRadius);
+      near(table.ballPosition(1).y,g.BALL_R);
+      step(state.balls,stroke);
+      table.update(state,true,1/240);
+    }
+    assert.deepEqual(stroke.potted,[1]);
+    assert.ok(Math.hypot(b.x-x,b.z-z)<pocketRadius);
+    // The rules can confirm the pot before the render catches up to the lip.
+    // Continue rolling across the flat shelf; never sink through green cloth.
+    let dropped=false;
+    for(let i=0;i<72;i++){
+      const pos=table.ballPosition(1);
+      const u=(pos.x-x)*vx+(pos.z-z)*vz;
+      if(u<(x===0?-.002:-.032))near(pos.y,g.BALL_R);
+      if(pos.y<0){
+        assert.ok(u>(x===0?.015:-.005),'ball clips the slate');
+        assert.ok(Math.abs((pos.x-x)*vz-(pos.z-z)*vx)<.0001,'straight pot veered');
+        dropped=true;
+      }
+      table.update(state,true,1/240);
+    }
+    assert.ok(dropped,'ball did not reach the well');
+  }
+});
+
+test('a side-pocket roll is frame-rate independent and never replays on a new rack',async t=>{
+  const [,g,,{createPoolArt,depth}]=await modules;
+  const table=tableWithCanvas(createPoolArt);
+  t.after(()=>table.close());
+  const samples=[];
+  for(const fps of [20,60,120]){
+    const b={id:8,x:.02,z:depth-.077,vx:-.15,vz:.85,pocketed:false};
+    const state={roundId:fps,balls:[b]};
+    table.update(state);
+    Object.assign(b,{pocketed:true,x:.017,z:depth-.055,vx:0,vz:0});
+    for(let i=0;i<fps*.15;i++)table.update(state,true,1/fps);
+    const pos=table.ballPosition(8).clone();
+    assert.ok(pos.y<g.BALL_R&&pos.z>depth&&pos.z<=depth+.045);
+    samples.push(pos);
+    table.update({roundId:fps+1,balls:[{...b,x:.635,z:0,pocketed:false}]},true,1/fps);
+    near(table.ballPosition(8).y,g.BALL_R);near(table.ballPosition(8).z,0);
+  }
+  for(const p of samples)near(p.distanceTo(samples[0]),0);
 });
 
 test('tail stays attached to the aiming torso and returns on release',async()=>{

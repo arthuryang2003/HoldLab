@@ -20,6 +20,7 @@ contextBridge.exposeInMainWorld('holdlab', {
     ipcRenderer.on('holdlab:p2p-status', listener);
     return () => ipcRenderer.removeListener('holdlab:p2p-status', listener);
   },
+  readModel: fileName => ipcRenderer.invoke('holdlab:read-model', fileName),
   getAppVersion: () => ipcRenderer.invoke('holdlab:get-app-version'),
   checkUpdate: () => ipcRenderer.invoke('holdlab:check-update'),
   downloadUpdate: (opts) => ipcRenderer.invoke('holdlab:download-update', opts),

@@ -4,6 +4,9 @@ import { fitClubMahjongCamera } from '../games/mahjong/client/clubCamera.js';
 import { createCueRig } from '../games/pool/client/shooter.js';
 import * as THREE from './vendor/three.module.js';
 import './audio.js';
+import { applausePose, applyApplause } from './dealerApplause.mjs';
+import { updateAvatarBlink } from './avatarBlink.mjs';
+import { loadAvatarModel, loadDealerModel } from './modelLoader.js';
 import { createRoomArt, createBaseballBat, liftFrameVisual, limitWalkCameraBoom } from './roomArt.js';
 import { FOG_SEAT_COUNT, bindFogSeatPointer, createFogbellSeats, paintFogBellFelt } from './fogbellScene.js';
 
@@ -627,7 +630,10 @@ function createWalnutTexture() {
 }
 
 function createRoomReflections() {
-  const texture = paintedTexture(512, 256, (ctx, w, h) => {
+  const texture = paintedTexture(1024, 512, (ctx, w, h) => {
+    ctx.scale(2, 2);
+    w /= 2;
+    h /= 2;
     const base = ctx.createLinearGradient(0, 0, 0, h);
     base.addColorStop(0, '#3d3434');
     base.addColorStop(0.48, '#171b27');
@@ -635,7 +641,9 @@ function createRoomReflections() {
     ctx.fillStyle = base;
     ctx.fillRect(0, 0, w, h);
     for (const [x, y, radius, color] of [[125, 53, 83, '#ffdab1'], [330, 83, 44, '#ffd5a1'],
-      [402, 119, 60, '#7191b9'], [512, 115, 54, '#879cba'], [0, 115, 54, '#879cba']]) {
+      [402, 119, 60, '#7191b9'], [512, 115, 54, '#879cba'], [0, 115, 54, '#879cba'],
+      [114, 51, 10, '#fff2d6'], [135, 51, 10, '#fff2d6'], [329, 75, 14, '#ffe9cc'],
+      [382, 115, 21, '#93bce6'], [425, 115, 21, '#93bce6']]) {
       const softbox = ctx.createRadialGradient(x, y, radius * 0.12, x, y, radius);
       softbox.addColorStop(0, color);
       softbox.addColorStop(0.45, color + '80');
@@ -868,10 +876,11 @@ function createSkyline(room, anisotropy, addGlow) {
         float twinkle = pow(max(0.0, sin(time * (0.78 + seed * 1.1) + seed * 78.0)), 12.0);
         float windows = smoothstep(0.20, 0.67, brightness) * step(0.82, seed) * twinkle;
         float neon = smoothstep(0.26, 0.69, saturation) * smoothstep(0.34, 0.85, brightness);
-        float breathing = 0.5 + 0.5 * sin(time * 0.59 + uv.x * 19.0);
+        float breathing = 0.5 + 0.5 * sin(time * 0.34 + uv.x * 12.0);
         float aboveRiver = smoothstep(0.02, 0.12, surface.y);
-        color *= 1.0 + aboveRiver * (0.19 * windows + 0.12 * neon * breathing);
-        color = mix(color, vec3(0.003, 0.005, 0.012), smoothstep(0.93, 1.0, surface.y));
+        color *= 1.0 + aboveRiver * (0.23 * windows + 0.09 * neon * breathing);
+        color += vec3(0.014, 0.006, 0.002) * exp(-18.0 * surface.y) * photoReady;
+        color = mix(color, nightColor(surface.y), smoothstep(0.88, 1.0, surface.y));
         // Let the lowest band settle into the same sampled color as the water's outer edge.
         color = mix(bundPhoto(vec2(uv.x, shoreV)), color, smoothstep(0.0, 0.024, surface.y));
         gl_FragColor = vec4(color, 1.0);
@@ -1849,11 +1858,42 @@ function createAnimalAvatar(type, assets) {
     (0.019 - SEAT_CUSHION_TOP_Y) / AVATAR_SCALE, -0.18 / AVATAR_SCALE);
   halo.rotation.x = -Math.PI / 2;
   halo.visible = false;
-  return {
+  const avatar = {
     type, root, reactionPivot, bodyPivot, headGroup, headMeshes, ears, arms, faces: model.faces,
     face: headGroup.getObjectByName('face'), chest: bodyPivot.getObjectByName('chest'),
     tail: bodyPivot.getObjectByName('tail'), halo, haloMat
   };
+  // Retain the live pivots: the cue stance and bat may already be attached.
+  const pivots = [avatar.chest, headGroup, avatar.tail, ...arms];
+  const original = pivots.map(pivot => [...pivot.children]);
+  loadAvatarModel(type).then(rig => {
+    if (!rig || !root.parent) return;
+    const replacements = [rig.chest, rig.head, rig.tail, ...rig.arms];
+    if (avatar.legs) {
+      pivots.push(...avatar.legs);
+      original.push(...avatar.legs.map(leg => [...leg.children]));
+      replacements.push(...rig.legs);
+    }
+    for (const child of [...bodyPivot.children]) {
+      if (child.name === 'seatedPaw') child.removeFromParent();
+    }
+    if (!avatar.legs) {
+      for (const part of [...rig.body.children]) if (part.name.startsWith('seatedPaw_')) bodyPivot.add(part);
+    }
+    replacements.forEach((node, i) => {
+      for (const old of original[i]) old.removeFromParent();
+      node.position.set(0, 0, 0);
+      pivots[i].add(node);
+    });
+    avatar.ears = rig.ears;
+    avatar.eyes = rig.eyes;
+    avatar.faces = null;
+    avatar.face = rig.face;
+    headMeshes.length = 0;
+    headGroup.traverse(node => { if (node.isMesh) headMeshes.push(node); });
+    root.name = rig.body.name;
+  });
+  return avatar;
 }
 
 function createWalkAvatar(type, assets, isSelf) {
@@ -1880,7 +1920,7 @@ function createWalkAvatar(type, assets, isSelf) {
   shadow.scale.set(1.62, 1.30, 1);
   const label = createWalkLabel(root, type === 'rabbit' ? 2.78 : 2.48);
   label.sprite.scale.set(1.55, 0.37, 1);
-  return { ...avatar, legs, label, shadow, isSelf, stride: 0, pace: 0, airborneBlend: 0, walkPose: null, batMesh: null };
+  return Object.assign(avatar, { legs, label, shadow, isSelf, stride: 0, pace: 0, airborneBlend: 0, walkPose: null, batMesh: null });
 }
 
 function createWalkLabel(root, y) {
@@ -3152,8 +3192,9 @@ function createSceneController() {
       if (elapsed >= 0) {
         if (Boolean(mesh.renderOrder) !== !walkingView) setCardVisibilityLayer(mesh, !walkingView);
         if (!mesh.visible) {
-          origin.copy(dealerObj.root.position);
-          if (dealerObj) dealerObj.rightWrist.localToWorld(origin.set(0, 0.04, 0.207));
+          if (dealerObj.isGlb) origin.set(0.095, -0.164545, 0.018);
+          else origin.set(0, 0.04, 0.207);
+          dealerObj.rightWrist.localToWorld(origin);
           mesh.visible = true;
           if (flight.playsSound) window.HoldLabAudio?.playDeal?.();
         }
@@ -4235,7 +4276,7 @@ function createSceneController() {
       rec.bodyPivot.rotation.y = side * (windup * (bat ? 1.10 : 0.42) - strike * (bat ? 1.25 : 0.80)) * (1 - recoil);
       rec.bodyPivot.rotation.z = -hitSide * lean + (dazed ? Math.sin(time * 8) * 0.16 : swing * 0.05);
       rec.headGroup.rotation.y = dazed ? Math.sin(time * 13) * 0.18 : -swing * 0.083 - hitSide * recoil * 0.18;
-      rec.face.material = rec.faces[dazed || hit > 0 || time % 4.2 > 4.04 ? 1 : 0];
+      updateAvatarBlink(rec, time, dazed || hit > 0);
       rec.legs.forEach((leg, index) => {
         const legSide = index * 2 - 1;
         leg.rotation.x = -legSide * swing * 0.50 - rec.airborneBlend * 0.24 + hitForward * flying * 0.42;
@@ -4348,6 +4389,7 @@ function createSceneController() {
       rec.cueRig?.frame(rec.isSelf ? poolPose||null : null,dt,now,rec.cueMotion);
     }
     clubAnimals?.animateHits(seatHitEnds,now);
+    if (fogActors) for (const actor of fogActors.records.values()) updateAvatarBlink(actor, now / 1000);
     for (const actor of clubAnimals?.visibleActors() ?? []) {
       actor.label.sprite.visible = Boolean(actor.label.text) && !obscuresSelf(actor.root.position, .8, 2.5) && actor!==clubAnimals.get(clubSelfSeat);
     }
@@ -4577,17 +4619,22 @@ function createSceneController() {
       }
 
       const blink = clamp01((t % 4.7 - 3.2) / 0.19);
-      dealerObj.faceMaterial.map = dealerObj.faceTextures[Math.round(Math.sin(Math.PI * blink) * 3)];
+      if (dealerObj.faceMaterial && dealerObj.faceTextures) {
+        dealerObj.faceMaterial.map = dealerObj.faceTextures[Math.round(Math.sin(Math.PI * blink) * (dealerObj.faceTextures.length - 1))];
+      }
 
-      let rightPitch = -0.16 + Math.cos(t * 1.8) * 0.025;
-      let leftPitch = -0.16 + Math.sin(t * 1.8) * 0.025;
+      // The plush rig already has a relaxed outward slope. Move each hand at its own pace.
+      const sway = Math.sin(t * 1.05) * 0.05;
+      let rightPitch = -0.16 + Math.sin(t * 1.15) * 0.08;
+      let leftPitch = -0.16 + Math.sin(t * 0.92 + 1.4) * 0.06;
       let rightYaw = 0;
       let leftYaw = 0;
-      let rightRoll = -0.07;
-      let leftRoll = 0.07;
+      let rightRoll = -0.07 + sway;
+      let leftRoll = 0.07 - sway;
       const tossAge = activeToss ? t - activeToss.time : Infinity;
-      let wristPitch = 0;
+      let wristPitch = Math.sin(t * 1.15 - 0.5) * 0.045;
       let extension = 1;
+      let applause = null;
       if(clubGame==='fogbell'){
         const elapsed=(now-(clubTable?.announcedAt??0))/1550;
         const gesture=elapsed>=0&&elapsed<1?Math.sin(Math.PI*elapsed):0;
@@ -4599,10 +4646,17 @@ function createSceneController() {
         const reach = THREE.MathUtils.smoothstep(tossAge, -DEAL_WINDUP, 0.01) *
           (1 - THREE.MathUtils.smoothstep(tossAge, 0.015, DEAL_STAGGER));
         const release = THREE.MathUtils.smoothstep(tossAge, -0.03, 0.025);
-        rightPitch -= 0.49 * reach;
-        rightYaw = (activeToss.yaw * 0.45 - 0.24) * reach;
-        rightRoll += activeToss.yaw * 0.15 * reach;
-        leftPitch -= 0.13 * reach;
+        if (dealerObj.isGlb) {
+          rightPitch -= 1.05 * reach;
+          rightRoll -= 0.54 * reach;
+          rightYaw = (activeToss.yaw * 0.45 - 0.16) * reach;
+          leftPitch -= 0.18 * reach;
+        } else {
+          rightPitch -= 0.49 * reach;
+          rightYaw = (activeToss.yaw * 0.45 - 0.24) * reach;
+          rightRoll += activeToss.yaw * 0.15 * reach;
+          leftPitch -= 0.13 * reach;
+        }
         wristPitch = THREE.MathUtils.lerp(-0.26, 0.32, release) * reach;
         extension += 0.32 * reach;
         dealerObj.headGroup.rotation.y += activeToss.yaw * 0.13 * reach;
@@ -4610,15 +4664,21 @@ function createSceneController() {
         dealerCheerTimer = Math.max(0, dealerCheerTimer - dt);
         const elapsed = DEALER_CHEER_DURATION - dealerCheerTimer;
         const intensity = Math.sin(Math.PI * elapsed / DEALER_CHEER_DURATION) ** 0.6;
-        const clap = (1 - Math.cos(elapsed * 13)) / 2;
-        leftPitch -= 0.63 * intensity;
-        rightPitch -= 0.63 * intensity;
-        leftYaw = (0.14 + clap * 0.38) * intensity;
-        rightYaw = -leftYaw;
+        const pose = applausePose(elapsed);
+        if (dealerObj.isGlb) {
+          applause = pose;
+          applause.lift *= 1 - recoil;
+        } else {
+          leftPitch -= 0.63 * intensity;
+          rightPitch -= 0.63 * intensity;
+          leftYaw = (0.14 + pose.close * 0.38) * intensity;
+          rightYaw = -leftYaw;
+        }
         const bow = Math.sin(Math.PI * clamp01(elapsed / 0.9)) ** 2;
         dealerObj.bodyGroup.rotation.x = bow * 0.075;
         dealerObj.headGroup.rotation.x += bow * 0.16;
-        dealerObj.bodyGroup.position.y += clap * 0.033 * intensity;
+        dealerObj.bodyGroup.position.y += pose.close * 0.017 * intensity;
+        dealerObj.headGroup.rotation.x += pose.close * 0.036 * intensity;
       } else if (dealerWaveTimer > 0) {
         dealerWaveTimer = Math.max(0, dealerWaveTimer - dt);
         const progress = 1 - dealerWaveTimer / 0.85;
@@ -4631,28 +4691,35 @@ function createSceneController() {
       dealerObj.bodyGroup.rotation.x -= recoil * 0.32;
       dealerObj.bodyGroup.rotation.z = recoil * Math.sin(t * 22) * 0.20;
       dealerObj.headGroup.rotation.x -= recoil * 0.18;
-      if (recoil > 0) dealerObj.faceMaterial.map = dealerObj.faceTextures[3];
+      if (recoil > 0 && dealerObj.faceMaterial && dealerObj.faceTextures) dealerObj.faceMaterial.map = dealerObj.faceTextures.at(-1);
+      // Keep the soft fill in sync with blinks and reactions.
+      if (dealerObj.faceMaterial?.emissiveMap) dealerObj.faceMaterial.emissiveMap = dealerObj.faceMaterial.map;
       leftPitch -= recoil * 0.78;
       rightPitch -= recoil * 0.78;
       const follow = 1 - Math.exp(-dt * 29);
       const wrist = dealerObj.rightWrist;
-      wrist.rotation.x = THREE.MathUtils.lerp(wrist.rotation.x, wristPitch, follow);
+      if (dealerObj.isGlb) {
+        dealerObj.leftWrist.rotation.set(0, 0, 0);
+        wrist.rotation.set(wristPitch, 0, 0);
+      } else wrist.rotation.x = THREE.MathUtils.lerp(wrist.rotation.x, wristPitch, follow);
       dealerObj.rightArm.scale.z = THREE.MathUtils.lerp(dealerObj.rightArm.scale.z, extension, follow);
+      const armFollow = applause ? 1 : follow;
       for (const [arm, pitch, yaw, roll] of [
         [dealerObj.leftArm, leftPitch, leftYaw, leftRoll],
         [dealerObj.rightArm, rightPitch, rightYaw, rightRoll]
       ]) {
         arm.rotation.set(
-          THREE.MathUtils.lerp(arm.rotation.x, pitch, follow),
-          THREE.MathUtils.lerp(arm.rotation.y, yaw, follow),
-          THREE.MathUtils.lerp(arm.rotation.z, roll, follow),
+          THREE.MathUtils.lerp(arm.rotation.x, pitch, armFollow),
+          THREE.MathUtils.lerp(arm.rotation.y, yaw, armFollow),
+          THREE.MathUtils.lerp(arm.rotation.z, roll, armFollow),
           'YXZ'
         );
       }
+      if (applause) applyApplause(dealerObj, applause);
     }
 
     for (const [seatIdx, rec] of seatRecords) {
-      const { bodyPivot, chest, headGroup, ears, tail, arms, face, faces, halo, haloMat } = rec.avatarObj;
+      const { bodyPivot, chest, headGroup, ears, tail, arms, halo, haloMat } = rec.avatarObj;
       const recoil = clamp01(((seatHitEnds.get(seatIdx) ?? now) - now) / 220);
       const phase = seatIdx * 1.15;
       const breath = Math.sin(t * 2.45 + phase);
@@ -4673,8 +4740,7 @@ function createSceneController() {
       headGroup.rotation.x = THREE.MathUtils.lerp(headGroup.rotation.x, fold * 0.31 - acting * 0.08, follow);
       headGroup.rotation.y = Math.sin(t * 0.94 + phase) * (0.071 + cheer * 0.075);
       headGroup.rotation.z = Math.sin(t * 1.50 + phase) * 0.049 + cheer * Math.sin(t * 8) * 0.095;
-      const blinking = (t + phase * 0.57) % 4.55 > 4.40 || (fold && headGroup.rotation.x > 0.22);
-      face.material = faces[blinking || recoil > 0 ? 1 : 0];
+      updateAvatarBlink(rec.avatarObj, t, (fold && headGroup.rotation.x > 0.22) || recoil > 0);
 
       tail.rotation.y = Math.sin(t * 2.8 + phase) * (0.095 + cheer * 0.14);
       ears.forEach((ear, index) => {
@@ -5080,6 +5146,16 @@ function createSceneController() {
       disposeObjects(dealerObj.root);
     }
     dealerObj = createAnimeDealer(nextId, dealerFaceTextures[nextId]);
+    const placeholder = dealerObj;
+    loadDealerModel(nextId).then(rig => {
+      if (!rig || dealerObj !== placeholder || !placeholder.root.parent) return;
+      const oldBody = placeholder.bodyGroup;
+      oldBody.removeFromParent();
+      disposeObjects(oldBody);
+      placeholder.root.add(rig.bodyGroup);
+      placeholder.root.name = rig.root.name;
+      dealerObj = { ...rig, root: placeholder.root, shoe: placeholder.shoe };
+    });
     dealerObj.root.visible=clubGame==='poker';
     scene.add(dealerObj.root);
     positionDealer();
@@ -5866,6 +5942,18 @@ function createSceneController() {
     highlightMahjong(code){if(clubGame==='riichi'||clubGame==='shanghai')clubTable?.highlight?.(code);},
     setPoolController(controller){poolController=controller||null;},
     getClubPresentation,
+    // Public presentation only: let desktop smoke tests distinguish loaded rigs
+    // from placeholders and check actual hand travel through a payout.
+    getCharacterPose() {
+      if (!dealerObj?.isGlb) return null;
+      const palm = side => (side > 0 ? dealerObj.rightWrist : dealerObj.leftWrist)
+        .localToWorld(new THREE.Vector3(side * .0425, -.073612, 0));
+      return {
+        dealer: dealerObj.root.name, textured: Boolean(dealerObj.faceMaterial?.map && dealerObj.faceTextures),
+        animals: [...seatRecords.values()].filter(r => r.avatarObj?.eyes?.length === 2).length,
+        cheering: dealerCheerTimer > 0, palmDistance: palm(1).distanceTo(palm(-1))
+      };
+    },
     layoutFogSeatCards,
     setLiftControls(value){liftControls=value||{};},
     liftTestFrame(index){
@@ -5951,7 +6039,7 @@ export function createSeatedAnimalSet() {
         actor.reactionPivot.rotation.x=recoil ? -.29*recoil : 0;
         actor.reactionPivot.rotation.z=Math.sin(recoil*Math.PI*2)*.135*recoil;
         actor.reactionPivot.position.y=.075*recoil;
-        actor.face.material=actor.faces[recoil>.12?1:0];
+        updateAvatarBlink(actor, now / 1000, recoil > .12);
       }
     },
     get(index){const actor=actors.get(index);return actor?.root.visible?actor:null;},
