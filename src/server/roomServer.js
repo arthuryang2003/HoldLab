@@ -1,6 +1,7 @@
 'use strict';
 
 const http = require('http');
+const { randomUUID } = require('node:crypto');
 const { WebSocketServer, WebSocket } = require('ws');
 const protocol = require('../shared/protocol');
 const network = require('./network');
@@ -64,7 +65,8 @@ class RoomServer {
     this.saveProfiles = null;
     this.saveSeatHold = null;
     this.saveManualStart = false;
-    this.host = opts.host || undefined;
+    this.eosOnly = this.enableP2p && (opts.transport ?? snapshot?.transport) === 'eos';
+    this.host = this.eosOnly ? '127.0.0.1' : opts.host || undefined;
     this.requestedPort = opts.port === undefined || opts.port === null ? DEFAULT_PORT : Number(opts.port);
 
     const rawAiCount = Math.floor(Number(opts.aiCount) || 0);
@@ -139,7 +141,10 @@ class RoomServer {
     for (const player of snapshot?.players || []) {
       const { seatIndex } = player;
       const restored = { ...player, playerId: player.playerId ?? player.clientUid, ws: null };
-      if (restored.isAI) restored.aiPersona = this.engine.seats[seatIndex]?.aiPersona;
+      if (restored.isAI) {
+        if (typeof restored.aiId !== 'string' || !restored.aiId) restored.aiId = randomUUID();
+        restored.aiPersona = this.engine.seats[seatIndex]?.aiPersona;
+      }
       this.players.set(seatIndex, restored);
       if (!player.isAI) this.engine.setPlayerConnected(seatIndex, false);
     }
@@ -224,6 +229,7 @@ class RoomServer {
       playerToken: null,
       clientUid: null,
       playerId: null,
+      aiId: randomUUID(),
       nickname: `${avatarName}AI${suffix}`,
       isHost: false,
       isAI: true,
@@ -234,6 +240,7 @@ class RoomServer {
     const seat = this.engine.addPlayer(seatIndex, { ...player, aiPersona });
     player.aiPersona = seat.aiPersona;
     this.players.set(seatIndex, player);
+    if (this.sng?.state.phase === 'running') this.sng.addEntrant(player);
   }
 
   async start() {
@@ -279,7 +286,7 @@ class RoomServer {
       lanAddresses,
       localUrl: `ws://127.0.0.1:${this.port}`
     };
-    if (this.opts.disableLanDiscovery !== true) {
+    if (!this.eosOnly && this.opts.disableLanDiscovery !== true) {
       this.lanDiscovery = new LanDiscoveryResponder({ roomCode: this.roomCode, roomPort: this.port });
       await this.lanDiscovery.start();
     }
@@ -392,6 +399,7 @@ class RoomServer {
       walkEnabled: this.walkEnabled,
       walkModeLocked: this.walkModeLocked,
       enableP2p: this.enableP2p,
+      ...(this.eosOnly ? { transport: 'eos' } : {}),
       p2pPeers: Array.isArray(this.p2pPeers) ? [...this.p2pPeers] : this.p2pPeers,
       engine: this.engine.exportSnapshot(),
       ...(this.sng ? { sng: this.sng.snapshot(now) } : {}),
@@ -494,9 +502,14 @@ class RoomServer {
   _seatView(seatIndex, meta) {
     const view = this.engine.getSeatView(seatIndex, meta);
     view.pendingDeskSettings = this.pendingDeskSettings ? { ...this.pendingDeskSettings } : null;
+    const hasDealtHand = this.engine.phase !== PHASES.WAITING && this.sng?.state.phase !== 'finished';
     for (const [index, player] of this.players) {
       const seat = view.seats[index];
       if (!seat) continue;
+      if (seat.isAI) {
+        seat.aiId = player.aiId;
+        seat.pendingRemoval = Boolean(this.sng?.row(index)?.pendingRemoval);
+      }
       if (player.leftTable) seat.leftTable = true;
       const source = this.engine.seats[player.movedFromSeat];
       if (source) {
@@ -508,6 +521,10 @@ class RoomServer {
         seat.needsRebuy = !source.isAI && source.stack <= 0 && !this.engine.isHandInProgress();
         seat.stats = { ...source.stats };
       }
+      // The current hand's dealt seats stay frozen. Project who will join the
+      // next deal after applying any pending seat move's stack to this view.
+      seat.waitingForNextHand = hasDealtHand && !seat.inHand && !seat.leftTable &&
+        !this.engine.seats[index].sittingOut && (seat.stack > 0 || (seat.isAI && !this.sng));
     }
     return view;
   }
@@ -522,6 +539,8 @@ class RoomServer {
     return {
       ...meta,
       isHost: Boolean(player.isHost),
+      canAddAI: Boolean(player.isHost) && this._canAddAi(),
+      canRemoveAI: Boolean(player.isHost) && (Boolean(this.sng) || !this.engine.isHandInProgress()),
       joinSeats,
       returnSeat: returnSeat >= 0 ? returnSeat : null,
       ...(this.sng ? { sng: this.sng.view(player, this.engine.seats, this.players.values(), Date.now(),
@@ -569,7 +588,12 @@ class RoomServer {
     if (this.hasPoolCue(clientUid) || !this._vacantSeat(seatIndex)) return false;
     if (!this.sng || this.sng.state.phase === 'waiting') return true;
     if (this.sng.state.phase === 'finished') return Boolean(this.walkProfiles.get(clientUid)?.isHost);
-    return !this.sng.state.rows.some(row => row.clientUid === clientUid);
+    return this.config.sng.allowLateJoin && !this.sng.state.rows.some(row => row.clientUid === clientUid);
+  }
+
+  _canAddAi() {
+    return !this._sngUnderwayOrFinished() ||
+      (this.sng.state.phase === 'running' && this.config.sng.allowLateJoin);
   }
 
   _sngUnderwayOrFinished() {
@@ -618,6 +642,19 @@ class RoomServer {
     if (!this.engine.isHandInProgress()) this._sngSpectate(row.seatIndex);
   }
 
+  _removeSngAi(seatIndex) {
+    const seat = this.engine.seats[seatIndex];
+    if (!seat?.isAI || !this.players.get(seatIndex)?.isAI) return;
+    this.sng.removeAI(this.sng.row(seatIndex), this.engine.handId,
+      this.engine.handStartStacks[seatIndex] ?? 0, seat.stack);
+    // The settled payout and reveal still belong to the removed entrant,
+    // not to a different player who can now sit in the same chair.
+    if (this.engine.settledSeatLayout?.some(entry => entry.seatIndex === seatIndex)) {
+      this.engine.projectSettledSeats = true;
+    }
+    this._sngSpectate(seatIndex);
+  }
+
   _syncSng() {
     if (!this.sng) return;
     this._clearSngTimer();
@@ -635,7 +672,11 @@ class RoomServer {
         if (row.eliminatedHandId !== null || row.reentryPending || !seat || seat.stack > 0) continue;
         row.startStack = this.engine.handStartStacks[row.seatIndex] ?? 0;
         row.bustedHandId = this.engine.handId;
-        if (row.entriesUsed >= this.config.sng.entries) {
+        if (row.pendingRemoval) {
+          // Preserve normal bust ordering, without auto-rebuying an AI that
+          // the host already asked to remove.
+          this._removeSngAi(row.seatIndex);
+        } else if (row.entriesUsed >= this.config.sng.entries) {
           this._knockOutSng(row);
         } else if (seat.isAI) {
           if (this.engine.rebuyPlayer(row.seatIndex).ok) row.entriesUsed += 1;
@@ -647,13 +688,21 @@ class RoomServer {
     }
     if (!this.engine.isHandInProgress()) {
       for (const row of state.rows) {
-        if (row.eliminatedHandId !== null && this.players.get(row.seatIndex)?.clientUid === row.clientUid) {
+        // An empty chair can be reused. In particular, old and new AI both have a null UID.
+        if (row.eliminatedHandId !== null && !row.removedByHost && !this.sng.row(row.seatIndex) &&
+            this.players.get(row.seatIndex)?.clientUid === row.clientUid) {
           this._sngSpectate(row.seatIndex);
         } else if (row.reentryPending && row.reentryQueued) {
           this._completeSngReentry(row);
         }
       }
+      // A natural winner, or the last entrant left by earlier removals,
+      // remains champion even if their own removal is still queued.
       this.sng.updateRanks(now);
+      for (const row of state.rows.filter(row => row.pendingRemoval).sort((a, b) => a.pendingRemoval - b.pendingRemoval)) {
+        this._removeSngAi(row.seatIndex);
+        if (state.phase === 'running') this.sng.updateRanks(now);
+      }
     }
     const clockRunning = ticking && state.phase === 'running' && !this._sngWaitingForSeats();
     this.sng.setClock(clockRunning, now);
@@ -762,7 +811,8 @@ class RoomServer {
   }
 
   _resetTable(settings) {
-    const ai = this.sng?.state.rows.filter(row => row.isAI) ?? [];
+    // Only the last AI in a chair can return, and not if the host removed it.
+    const ai = new Map(this.sng?.state.rows.filter(row => row.isAI).map(row => [row.seatIndex, row]));
     this._clearHandOverCooldown();
     this._clearTurnTimer();
     this._clearAiTimer();
@@ -794,8 +844,10 @@ class RoomServer {
         if (!seat.connected) this._scheduleOfflineLeave(player);
       }
     }
-    for (const row of ai) {
-      if (!this.players.has(row.seatIndex)) this._addAi(row.seatIndex, row.aiDifficulty, row.avatar, row.aiPersona);
+    for (const row of ai.values()) {
+      if (!row.removedByHost && !this.players.has(row.seatIndex)) {
+        this._addAi(row.seatIndex, row.aiDifficulty, row.avatar, row.aiPersona);
+      }
     }
     for (const spectator of this.walkProfiles.values()) {
       delete spectator.peekBlockedHandId;
@@ -1218,7 +1270,7 @@ class RoomServer {
     this._send(nextHost.ws, {
       type: SERVER_MSG.HOST_HANDOFF,
       roomCode: this.roomCode,
-      shareCode: protocol.formatRoomShareCode(this.roomCode, this.port),
+      shareCode: protocol.formatRoomShareCode(this.roomCode, this.port, this.eosOnly ? 'eos' : 'easytier'),
       newHostSeat: nextHost.seatIndex,
       snapshot: this.exportSnapshot()
     });
@@ -1249,7 +1301,7 @@ class RoomServer {
     this.social.remove(ws, false);
     const spectator = this.spectators.get(ws);
     if (spectator) {
-      const row = this.sng?.state.rows.find(row => row.clientUid === spectator.clientUid);
+      const row = this.sng?.state.rows.find(row => row.clientUid === spectator.clientUid && row.eliminatedHandId === null);
       if (row) this._forfeitSng(row.seatIndex);
       this.spectators.delete(ws);
       this.walkProfiles.delete(spectator.clientUid);
@@ -1812,13 +1864,7 @@ class RoomServer {
       if (profile) this.departedPlayers.delete(player.clientUid);
     }
     this.players.set(seatIndex, player);
-    if (this.sng?.state.phase === 'running' && !previous) {
-      const { clientUid, nickname, avatar } = player;
-      this.sng.state.rows.push({
-        seatIndex, clientUid, nickname, avatar, isAI: false, entriesUsed: 1,
-        startStack: 0, reentryPending: false, reentryQueued: false, eliminatedHandId: null, rank: null
-      });
-    }
+    if (this.sng?.state.phase === 'running' && !previous) this.sng.addEntrant(player);
     if (isHost) {
       this.hostSeatReserved = false;
       if (!this.localHost || this.localHost === this.spectators.get(ws)) this.localHost = player;
@@ -1833,7 +1879,7 @@ class RoomServer {
       this._sendError(ws, ERROR_CODES.INVALID_SEAT, '无效座位');
       return false;
     }
-    if (vacant && (this.players.has(seatIndex) || (seatIndex === 0 && this.hostSeatReserved))) {
+    if (vacant && !this._vacantSeat(seatIndex)) {
       this._sendError(ws, ERROR_CODES.SEAT_TAKEN, '座位已被占用');
       return false;
     }
@@ -1995,26 +2041,44 @@ class RoomServer {
     this._bindSpectator(ws, spectator);
   }
 
-  _handleManageAi(ws, { type, seatIndex, difficulty, avatar, aiPersona }) {
+  _handleManageAi(ws, { type, seatIndex, difficulty, avatar, aiPersona, aiId }) {
     if (!this._memberOf(ws)?.isHost) {
       this._sendError(ws, ERROR_CODES.NOT_HOST, '只有房主可以管理 AI 座位');
       return;
     }
-    if (this._sngUnderwayOrFinished()) {
-      this._sendError(ws, ERROR_CODES.BAD_MESSAGE, '请在开赛前调整 AI 座位');
+    const adding = type === CLIENT_MSG.ADD_AI;
+    if (adding && !this._canAddAi()) {
+      this._sendError(ws, ERROR_CODES.BAD_MESSAGE, this.sng.state.phase === 'running'
+        ? '本场 SNG 已关闭迟到报名' : '请在开赛前调整 AI 座位');
       return;
     }
-    const adding = type === CLIENT_MSG.ADD_AI;
-    if (!this._canChangeSeats(ws) || !this._validateSeat(ws, seatIndex, { vacant: adding })) return;
+    if ((!adding && !this.sng && !this._canChangeSeats(ws)) || !this._validateSeat(ws, seatIndex, { vacant: adding })) return;
     if (adding) {
       this._addAi(seatIndex, difficulty, avatar, aiPersona);
     } else {
-      if (!this.players.get(seatIndex)?.isAI) {
-        this._sendError(ws, ERROR_CODES.INVALID_SEAT, '该座位没有 AI');
+      const player = this.players.get(seatIndex);
+      if (!player?.isAI || !this.engine.seats[seatIndex]?.isAI || (aiId !== undefined && aiId !== player.aiId)) {
+        this._sendError(ws, ERROR_CODES.INVALID_SEAT, '该座位的 AI 已更换或不在座');
         return;
       }
-      this.engine.removePlayer(seatIndex);
-      this.players.delete(seatIndex);
+      const row = this.sng?.row(seatIndex);
+      if (this.engine.isHandInProgress()) {
+        if (!row?.isAI || this.sng.state.phase !== 'running') {
+          this._sendError(ws, ERROR_CODES.HAND_IN_PROGRESS, '手牌进行中，无法更改座位');
+          return;
+        }
+        if (row.pendingRemoval) return; // Duplicate confirmation is harmless.
+        row.pendingRemoval = 1 + Math.max(0, ...this.sng.state.rows.map(row => row.pendingRemoval ?? 0));
+      } else if (this._sngUnderwayOrFinished()) {
+        // A paused, restored desk can skip synchronization during broadcast.
+        const now = Date.now();
+        if (this.sng.state.phase === 'running') this.sng.updateRanks(now);
+        this._removeSngAi(seatIndex);
+        if (this.sng.state.phase === 'running') this.sng.updateRanks(now);
+      } else {
+        this.engine.removePlayer(seatIndex);
+        this.players.delete(seatIndex);
+      }
     }
     this._broadcast();
     if (adding) this._maybeAutoStart();

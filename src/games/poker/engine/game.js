@@ -1166,6 +1166,8 @@ class PokerEngine {
 
   importSnapshot(snapshot) {
     const state = clone(snapshot);
+    // Legacy snapshots predate some options; apply the same defaults on restore.
+    Object.assign(state.config, protocol.normalizeTournament(state.config));
     const fields = {
       allInRunout: false,
       allInEquities: null,

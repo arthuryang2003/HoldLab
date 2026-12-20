@@ -246,7 +246,8 @@
     }
     const perHand = s.perHand === true;
     const maxLevel = integer(s.maxLevel, null, Number.MAX_SAFE_INTEGER);
-    return {mode:'sng', sng:{initialBB, entries:integer(s.entries,3,10), minutes, speed, levels, perHand, maxLevel}};
+    const allowLateJoin = s.allowLateJoin !== false;
+    return {mode:'sng', sng:{initialBB, entries:integer(s.entries,3,10), minutes, speed, levels, perHand, maxLevel, allowLateJoin}};
   }
 
   // Levels are one-based. Always scale the opening blind, never the live blind.
@@ -329,7 +330,11 @@
     return Boolean(parseRoomCodeTarget(raw));
   }
 
-  function formatRoomShareCode(roomCode, port) {
+  function formatRoomShareCode(roomCode, port, transport) {
+    // EOS lobbies use the bare code. Keep the port even when it is the
+    // default for routed LAN/EasyTier invites. Legacy callers omit transport.
+    if (transport === 'eos') return roomCode;
+    if (transport === 'easytier') return `${roomCode}-${port || DEFAULT_PORT}`;
     return port && port !== DEFAULT_PORT ? `${roomCode}-${port}` : roomCode;
   }
 

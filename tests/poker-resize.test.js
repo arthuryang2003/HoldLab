@@ -180,6 +180,122 @@ function locate(walk, uid, x, z) {
   return actor;
 }
 
+for (const mode of ['cash', 'sng']) {
+  test(`real WebSockets: a clubhouse ${mode} floor waits until the next hand to deal a friend and AI`, async t => {
+    const room = new RoomServer({ host: '127.0.0.1', port: 0, disableLanDiscovery: true,
+      startGame: 'empty', walkEnabled: true, allowCoach: false, handOverCooldownMs: 200 });
+    const info = await room.start();
+    t.after(() => room.stop());
+    const host = await connect(t, info, 'host', { hostKey: info.hostKey });
+    const friend = await connect(t, info, 'friend');
+    const late = await connect(t, info, 'late');
+    const floorId = 1;
+    host.send(C.FLOOR_ASSIGN, { floorId, game: 'poker' });
+    await host.next(S.FLOOR_STATE, m => m.floor === floorId && m.game === 'poker' && !m.basePoker);
+    const { table, walk } = room.social.floors.get(floorId);
+    const see = async (client, check) => (await client.next(S.STATE, m => m.floorId === floorId && check(m.view))).view;
+    const take = (client, seatIndex) => {
+      const chair = walk.seats[seatIndex];
+      locate(walk, client.uid, chair.x, chair.z);
+      client.send(C.TAKE_SEAT, { floorId, seatIndex });
+      return see(client, v => v.viewerSeat === seatIndex);
+    };
+    await take(host, 0);
+    await take(friend, 1);
+    if (mode === 'sng') {
+      host.send(C.CONFIGURE_GAME, { floorId, config: { mode, bigBlind: 20, startingStack: 2000, sng: { allowLateJoin: true } } });
+      await see(host, v => v.config.sng?.allowLateJoin === true);
+    }
+    table.engine.deckFactory = testDeck;
+    host.send(C.START_HAND, { floorId });
+    const started = await see(host, v => v.phase === PHASES.PREFLOP);
+    assert.equal(started.canAddAI, true);
+    host.send(C.ACTION, { floorId, handId: started.handId, actionType: 'call', actionId: 'first-call' });
+    const before = await see(friend, v => v.handId === started.handId && v.actingSeat === 1);
+    assert.equal(before.seats[1].streetBet, 20);
+    const raise = { floorId, handId: started.handId, actionType: 'raise', actionId: 'raise-80', targetStreetBet: 80 };
+    friend.send(C.ACTION, raise);
+    friend.send(C.ACTION, raise);
+    const first = await see(host, v => v.handId === started.handId && v.currentBet === 80);
+    assert.equal(first.seats[1].stack, before.seats[1].stack - 60);
+    assert.equal(first.pot, 100);
+    const lateView = await take(late, 2);
+    assert.equal(lateView.seats[2].waitingForNextHand, true);
+    assert.equal(lateView.legalActions, null);
+    assert.ok(lateView.seats.every(seat => seat?.holeCards == null));
+    assert.equal(lateView.pot, first.pot);
+    assert.equal(lateView.actingSeat, first.actingSeat);
+    late.send(C.PEEK_CARDS, { floorId, seatIndex: 0, handId: first.handId });
+    assert.equal((await late.next(S.PEEK_CARDS, m => m.floorId === floorId)).cards, null);
+
+    host.send(C.ADD_AI, { floorId, seatIndex: 3 });
+    const shown = await see(friend, v => v.seats[3]?.waitingForNextHand);
+    assert.ok(shown.seats[2].waitingForNextHand);
+    assert.ok(shown.seats[3].isAI);
+    assert.equal(shown.seats[3].streetBet, 0);
+    assert.equal(shown.actingSeat, first.actingSeat);
+    assert.equal(shown.pot, first.pot);
+    assert.equal(shown.canAddAI, false);
+    if (mode === 'sng') assert.deepEqual(shown.sng.rows.map(row => row.entriesUsed), [1,1,1,1]);
+    host.send(C.ACTION, { floorId, handId: first.handId, actionType: 'fold', actionId: 'first-fold' });
+    const settled = await see(late, v => v.handId === first.handId && v.phase === PHASES.HAND_OVER);
+    assert.deepEqual(settled.settlement.netChange, { 0: -20, 1: 20 });
+    const next = await see(late, v => v.handId === first.handId + 1);
+    assert.deepEqual(next.seats[2].holeCards, ['As', 'Kd']);
+    assert.equal(next.seats[2].waitingForNextHand, false);
+    assert.equal(next.seats[3].inHand, true);
+    assert.equal(next.seats[3].holeCards, null);
+    assert.equal(next.seats[3].waitingForNextHand, false);
+    assert.equal(next.pot, 30);
+  });
+}
+
+test('real WebSockets: a clubhouse SNG can close late registration without blocking a returning player', async t => {
+  const room = new RoomServer({ host: '127.0.0.1', port: 0, disableLanDiscovery: true,
+    startGame: 'empty', walkEnabled: true, allowCoach: false });
+  const info = await room.start();
+  t.after(() => room.stop());
+  const host = await connect(t, info, 'host', { hostKey: info.hostKey });
+  const manager = await connect(t, info, 'manager');
+  const late = await connect(t, info, 'late');
+  const floorId = 1;
+  host.send(C.FLOOR_ASSIGN, { floorId, game: 'poker' });
+  await host.next(S.FLOOR_STATE, m => m.floor === floorId && m.game === 'poker');
+  const { table, walk } = room.social.floors.get(floorId);
+  const see = async (client, check, from) => (await client.next(S.STATE, m => m.floorId === floorId && check(m.view), from)).view;
+  const walkTo = (client, index) => locate(walk, client.uid, walk.seats[index].x, walk.seats[index].z);
+  const take = (client, seatIndex) => {
+    walkTo(client, seatIndex);
+    const from = client.messages.length;
+    client.send(C.TAKE_SEAT, { floorId, seatIndex });
+    return see(client, v => v.viewerSeat === seatIndex, from);
+  };
+  // The first seated guest becomes table owner without becoming the room host.
+  await take(manager, 0);
+  const owner = await see(manager, v => v.viewerSeat === 0 && v.canManageTable);
+  assert.equal(owner.isHost, false);
+  assert.equal(owner.canAddAI, true);
+  await take(host, 1);
+  manager.send(C.CONFIGURE_GAME, { floorId, config: { mode: 'sng', bigBlind: 20,
+    startingStack: 1000, sng: { allowLateJoin: false } }, start: true });
+  const active = await see(manager, v => v.sng?.phase === 'running');
+  assert.equal(active.canAddAI, false);
+  assert.equal(active.sng.allowLateJoin, false);
+  assert.deepEqual((await see(late, v => v.handId === 1)).joinSeats, []);
+
+  assert.equal(walk.near(walkTo(late, 2)), null);
+  late.send(C.TAKE_SEAT, { floorId, seatIndex: 2 });
+  await late.next(S.FLOOR_NOTICE, m => /入座/.test(m.message));
+  manager.send(C.ADD_AI, { floorId, seatIndex: 3 });
+  await manager.next(S.FLOOR_NOTICE, m => /关闭迟到报名/.test(m.message));
+  assert.deepEqual(table.engine.seats.slice(2,4), [null,null]);
+  manager.send(C.STAND_UP, { floorId });
+  const stood = await see(manager, v => v.viewerSeat === null && v.returnSeat === 0);
+  assert.equal(stood.canAddAI, false);
+  const returned = await take(manager, 0);
+  assert.equal(returned.sng.rows.find(row => row.isSelf).entriesUsed, 1);
+});
+
 for (const upstairs of [false, true]) {
   test(`real WebSockets: ${upstairs ? 'upstairs' : 'base'} 6 → 3 → 6 after the 20-to-80 raise, without leaving the table`, async t => {
     const room = new RoomServer({ host: '127.0.0.1', port: 0, disableLanDiscovery: true, walkEnabled: true,

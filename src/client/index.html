@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src ws: wss:; img-src 'self' blob: data:; frame-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'">
-  <title>HoldLab v0.59.0</title>
+  <title>HoldLab v0.60.2</title>
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="gameSettings.css">
   <link rel="stylesheet" href="../games/mahjong/client/mahjong.css">
@@ -32,7 +32,7 @@
       <div class="lobby-identity">
         <span id="lobby-client-uid" title="系统自动分配，用于断线恢复进度；昵称可随时自由修改" aria-describedby="lobby-client-uid-hint">玩家 ID：—</span>
         <span id="lobby-client-uid-hint" hidden>系统自动分配，用于断线恢复进度；昵称可随时自由修改</span>
-        <span id="app-version-pill">v0.59.0</span>
+        <span id="app-version-pill">v0.60.2</span>
         <button type="button" class="btn small ghost" data-game-settings aria-haspopup="dialog">游戏设置</button>
         <button type="button" class="btn small ghost" id="lobby-saves" data-open-lobby-saves aria-haspopup="dialog">房间存档</button>
         <button type="button" class="btn small ghost" id="btn-check-update" aria-haspopup="dialog" aria-controls="update-modal">检查更新</button>
@@ -41,10 +41,10 @@
 
     <div class="lobby-grid">
       <form id="form-join" class="card" autocomplete="off">
-        <div class="card-head"><h2>加入好友</h2><p class="hint">使用房间号或局域网邀请地址</p></div>
+        <div class="card-head"><h2>加入好友</h2><p class="hint">输入完整房间号，自动跟随房主线路</p></div>
 
         <label>房间号
-          <input id="join-invite" placeholder="输入 6 位房间号，如 AB12CD" spellcheck="false" required>
+          <input id="join-invite" placeholder="输入完整房间号，如 AB12CD" spellcheck="false" required>
         </label>
         <div class="join-actions">
           <button type="submit" class="btn gold-btn" id="btn-join">加入房间</button>
@@ -56,7 +56,10 @@
 
         <details class="network-config">
           <summary>高级网络设置（可选）</summary>
-          <label>自定义 P2P 节点
+          <label>跨网线路
+            <select class="room-transport"><option value="auto">自动跟随房主</option><option value="easytier">EasyTier（优先局域网）</option><option value="eos" disabled>Epic EOS（组件或配置未就绪）</option></select>
+          </label>
+          <label>自定义 EasyTier 节点
             <input id="join-p2p-peers" placeholder="tcp://节点:11010，多个用逗号分隔" spellcheck="false">
           </label>
         </details></div></details>
@@ -155,7 +158,10 @@
 
         <details class="network-config">
           <summary>高级网络设置（可选）</summary>
-          <label>自定义 P2P 节点
+          <label>跨网线路
+            <select class="room-transport"><option value="easytier">EasyTier（优先局域网）</option><option value="eos" disabled>Epic EOS（组件或配置未就绪）</option></select>
+          </label>
+          <label>自定义 EasyTier 节点
             <input id="create-p2p-peers" placeholder="tcp://节点:11010，多个用逗号分隔" spellcheck="false">
           </label>
         </details></div></details>
@@ -230,6 +236,7 @@
         </button>
         <button type="button" class="btn small ghost" id="btn-hand-ranks" aria-haspopup="dialog" aria-controls="hand-ranks-modal">牌力说明</button>
         <button type="button" class="btn small ghost" id="btn-toggle-sidebar" title="展开/收起行动记录">牌局面板</button>
+        <button type="button" class="btn small ghost" id="btn-fog-panel" aria-controls="fogbell-sidebar" aria-expanded="false" title="展开或收起剧本与操作" hidden>剧本与操作</button>
         <button type="button" class="btn small champagne" id="btn-return-seat" hidden>回到原座</button>
         <button type="button" class="btn small ghost" id="btn-fog-stand" hidden>离座</button>
         <button type="button" class="btn small ghost" id="btn-stand-up" aria-haspopup="dialog" hidden>离座</button>
@@ -246,7 +253,7 @@
               <span><kbd>左键</kbd> <span id="walk-primary">攻击</span></span>
               <span><kbd>Shift</kbd> 冲刺</span>
               <span><kbd>空格</kbd> 跳跃</span>
-              <span><kbd>E</kbd> 入座／电梯／桌边设置</span>
+              <span><kbd>E</kbd> 入座／电梯／桌边设置／拿放自由球</span>
               <span><kbd>F</kbd> <span id="walk-bat">取放物品</span></span>
             </div>
           </details>
@@ -350,6 +357,7 @@
       </div>
     </div>
 
+    <aside id="fogbell-sidebar" aria-label="血染钟楼 · 剧本与操作" hidden></aside>
     <!-- 右侧可折叠房间信息与行动记录面板 -->
     <aside id="sidebar" class="sidebar">
       <div class="panel" id="settlement-panel" hidden>
@@ -488,6 +496,10 @@
             <label>每人买入次数<input id="create-sng-entries" type="number" min="1" max="10" value="3" required></label>
             <label>每级分钟数<input id="create-sng-minutes" type="number" min="1" max="60" value="5" required></label>
           </div>
+          <label>中途入座<select id="create-sng-late-join">
+            <option value="allow">允许真人和 AI（下一手参赛）</option>
+            <option value="deny">禁止新增参赛者</option>
+          </select></label>
           <div class="row">
             <label>升盲方式<select id="create-sng-clock">
               <option value="time">按时间</option>
@@ -538,6 +550,17 @@
         <button class="btn ghost" type="submit" id="save-table">保存设置</button>
         <button class="btn champagne" type="submit" id="save-start">保存并开局</button>
       </footer>
+    </form>
+  </dialog>
+
+  <dialog id="remove-ai-confirm" class="club-panel modal-card leave-confirm-card" aria-labelledby="remove-ai-name" aria-describedby="remove-ai-detail">
+    <form method="dialog">
+      <h3 id="remove-ai-name"></h3>
+      <p id="remove-ai-detail"></p>
+      <div class="modal-actions">
+        <button class="btn ghost" value="cancel" autofocus>取消</button>
+        <button class="btn danger" value="remove">确认移除</button>
+      </div>
     </form>
   </dialog>
 

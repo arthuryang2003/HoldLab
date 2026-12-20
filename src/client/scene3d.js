@@ -1,4 +1,6 @@
 import {createPoolArt} from '../games/pool/client/art.js';
+import {createRemoteCue,idlePoolAI,poolAISeat} from '../games/pool/client/remoteCue.mjs';
+import {createRemotePaths} from '../games/pool/client/remotePaths.mjs';
 import { createMahjongTable } from '../games/mahjong/client/mahjongTable3d.js';
 import { fitClubMahjongCamera } from '../games/mahjong/client/clubCamera.js';
 import { createCueRig } from '../games/pool/client/shooter.js';
@@ -9,6 +11,7 @@ import { updateAvatarBlink } from './avatarBlink.mjs';
 import { loadAvatarModel, loadDealerModel } from './modelLoader.js';
 import { createRoomArt, createBaseballBat, liftFrameVisual, limitWalkCameraBoom } from './roomArt.js';
 import { FOG_SEAT_COUNT, bindFogSeatPointer, createFogbellSeats, paintFogBellFelt } from './fogbellScene.js';
+import { applyClubLighting, selectClubTheme } from './clubTheme.mjs';
 
 /**
  * HoldLab v0.6 — 3D Table, Animal Avatars, Anime Dealers & Animation Engine
@@ -2824,6 +2827,7 @@ function createSceneController() {
   let updateSkyline = null;
   let roomArt = null;
   let roomGroup = null;
+  let clubTheme = null, clubLighting = null;
   let clubFloor=1, clubFloorNumber=1, clubGame=null, clubWalk=null, liftControls={}, clubTable=null, clubAnimals=null, pokerTable=null;
   const seatedClubUids = new Set();
   const mahjongCameraTarget=new THREE.PerspectiveCamera();
@@ -2831,6 +2835,7 @@ function createSceneController() {
   let clubView=null, clubSeated=false, clubSelfSeat=-1, clubSelfUid=null, nearReturnSeat=null, renderedRevision=null;
   let fogActors=null,fogSelfSeat=-1,fogSeatPrompt=null,clearFogPointer=null;
   let poolAiming=false, cameraTransition=0, poolController=null, poolReturn=false, localNameLabel=null, ownNameRect=null, mahjongSeatPrompt=null;
+  let remoteCue=null,remotePaths=null,poolOpponent=null;
   let speakingUids=new Set();
   let tableRug = null;
   let classicRoom = null;
@@ -4105,6 +4110,63 @@ function createSceneController() {
     walkers.delete(uid);
   }
 
+  function removePoolOpponent(){
+    if(!poolOpponent)return;
+    const rec=poolOpponent;
+    poolOpponent=null;
+    rec.cueRig.close();
+    rec.root.removeFromParent();
+    disposeWalkLabel(rec.label);
+    rec.haloMat.dispose();
+  }
+
+  function syncPoolOpponent(view){
+    const seat=poolAISeat(view);
+    if(!seat){removePoolOpponent();return;}
+    const type=AVATAR_TYPES.includes(seat.avatar)?seat.avatar:'bear';
+    if(!poolOpponent||poolOpponent.uid!==seat.uid||poolOpponent.type!==type){
+      removePoolOpponent();
+      const rec=createWalkAvatar(type,characterAssets,false);
+      rec.uid=seat.uid;
+      rec.stand=idlePoolAI(activeWalker?.root.position);
+      rec.root.position.set(rec.stand.x,0,rec.stand.z);
+      rec.root.rotation.y=rec.stand.yaw;
+      rec.bodyPivot.position.y=.51;
+      rec.arms.forEach((arm,i)=>{arm.rotation.z=i?.25:-.25;});
+      scene.add(rec.root);
+      rec.cueRig=createCueRig(rec,scene);
+      poolOpponent=rec;
+    }
+    setWalkLabel(poolOpponent.label,seat.name??'AI','#e6c88e');
+  }
+
+  function animatePoolOpponent(dt,time,now,obscuresSelf,ownPose){
+    const rec=poolOpponent;
+    if(!rec)return;
+    const pose=remoteCue.poseAI(now);
+    if(pose){
+      rec.stand=pose.stand;
+      rec.root.position.set(pose.stand.x,0,pose.stand.z);
+      rec.root.rotation.y=pose.stand.yaw;
+    }
+    rec.bodyPivot.position.y=.51+Math.sin(time*2.1)*.009;
+    updateAvatarBlink(rec,time);
+    const ownRig=ownPose?.rig;
+    const position=rec.root.position;
+    let blocksShot=false;
+    if(ownRig){
+      const dx=ownRig.x-camera.position.x,dz=ownRig.z-camera.position.z;
+      const x=position.x-camera.position.x,z=position.z-camera.position.z;
+      const length=dx*dx+dz*dz;
+      const t=length>.01?(dx*x+dz*z)/length:0;
+      blocksShot=t>0&&t<1.05&&position.y+2.6>THREE.MathUtils.lerp(camera.position.y,ownRig.centerY,t)&&Math.hypot(x-dx*t,z-dz*t)<1.05;
+    }
+    rec.root.visible=!classicView&&!blocksShot&&!obscuresSelf(position,1.05,2.6);
+    rec.label.sprite.visible=rec.root.visible&&Boolean(rec.label.text)&&!pose;
+    rec.cueRig.frame(pose,dt,now);
+    rec.shooting=!!pose?.stroke;
+  }
+
   function updateWalk(frame, selfUid) {
     if (!initialized) return;
     const now = performance.now();
@@ -4359,6 +4421,14 @@ function createSceneController() {
       camera.updateMatrixWorld();
     }
     const poolPose=clubGame==='pool'&&poolController?.frame({scene,camera,table:clubTable,actor:activeWalker,dt,now,walk:clubWalk});
+    if(remoteCue&&clubView?.balls){
+      // Walkers have no local input controller but see the same rolling and sinking balls.
+      if(!poolController){
+        const age=clubView.moving&&!clubView.paused?THREE.MathUtils.clamp((now-remoteCue.ageStamp)/1000,0,.035):0;
+        clubTable.update(clubView,true,dt,age);
+      }
+      remotePaths.update(clubView,remoteCue.aim(now),now);
+    }
     poolAiming=Boolean(poolPose?.aim||poolPose?.stroke);
     if(poolPose)camera.updateMatrixWorld();
     if(clubSeated&&clubTable?.setCenterViewport?.(camera,container.clientWidth,container.clientHeight))refreshMahjongActors();
@@ -4386,8 +4456,12 @@ function createSceneController() {
       if (!rec.isSelf) rec.root.visible = !classicView && !seatedClubUids.has(uid) && !obscuresSelf(rec.root.position, 0.8, 2.5);
       if (rec.wind && !rec.root.visible) rec.wind.mesh.visible = false;
       rec.label.sprite.visible = !rec.isSelf && rec.root.visible && Boolean(rec.label.text);
-      rec.cueRig?.frame(rec.isSelf ? poolPose||null : null,dt,now,rec.cueMotion);
+      if(rec.cueRig){
+        const pose=rec.isSelf?poolPose:remoteCue?.pose(uid,rec.walkPose,now);
+        rec.cueRig.frame(pose||null,dt,now,rec.cueMotion);
+      }
     }
+    animatePoolOpponent(dt,time,now,obscuresSelf,poolPose);
     clubAnimals?.animateHits(seatHitEnds,now);
     if (fogActors) for (const actor of fogActors.records.values()) updateAvatarBlink(actor, now / 1000);
     for (const actor of clubAnimals?.visibleActors() ?? []) {
@@ -4537,6 +4611,8 @@ function createSceneController() {
       const rect=windowRect(rec.isSelf?(!clubSeated&&walkingView?ownNameRect:null):visibleSpriteRect(rec.label.sprite));
       if(rect&&rec.label.text)nameplates.push({seat:null,text:rec.label.text,rect});
     }
+    const aiRect=windowRect(visibleSpriteRect(poolOpponent?.label.sprite));
+    if(aiRect&&poolOpponent.label.text)nameplates.push({seat:null,text:poolOpponent.label.text,rect:aiRect});
     const opponentSeats=(clubAnimals?.visibleIndices()??[]).filter(i=>i!==clubSelfSeat);
     if(clubSelfSeat>=0)opponentSeats.sort((a,b)=>(a-clubSelfSeat+4)%4-(b-clubSelfSeat+4)%4);
     const tableState=clubGame==='riichi'||clubGame==='shanghai'?clubTable?.presentation?.()??null:null;
@@ -4546,11 +4622,24 @@ function createSceneController() {
     return {sceneUuid:scene.uuid,roomUuid:roomGroup.uuid,pokerVisible:pokerVisuals().some(item=>item?.isLight!==true&&item?.visible&&item.parent),tableUuid:(clubTable?.root??(clubGame==='poker'?pokerTable:null))?.uuid??null,
       cameraUuid:camera.uuid,selfActorUuid:actor?.root.uuid??null,selfVisible:actor?.root.visible===true,
       selfHasCue:Boolean(actor?.cueRig),selfName:selfNickname(),
+      remotePool:remoteCue?{
+        aiming:clubTable.root.getObjectByName('Pool remote aiming guide')?.visible===true,
+        trail:clubTable.root.getObjectByName('Pool remote shot trail')?.geometry.drawRange.count??0,
+        players:[...walkers.values(),poolOpponent].filter(rec=>rec&&!rec.isSelf&&rec.cueRig?.presentation()?.aimed).map(rec=>{
+          const pose=rec.cueRig.presentation();
+          return {uid:rec.walkPose?.clientUid??rec.uid,tip:pose.tip.toArray(),arms:rec.arms.every(arm=>arm.visible),visible:pose.visible,
+            tableGap:pose.tableGap,eyes:pose.eyes?.toArray(),gaze:pose.gaze?.toArray(),gazeTarget:pose.gazeTarget?.toArray(),headRoll:pose.headRoll};
+        }),
+        ai:poolOpponent?{uid:poolOpponent.uid,name:poolOpponent.label.text,avatar:poolOpponent.type,uuid:poolOpponent.root.uuid,
+          visible:poolOpponent.root.visible,position:poolOpponent.root.position.toArray(),stroke:poolOpponent.shooting===true}:null,
+        cueX:clubTable.ballPosition(0).x
+      }:null,
       storyteller:clubGame==='fogbell'&&dealerObj?.root.visible&&!dealerObj?.shoe.visible,
       fogSeats:fogActors?[...fogActors.records.keys()]:null,
       selfNameRect:windowRect(ownNameRect),selfNameOpacity:ownNameRect?localNameLabel?.material.opacity??0:0,
       nameplates,opponentSeats,nearSeat:nearbyChair,nearReturnSeat,liftKeyRects,liftHintRect,
-      game:clubGame,floor:clubFloor,seated:clubGame==='fogbell'?fogSelfSeat>=0:clubSeated,renderedRevision,tableRect,tableState,...tableState};
+      game:clubGame,floor:clubFloor,roomTheme:clubTheme?.id,rugVisible:tableRug?.visible===true,
+      seated:clubGame==='fogbell'?fogSelfSeat>=0:clubSeated,renderedRevision,tableRect,tableState,...tableState};
   }
 
   // Prefer the closer readable name when two people line up in screen space.
@@ -4575,6 +4664,7 @@ function createSceneController() {
       candidates.push({ sprite, depth, x, y, hw, hh });
     };
     for (const rec of walkers.values()) add(rec.label.sprite);
+    if(poolOpponent)add(poolOpponent.label.sprite);
     for (const rec of seatRecords.values()) add(rec.nameLabel.sprite);
     for (const actor of clubAnimals?.visibleActors() ?? []) add(actor.label.sprite);
     candidates.sort((a, b) => a.depth - b.depth);
@@ -5032,6 +5122,7 @@ function createSceneController() {
     const windowFill = new THREE.DirectionalLight(0xb3c8ff, 0.63);
     windowFill.position.set(0, 3.4, -8);
     scene.add(windowFill);
+    clubLighting = { hemisphere: hemi, key: keyLight, windowFill };
 
     // Procedural shared textures & geometries
     feltTex = paintedTexture(1024, Math.round(1024 * TABLE_RZ / TABLE_RX), paintFelt);
@@ -5072,6 +5163,8 @@ function createSceneController() {
     // The rug shares the oval table's orientation as the room turns around it.
     tableRug = roomGroup.getObjectByName('Woven table rug');
     scene.attach(tableRug);
+    tableRug.visible = false;
+    setRoomTheme('poker');
     updateSkyline = createSkyline(skylineGroup, renderer.capabilities.getMaxAnisotropy(), createPenthouseGlow());
     turnArc = createTurnArc();
     turnLight = new THREE.PointLight(0xffb845, 0, 2.4, 2);
@@ -5165,9 +5258,17 @@ function createSceneController() {
 
   function pokerVisuals(){
     return [pokerTable,seatsGroup,cardsGroup,boardGroup,betsGroup,stacksGroup,potGroup,deckGroup,fxGroup,
-      tableRug,turnArc,turnLight,dealerButtonMesh,potLabel?.sprite,dealerObj?.root];
+      turnArc,turnLight,dealerButtonMesh,potLabel?.sprite,dealerObj?.root];
   }
   function setPokerVisibility(visible){for(const item of pokerVisuals())if(item)item.visible=visible;}
+
+  function setRoomTheme(game, publicPhase) {
+    const next = selectClubTheme(game, publicPhase);
+    if (clubTheme === next) return;
+    clubTheme = next;
+    roomArt.setTheme(next);
+    applyClubLighting(next, clubLighting);
+  }
 
   function setClubFloor(floor=1, view=null, game=null, number, {seated=false}={}) {
     if(!initialized||!roomGroup)return;
@@ -5186,6 +5287,7 @@ function createSceneController() {
     clubFloor=floor;clubGame=game;
     const sameTableView=view&&(!view.game||view.game===game)&&(view.floorId==null||view.floorId===floor);
     if(sameTableView)clubView=view;
+    setRoomTheme(game, game === 'fogbell' ? clubView?.phase : undefined);
     clubSeated=Boolean(mahjong&&seated&&Number.isInteger(clubView?.selfSeat)&&clubView.selfSeat>=0&&clubView.selfSeat<4);
     clubSelfSeat=clubSeated?clubView.selfSeat:-1;
     if(wasSeated!==clubSeated||previousSeat!==clubSelfSeat){
@@ -5198,12 +5300,22 @@ function createSceneController() {
       classicView=false;walkingView=true;roomGroup.visible=true;
       roomGroup.rotation.y=0;skylineGroup.rotation.y=0;if(classicRoom)classicRoom.visible=false;
     }
+    tableRug.visible = game != null && !classicView && Boolean(clubTheme.rug);
     if(!upstairs)return;
     classicView=false;walkingView=!clubSeated;roomGroup.visible=true;
     roomGroup.rotation.y=0;skylineGroup.rotation.y=0;if(classicRoom)classicRoom.visible=false;
     if(game==='pool'){
-      if(!clubTable){clubTable=createPoolArt();scene.add(clubTable.root);}
-      if(sameTableView&&!poolController)clubTable.update(view);
+      if(!clubTable){
+        clubTable=createPoolArt();scene.add(clubTable.root);
+        remoteCue=createRemoteCue();remotePaths=createRemotePaths(clubTable.root);
+      }
+      if(sameTableView&&view.balls){
+        const now=performance.now();
+        remoteCue.receive(view,now);
+        syncPoolOpponent(view);
+        // Preserve intermediate server samples even if a render frame is slow.
+        remotePaths.update(view,remoteCue.aim(now),now);
+      }
     }else if(game==='fogbell'){
       refreshFogbellScene(seated);
     }else if(mahjong){
@@ -5273,7 +5385,7 @@ function createSceneController() {
       }
     }
     roomGroup.rotation.y=skylineGroup.rotation.y=clubTable.roomYaw;
-    fogSelfSeat=local;walkingView=local<0;tableRug.visible=true;
+    fogSelfSeat=local;walkingView=local<0;
     seatedClubUids.clear();
     for(const uid of fogActors.update(clubView?.seats))seatedClubUids.add(uid);
   }
@@ -5318,6 +5430,8 @@ function createSceneController() {
   }
   function closeClubTable(){
     poolAiming=false;
+    removePoolOpponent();
+    remotePaths?.close();remotePaths=remoteCue=null;
     clubTable?.close();clubTable=null;clubAnimals?.close();clubAnimals=null;
     poolController=null;seatedClubUids.clear();
     if(mahjongSeatPrompt)mahjongSeatPrompt.sprite.visible=false;
@@ -5905,6 +6019,7 @@ function createSceneController() {
     dealerAngle = DEALER_ANGLE;
     classicView = false;
     roomArt = roomGroup = tableRug = classicRoom = skylineGroup = dealerFill = deckGroup = null;
+    clubTheme = clubLighting = null;
     seatChairs.clear();
     seatRecords.clear();
     seatAngles.clear();

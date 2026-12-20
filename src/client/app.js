@@ -351,7 +351,7 @@
   const P2P_PEERS_KEY = 'holdlab_p2p_peers';
   const LAN_SEARCHING = '正在搜索局域网房间…';
   const LAN_JOINING = '已发现局域网房间，正在进入…';
-  const P2P_JOINING = '直连通道已就绪，正在进入房间…';
+  const P2P_JOINING = '跨网通道已就绪，正在进入房间…';
   const CLIENT_UID_KEY = 'holdlab_client_uid';
   const clientUid = loadClientUid();
   const WALK_KEYS = new Set([
@@ -1231,7 +1231,20 @@
     return state.ws?.readyState === WebSocket.OPEN;
   }
 
+  const pingSamples = [];
   function renderPing(rtt, visible = true) {
+    if (rtt === null) {
+      pingSamples.length = 0;
+      el.connPing.title = '';
+    } else {
+      pingSamples.push(rtt);
+      if (pingSamples.length > 10) pingSamples.shift();
+      const average = Math.round(pingSamples.reduce((a,b)=>a+b,0) / pingSamples.length);
+      const variation = pingSamples.slice(1).reduce((sum,v,i)=>sum+Math.abs(v-pingSamples[i]),0);
+      const jitter = pingSamples.length > 1 ? Math.round(variation/(pingSamples.length-1))+' ms' : '采样中';
+      const route = state.isHost ? '房主本机（不代表好友延迟）' : state.conn?.transportMode === 'eos' ? 'Epic EOS' : state.conn?.transportMode === 'p2p' ? 'EasyTier' : '局域网或指定地址';
+      el.connPing.title = `${route} · 最近 ${pingSamples.length} 次平均 ${average} ms · 相邻往返波动 ${jitter}`;
+    }
     const label = rtt === null ? '--' : `${rtt}ms`;
     el.connPing.hidden = !visible;
     el.connPingValue.textContent = label;
@@ -1280,10 +1293,15 @@
   let mahjongView = null;
   let mahjongUi = null;
   let renderFloorEpoch = 0;
+  let voiceCodecsSocket = null;
   const voice = window.HoldLabVoice({
+    canTransmit: () => isWsOpen() && state.ws.bufferedAmount < 4096,
+    onCodecFailure() {
+      if (state.ws === voiceCodecsSocket) sendWs({type:protocol.CLIENT_MSG.VOICE_PRESENCE,opus:false});
+    },
     onMicChange(enabled){if(socialFloor)sendWs({type:protocol.CLIENT_MSG.VOICE_PRESENCE,enabled});},
-    transmit(audio, crossFloor) {
-      if (state.ws?.bufferedAmount < 16_384) sendWs({ type: protocol.CLIENT_MSG.VOICE_FRAME, audio, crossFloor });
+    transmit(audio, crossFloor, codec) {
+      if (state.ws?.bufferedAmount < 4096) sendWs({ type: protocol.CLIENT_MSG.VOICE_FRAME, audio, crossFloor, ...(codec ? {codec} : {}) });
     },
     changeScope(crossFloor) { sendWs({ type: protocol.CLIENT_MSG.SET_VOICE_SCOPE, crossFloor }); },
     identify: uid => clubSnapshot?.members.find(m=>m.uid===uid)?.nickname,
@@ -1320,6 +1338,13 @@
   let clubSeated = false, clubSnapshot = null, worldPanelState = null, liftTravelling = false;
   voice.bindHud($('speaking-hud'));
   const worldPanel = $('world-panel');
+  function floorSummary(floor, showPeople = true) {
+    const people = showPeople ? `${floor.people} 人在场` : '';
+    if (!floor.capacity) return people || '待设置';
+    const seats = `${floor.occupied}/${floor.capacity} ${floor.game === 'pool' ? '持杆' : '入座'}`;
+    const status = floor.paused ? '已暂停' : floor.phase === 'waiting' ? '等待中' : ['finished','ended','hand_over'].includes(floor.phase) ? '结算' : '进行中';
+    return [people, seats, status].filter(Boolean).join(' · ');
+  }
   function floorNumber(id){return clubSnapshot?.floors?.find(f=>f.id===id)?.number??id;}
   function isFlatClubTable(){return clubSnapshot?.flatTable===true&&isMahjongGame(socialGame);}
   function isFloorPoker(){return socialFloor!=null&&socialGame==='poker'&&(clubSnapshot?.basePoker===false||socialFloor>1);}
@@ -1347,6 +1372,14 @@
       roundId:version.roundId,revision:version.revision});
   }
   const fogStand=$('btn-fog-stand');
+  const fogPanelToggle=$('btn-fog-panel'),fogSidebar=$('fogbell-sidebar');
+  function setFogPanel(open){
+    if(open===!fogSidebar.hidden)return;
+    fogSidebar.hidden=!open;
+    el.tableScreen.classList.toggle('fog-panel-open',open);
+    if(open){stopWalkingInput();releaseWalkPointerLock();}
+    resize3D();
+  }
   function syncFogStand(){
     fogStand.hidden=socialGame!=='fogbell'||!clubSeated||!socialFloor;
     const blocked=!['waiting','finished'].includes(fogView?.phase);
@@ -1396,6 +1429,8 @@
     if (poolUi) {state.scene3d?.setPoolController(null);poolUi.close();poolUi=null;}
     mahjongUi?.close();mahjongUi=null;
     if(fogUi){fogUi.destroy();fogUi=null;}
+    setFogPanel(false);
+    fogPanelToggle.hidden=!playFog;
     fogView=null;
     if ($('mj-end-confirm').open) $('mj-end-confirm').close('cancel');
     // Picking up a cue changes only the tools in the walker's hands.
@@ -1451,6 +1486,7 @@
       const configure=(changes,version)=>retained()&&fogConfig(changes,version);
       const action=payload=>retained()&&clubSeated&&sendWs({...payload,type:protocol.CLIENT_MSG.FOG_ACTION,floorId:floor});
       fogUi=window.HoldLabFogbell.mount({root:fogRoot,send:action,notify:showToast,
+        panelToggle:fogPanelToggle,panelHost:fogSidebar,onPanelChange:setFogPanel,
         onReference:(changes,version)=>configure(changes,version),
         onConfigure:(script,version)=>configure({config:{script}},version),onStart:version=>configure({start:true},version),
         onStand:version=>action({...version,kind:'stand'}),onPause:(paused,version)=>configure({paused},version),
@@ -1521,26 +1557,32 @@
   function worldButton(text, onclick) {
     const b=document.createElement('button'); b.type='button'; b.className='btn small champagne'; b.textContent=text; b.onclick=onclick; return b;
   }
-  function poolTerminalControls(body,mode,view,send){
+  function poolTerminalControls(body,mode,difficulty,view,send){
     const hint=document.createElement('p');hint.setAttribute('role','status');
     const buttons=document.createElement('div');buttons.className='floor-desk-actions';
     let saving=null;
+    const selection=()=>mode.value==='ai'?{mode:'ai',difficulty:difficulty.value}:{mode:mode.value};
+    const same=(a,b)=>a?.mode===b.mode&&(b.mode!=='ai'||a.difficulty===b.difficulty);
     function configure(start){
       const {roundId,revision}=mahjongView;
-      const payload={type:protocol.CLIENT_MSG.MAHJONG_CONFIG,config:{mode:mode.value},roundId,revision,
+      const payload={type:protocol.CLIENT_MSG.MAHJONG_CONFIG,config:selection(),roundId,revision,
         ...(start?{start:true}:{}),...(playingPoolWithCue()?{heldPool:true,confirmRestart:false}:{})};
       if(!sendWs(payload))return;
       if(start){worldPanel.close();return;}
-      saving=mode.value;hint.textContent='正在保存…';
+      saving=selection();hint.textContent='正在保存…';
     }
     const save=worldButton('保存设置',()=>configure(false));
     save.className='btn small ghost';
     function refresh(){
       const current=mahjongView, playing=current.phase==='playing';
-      const paired=current.seats.filter(s=>s.uid).length>1;
-      mode.querySelector('[value="solo"]').disabled=paired;
-      mode.disabled=current.phase!=='waiting'||paired||!current.canManage;
-      save.disabled=mode.disabled||mode.value===current.config.mode;
+      const humans=current.seats.filter(s=>s.uid&&!s.isAI).length;
+      const paired=humans>1;
+      if(paired&&mode.value!=='duel'){mode.value='duel';mode.onchange();}
+      mode.disabled=playing||paired||!current.canManage;
+      difficulty.parentElement.hidden=mode.value!=='ai';
+      difficulty.disabled=mode.disabled||mode.value!=='ai';
+      const changed=!same(selection(),current.config);
+      save.disabled=mode.disabled||!changed;
       buttons.replaceChildren();
       if(playing){
         const pause=worldButton(current.paused?'继续比赛':'暂停比赛',()=>send({paused:!current.paused}));
@@ -1548,10 +1590,9 @@
         const end=worldButton('结束比赛',()=>openMahjongConfirm('end'));end.classList.add('danger');
         buttons.append(pause,end);hint.textContent=current.waitReason||'结束比赛后可以切换模式，球杆留在手中。';
       }else{
-        const changed=mode.value!==current.config.mode;
         const local=state.conn?.clubPractice||state.conn?.practiceMahjong||current.localDuel;
-        const required=mode.value==='solo'||local?1:2;
-        const ready=current.seats.filter(s=>s.uid).length===required&&!current.waitReason&&current.canManage;
+        const required=mode.value!=='duel'||local?1:2;
+        const ready=humans===required&&!current.waitReason&&current.canManage;
         const start=worldButton(changed?'保存并开始比赛':current.phase==='finished'?'再来一局':'开始比赛',()=>{
           if(changed)return configure(true);
           if(sendWs({type:protocol.CLIENT_MSG.POOL_ACTION,action:'start',roundId:current.roundId,revision:current.revision}))worldPanel.close();
@@ -1565,15 +1606,18 @@
     let revision=view.revision, ready=view.canStart;
     worldPanelState.updatePool=next=>{
       if(!next.canManage){worldPanel.close();return;}
-      if(revision!==next.revision||ready!==next.canStart||saving===next.config.mode){
+      if(revision!==next.revision||ready!==next.canStart||same(saving,next.config)){
         revision=next.revision;ready=next.canStart;
-        const confirmed=saving===next.config.mode;
-        if(confirmed||next.phase!=='waiting')mode.value=next.config.mode;
+        const confirmed=same(saving,next.config);
+        if(confirmed||next.phase!=='waiting'){
+          mode.value=next.config.mode;difficulty.value=next.config.difficulty||'normal';mode.onchange();
+        }
         refresh();
         if(confirmed){saving=null;hint.textContent='模式已保存。'+hint.textContent;}
       }
     };
-    mode.addEventListener('change',refresh);refresh();body.append(hint,buttons);
+    mode.addEventListener('change',refresh);difficulty.addEventListener('change',refresh);
+    refresh();body.append(hint,buttons);
   }
   function renderWorldPanel() {
     if(!worldPanelState)return;
@@ -1602,17 +1646,18 @@
         for(const [k,name] of Object.entries(options))input.add(new Option(name,k));
         input.value=String(value);input.disabled=playing;row.append(label,input);fields.append(row);return input;
       };
-      const mode=pool?select('模式',{solo:'单人清台',duel:local||state.conn?.clubPractice?'双人同机':'双人联机'},view.config.mode)
+      const mode=pool?select('模式',{solo:'单人清台',ai:'AI 对战',duel:local||state.conn?.clubPractice?'双人同机':'双人联机'},view.config.mode)
         :select('打法',{qiao:'敲麻',qing:'清混碰'},view.config.variant);
+      const difficulty=pool&&select('AI 难度',{easy:'简单',normal:'普通',hard:'困难'},view.config.difficulty||'normal');
       const clock=!pool&&select('思考时间',Object.fromEntries(Object.entries(protocol.RIICHI_CLOCKS).map(([id,v])=>[id,v.label])),view.config.clock);
       const ai=!pool&&!local&&select('电脑补位',{0:'不补位',1:'最多 1 名',2:'最多 2 名',3:'最多 3 名'},view.config.ai);
       const info=document.createElement('p');info.className='club-rule-note';
       mode.onchange=()=>{
-        info.textContent=pool?(mode.value==='duel'?'双人黑八 · 合法打进第一颗彩球分组，打进本组续杆，打完本组再进黑八。母球落袋、空杆或先碰错球换人，违规打进黑八判负。':'单人清台 · 先打完所有彩球再进黑八。母球落袋或提前打进黑八时自动复位。')
+        info.textContent=pool?(mode.value!=='solo'?(mode.value==='ai'?'AI 对战 · 你先开球。':'双人黑八 · ')+'首次合法进球后分为全色球和双色球。打完本组再进黑八，犯规送对手自由球，违规进黑八判负。':'单人清台 · 先打完所有彩球再进黑八。母球落袋或提前打进黑八时自动复位。')
           :(mode.value==='qiao'?'敲麻 · 春夏秋冬、梅兰竹菊亮出并从牌尾补牌，中发白是字牌。通常先敲再胡，敲后锁手，点炮胡至少一花，底花 1，20 分一勒。':'清混碰 · 八张花牌亮出后从牌尾补。不用敲，以清一色、混一色、碰碰胡等大牌为目标。底花 2，10 分一勒。');
       };
       mode.onchange();body.replaceChildren(fields,info);
-      if(pool){poolTerminalControls(body,mode,view,send);return;}
+      if(pool){poolTerminalControls(body,mode,difficulty,view,send);return;}
       if(!playing)body.append(worldButton('保存设置',()=>send({config:pool?{mode:mode.value}:{variant:mode.value,clock:clock.value,ai:local?3:Number(ai.value)}})));
       else{
         if(!clubSeated)body.append(worldButton(view.paused?'继续本局':'暂停本局',()=>send({paused:!view.paused})));
@@ -1712,7 +1757,7 @@
     const nearbyCabin=state.walkFrame?.lifts?.[state.walkFrame?.nearLift];
     const hint=call!=null&&nearbyCabin?.here===false&&nearbyCabin.carFloorNumber!=null?
       '电梯当前在 '+nearbyCabin.carFloorNumber+'F · 按 E 呼叫':
-      state.walkFrame?.atLiftCall&&['moving','closing'].includes(nearbyCabin?.phase)?'电梯运行中，请稍候。':call!=null?'E  ·  呼叫电梯':called?'已呼叫电梯':liftFocus==='add'?'E  ·  新建楼层':dest?`E  ·  前往 ${dest.number??dest.id}F · ${dest.label}`:'';
+      state.walkFrame?.atLiftCall&&['moving','closing'].includes(nearbyCabin?.phase)?'电梯运行中，请稍候。':call!=null?'E  ·  呼叫电梯':called?'已呼叫电梯':liftFocus==='add'?'E  ·  新建楼层':dest?`E  ·  前往 ${dest.number??dest.id}F · ${dest.label} · ${floorSummary(dest, false)}`:'';
     liftHint.classList.toggle('inside-lift',lift!=null);
     liftHint.hidden=!canControlWalker()||!hint;
     if(hint&&liftHint.textContent!==hint)liftHint.textContent=hint;
@@ -1836,12 +1881,14 @@
     const roomCode = state.roomInfo?.roomCode || state.welcome?.roomCode || state.conn?.roomCode || state.view?.roomCode;
     if (!roomCode) return '—';
     if (state.roomInfo?.shareCode) return state.roomInfo.shareCode;
+    if (state.roomInfo?.p2p?.mode === 'eos' || state.conn?.transportMode === 'eos') return roomCode;
+    // The port suffix distinguishes EasyTier/LAN even at the default port.
     let port = state.roomInfo?.port ?? state.conn?.p2p?.targetPort;
     if (port == null && URL.canParse(state.conn?.wsUrl)) {
       const url = new URL(state.conn.wsUrl);
       port = Number(url.port || (url.protocol === 'wss:' ? 443 : 80));
     }
-    return protocol.formatRoomShareCode(roomCode, port);
+    return protocol.formatRoomShareCode(roomCode, port, 'easytier');
   }
 
   let roomFloorSelection=null, renderedFloors='';
@@ -1883,7 +1930,7 @@
     $('room-floors').hidden=!visible;
     const floors=visible?clubSnapshot.floors:[];
     const active=isWsOpen()&&!liftTravelling;
-    const signature=JSON.stringify([active,floors.map(f=>[f.id,f.instance,f.number,f.label,f.people,f.deleteBlocked])]);
+    const signature=JSON.stringify([active,floors.map(f=>[f.id,f.instance,f.number,f.label,f.people,f.occupied,f.capacity,f.phase,f.paused,f.deleteBlocked])]);
     if(signature===renderedFloors)return;
     renderedFloors=signature;
     const focusedId=document.activeElement?.dataset.floorDelete;
@@ -1893,7 +1940,7 @@
     }
     $('room-floor-list').replaceChildren(...floors.map(f=>{
       const li=document.createElement('li'), name=document.createElement('span');
-      name.textContent=`${f.number??f.id}F · ${f.label} · ${f.people} 人`;
+      name.textContent=`${f.number??f.id}F · ${f.label} · ${floorSummary(f)}`;
       li.append(name);
       if(f.deleteBlocked){const hint=document.createElement('small');hint.textContent=f.deleteBlocked;li.append(hint);}
       else {
@@ -1932,7 +1979,7 @@
     } else if (!state.welcome) {
       text = '连接中';
     } else if (state.conn?.p2p && state.conn.transportMode !== 'lan') {
-      text = '跨网直连';
+      text = state.conn.transportMode === 'eos' ? 'Epic EOS' : 'EasyTier 跨网';
     } else if (state.isHost && state.roomInfo?.enableP2p === false) {
       text = '仅局域网（同网输房间号加入）';
     } else if (state.isHost && hostP2p) {
@@ -1942,7 +1989,7 @@
         text = '跨网直连异常';
         error = status.error || '';
       } else if (status.state === 'ready') {
-        text = '跨网直连已就绪';
+        text = status.mode === 'eos' ? 'Epic EOS 已就绪' : '跨网直连已就绪';
       } else {
         text = '跨网直连（组网中…）';
       }
@@ -2018,8 +2065,42 @@
   }
 
   function canManageSeats(view) {
-    return (isFloorPoker()?view?.canManageTable:amRoomHost(view)) && !state.hostHandoff && betweenHands(view) && isWsOpen() &&
-      (!view?.sng || view.sng.phase === 'waiting');
+    return betweenHands(view) && (!view?.sng || view.sng.phase === 'waiting') && canAddAi(view);
+  }
+
+  function canRemoveAi(view, seat) {
+    if (!seat?.isAI || seat.pendingRemoval || !isWsOpen() || state.hostHandoff) return false;
+    return view.canRemoveAI ?? canManageSeats(view);
+  }
+
+  function requestAiRemoval(view, seat) {
+    if (!canRemoveAi(view, seat)) return;
+    const { seatIndex, aiId } = seat;
+    const payload = { type: protocol.CLIENT_MSG.REMOVE_AI, seatIndex, aiId };
+    if (view.sng?.phase !== 'running') return sendWs(payload);
+    const modal = $('remove-ai-confirm');
+    if (modal.open) return;
+    const socket = state.ws, floor = socialFloor, hand = view.handId;
+    $('remove-ai-name').textContent = `移除 ${seatIndex + 1} 号位的 ${seat.nickname}？`;
+    $('remove-ai-detail').textContent = (betweenHands(view) ? '该 AI 将立即退赛。' : '该 AI 将在本手结算后退赛，本手照常进行。') +
+      '若只剩一名参赛者，本场比赛将结束。';
+    modal.returnValue = 'cancel';
+    modal.addEventListener('close', () => {
+      if (modal.returnValue !== 'remove') return;
+      const current = state.view, target = current?.seats?.[seatIndex];
+      if (socket !== state.ws || floor !== socialFloor || current?.sng?.phase !== 'running' || current.handId !== hand ||
+          !aiId || target?.aiId !== aiId || !canRemoveAi(current, target)) {
+        showToast('牌局或座位已变化，请重新选择。');
+        return;
+      }
+      if (!sendWs(payload)) showToast('移除请求未发送，请检查连接。');
+    }, { once: true });
+    modal.showModal();
+  }
+
+  function canAddAi(view) {
+    return (isFloorPoker()?view?.canManageTable:amRoomHost(view)) && !state.hostHandoff && isWsOpen() &&
+      (view?.canAddAI ?? (!view?.sng || view.sng.phase === 'waiting'));
   }
 
   // ------------------------------------------------------------------ rendering
@@ -2040,6 +2121,7 @@
 
   function seatStatusTagInfo(seat, view) {
     if (!seat) return null;
+    if (seat.waitingForNextHand) return { text: seat.pendingRemoval ? '待移除' : '下手参赛', kind: 'check' };
     const action = logic.describeSeatAction(seat);
     const raw = String(seat.lastAction || '').trim();
     const isBetting = view?.phase && view.phase !== protocol.PHASES.WAITING && view.phase !== protocol.PHASES.HAND_OVER;
@@ -2190,7 +2272,7 @@
       if (tagDef) {
         tagBtn.title = tagDef.label + ' · 编辑玩家标签';
         portrait.appendChild(tagBtn);
-      } else if (!statusBadge && !canManageSeats(view)) nameLine.appendChild(tagBtn);
+      } else if (!statusBadge && !canManageSeats(view) && !canRemoveAi(view, seat)) nameLine.appendChild(tagBtn);
       else {
         tagBtn.textContent = '+';
         tagBtn.setAttribute('aria-label', '添加玩家标签');
@@ -2198,14 +2280,14 @@
         portrait.appendChild(tagBtn);
       }
 
-      if (seat.isAI && canManageSeats(view)) {
+      if (canRemoveAi(view, seat)) {
         const remove = createEl('button', 'seat-remove-ai', '×');
         remove.type = 'button';
         remove.title = `移除 ${seat.nickname}`;
         remove.setAttribute('aria-label', remove.title);
         remove.addEventListener('click', (event) => {
           event.stopPropagation();
-          sendWs({ type: protocol.CLIENT_MSG.REMOVE_AI, seatIndex: seat.seatIndex });
+          requestAiRemoval(view, seat);
         });
         nameLine.appendChild(remove);
       }
@@ -3956,7 +4038,7 @@
     $('btn-sng-withdraw').disabled = unavailable || !!view?.paused || state.pending;
     renderWalkHud();
     if (state.addAiSeatIndex !== null &&
-        (!canManageSeats(view) || view.seats[state.addAiSeatIndex] !== null)) closeAddAiModal();
+        (!canAddAi(view) || view.seats[state.addAiSeatIndex] !== null)) closeAddAiModal();
 
     state.seatCountdown = null;
     const leadingEquity = Math.max(...Object.values(view?.allInEquities || {})
@@ -4109,7 +4191,7 @@
   }
 
   function canControlWalker() {
-    return !liftTravelling && !mahjongDialog.open && !worldPanel.open && isWalking() && walkYaw !== null && isWsOpen() && !state.hostHandoff && !document.hidden &&
+    return fogSidebar.hidden && !liftTravelling && !mahjongDialog.open && !worldPanel.open && isWalking() && walkYaw !== null && isWsOpen() && !state.hostHandoff && !document.hidden &&
       !$('room-settings').open && !$('table-options').open && !gameSettings?.open && !el.tableScreen.inert && !el.updateModal.open && !el.aiSettingsModal.open &&
       !el.handRanksModal.open && !el.standUpModal.open &&
       el.addAiModal.hidden && el.tagModal.hidden && el.leaveConfirmModal.hidden;
@@ -4145,7 +4227,7 @@
     const focused=document.hasFocus()&&!document.hidden;
     // Walk frames can temporarily lack movement data. Keep an existing lock unless
     // the user opens UI, leaves walking, or the window actually loses focus.
-    if(locked&&focused&&isWalking()&&!walkLockNeedsClick&&!el.tableScreen.inert&&
+    if(locked&&focused&&isWalking()&&fogSidebar.hidden&&!walkLockNeedsClick&&!el.tableScreen.inert&&
       el.leaveConfirmModal.hidden&&el.addAiModal.hidden&&el.tagModal.hidden&&!document.querySelector('dialog[open]')){
       el.walkLockHint.hidden=true;return;
     }
@@ -4320,7 +4402,7 @@
   function renderEmptySeat(view, seatIndex, choosingSeat) {
     const moving = !state.welcome?.walk && view.sng?.moveSeats?.includes(seatIndex);
     const available = (view.joinSeats ?? view.sng?.joinSeats)?.includes(seatIndex) ?? betweenHands(view);
-    if (!moving && (choosingSeat ? !available || !isWsOpen() : !canManageSeats(view))) return null;
+    if (!moving && (choosingSeat ? !available || !isWsOpen() : !canAddAi(view))) return null;
     const label = moving ? '换座' : choosingSeat ? '+ 入座' : '+';
     const button = createEl('button', choosingSeat || moving ? 'seat-empty-btn is-seat-pick' : 'seat-empty-btn', label);
     button.disabled = !isWsOpen();
@@ -4338,7 +4420,7 @@
 
   let reopenTableOptionsAfterAi = false;
   function openAddAiModal(seatIndex, fromOptions = false) {
-    if (!canManageSeats(state.view) || state.view.seats[seatIndex] !== null) return;
+    if (!canAddAi(state.view) || state.view.seats[seatIndex] !== null) return;
     reopenTableOptionsAfterAi = fromOptions;
     if (fromOptions) $('table-options').close();
     state.addAiSeatIndex = seatIndex;
@@ -4363,7 +4445,7 @@
   function submitAddAi(event) {
     event.preventDefault();
     const seatIndex = state.addAiSeatIndex;
-    if (seatIndex === null || !canManageSeats(state.view) || state.view.seats[seatIndex] !== null) return;
+    if (seatIndex === null || !canAddAi(state.view) || state.view.seats[seatIndex] !== null) return;
     if (sendWs({
       type: protocol.CLIENT_MSG.ADD_AI,
       seatIndex,
@@ -4586,7 +4668,9 @@
     const conn = state.roomLookup;
     if (!conn || conn !== state.conn || status?.role !== 'client' || status.roomCode !== conn.p2p.roomCode) return;
     let message;
-    if (status.state === 'lan_search') {
+    if (status.mode === 'eos') {
+      message = status.state === 'ready' ? '已找到 EOS 房间，正在连接房主…' : status.state === 'starting' ? '正在登录 Epic EOS 并查找好友房…' : null;
+    } else if (status.state === 'lan_search') {
       message = LAN_SEARCHING;
     } else if (status.state === 'starting') {
       message = status.connectedPeers > 0
@@ -4601,14 +4685,14 @@
   async function connectP2p(conn, reconnecting = false) {
     state.conn = conn;
     state.roomLookup = conn;
-    setRoomLookupStatus(LAN_SEARCHING, reconnecting);
+    setRoomLookupStatus(conn.p2p.transport === 'eos' ? '正在登录 Epic EOS 并查找好友房…' : LAN_SEARCHING, reconnecting);
 
     try {
       if (!window.holdlab?.p2pConnectRoom) throw new Error('请在桌面客户端中使用内置跨网直连');
       const result = await window.holdlab.p2pConnectRoom(conn.p2p);
       if (state.roomLookup !== conn || state.conn !== conn) return;
       if (!result?.ok || !result.localUrl) throw new Error(result?.error || '房间连接失败');
-      conn.transportMode = result.mode === 'lan' ? 'lan' : 'p2p';
+      conn.transportMode = result.mode === 'eos' ? 'eos' : result.mode === 'lan' ? 'lan' : 'p2p';
       setRoomLookupStatus(conn.transportMode === 'lan' ? LAN_JOINING : P2P_JOINING, reconnecting);
       connectWs({ ...conn, wsUrl: result.localUrl });
     } catch (err) {
@@ -4651,7 +4735,7 @@
         roomCode: info.roomCode, roomPort: info.port, customPeers: msg.snapshot.p2pPeers
       }).catch((err) => ({ ok: false, error: err?.message || '无法启动跨网直连' })) : null;
       if (!enableP2p) stopP2p();
-      const roomInfo = { ...info, enableP2p, p2p: enableP2p ? { state: 'starting' } : null };
+      const roomInfo = { ...info, enableP2p, p2p: enableP2p ? { state: 'starting', mode: msg.snapshot.transport } : null };
       state.isHost = true;
       state.roomInfo = roomInfo;
       connectWs({ ...identity, wsUrl: info.localUrl, hostKey: info.hostKey });
@@ -4678,7 +4762,7 @@
     const target = protocol.parseRoomCodeTarget(msg.shareCode || roomCode);
     const conn = {
       ...reconnectIdentity(roomCode),
-      p2p: { roomCode, targetPort: target?.port ?? protocol.DEFAULT_PORT, customPeers: state.conn.p2p?.customPeers }
+      p2p: { roomCode, targetPort: target?.port ?? protocol.DEFAULT_PORT, customPeers: state.conn.p2p?.customPeers, transport: state.conn.p2p?.transport }
     };
     const oldRoomClosesAt = Date.now() + 300;
     closeWs();
@@ -4702,7 +4786,7 @@
     }
 
     const lanUrl = typeof msg.lanUrl === 'string' && URL.canParse(msg.lanUrl) ? new URL(msg.lanUrl) : null;
-    if (lanUrl && (lanUrl.protocol === 'ws:' || lanUrl.protocol === 'wss:')) {
+    if (conn.p2p.transport !== 'eos' && lanUrl && (lanUrl.protocol === 'ws:' || lanUrl.protocol === 'wss:')) {
       connectWs({ ...conn, wsUrl: lanUrl.href, transportMode: 'lan' }, { onJoinFailure: discoverNewHost });
     } else {
       discoverNewHost();
@@ -4719,6 +4803,7 @@
     const connectionText = conn.transportMode === 'lan' ? LAN_JOINING : conn.p2p ? P2P_JOINING : '连接中…';
     setConnectionStatus(connectionText, false, '');
 
+    let lastFogPhase, lastPokerHand;
     let ws;
     try {
       ws = new WebSocket(conn.wsUrl);
@@ -4747,7 +4832,7 @@
       if (state.ws !== ws || !awaitingWelcome) return;
       if (onJoinFailure) onJoinFailure();
       else failP2pConnection('进入房间超时，请确认房主仍在开桌');
-    }, onJoinFailure ? 1500 : 12000) : null;
+    }, onJoinFailure ? 1500 : conn.transportMode === 'eos' ? 24000 : 12000) : null;
 
     function sendJoin() {
       const joinMsg = {
@@ -4838,6 +4923,13 @@
           setSocialFloor(msg.floor, msg.seated, msg.game);
           el.tableScreen.classList.remove('club-pending');
           voice.setScope(msg.crossFloor === true, msg.isHost === true);
+          voice.setCodecAvailability(msg.voiceOpus === true);
+          if (typeof msg.voiceOpus === 'boolean' && state.ws !== voiceCodecsSocket) {
+            voiceCodecsSocket = ws;
+            voice.supportsOpus().then(opus => {
+              if (state.ws === ws && opus) sendWs({type:protocol.CLIENT_MSG.VOICE_PRESENCE,opus});
+            });
+          }
           voice.setMembers(msg.members,state.welcome?.clientUid);
           updateRoomSettings();refreshLiftControls();
           voice.retain(new Set(msg.members.filter(m => msg.crossFloor || m.floor === msg.floor).map(m => m.uid)));
@@ -4859,6 +4951,10 @@
         case protocol.SERVER_MSG.FOG_STATE: {
           if(socialGame!=='fogbell'||!acceptsFogView(msg,socialFloor,clubSeated,state.welcome?.clientUid??clientUid))break;
           const fresh=!fogView||fogView.revision!==msg.revision||fogView.canManage!==msg.canManage||fogView.canStart!==msg.canStart||fogView.waitReason!==msg.waitReason;
+          if (fogView && lastFogPhase && lastFogPhase !== msg.phase && ['day','night'].includes(msg.phase)) {
+            window.HoldLabAudio?.playClocktowerPhase?.(msg.phase);
+          }
+          lastFogPhase = msg.phase;
           fogView=msg;
           syncFogStand();
           fogUi?.update(msg);
@@ -4889,6 +4985,15 @@
           if (socialGame !== 'poker' || (msg.floorId ?? 1) !== (socialFloor || 1)) break;
           state.pending = false;
           if (msg.view.phase === protocol.PHASES.WAITING && state.view?.phase !== msg.view.phase) clearPeek();
+          if (state.view && lastPokerHand === msg.view.handId && !state.view.allInRunout && msg.view.allInRunout) {
+            window.HoldLabAudio?.playPokerAllIn?.();
+          }
+          if (state.view && msg.view.canRemoveAI && msg.view.sng && !$('table-options').open && lastPokerHand === msg.view.handId) {
+            const queued = msg.view.seats.find((seat, i) => seat?.pendingRemoval &&
+              state.view.seats[i]?.aiId === seat.aiId && !state.view.seats[i]?.pendingRemoval);
+            if (queued) showToast(`${queued.seatIndex + 1} 号位 · ${queued.nickname} 将在本手结算后移除`);
+          }
+          lastPokerHand = msg.view.handId;
           playTableAudio(state.view, msg.view);
           playFoldEffects(state.view, msg.view);
           state.view = msg.view;
@@ -4970,7 +5075,7 @@
       }
     });
 
-    ws.addEventListener('close', async () => {
+    ws.addEventListener('close', async (event) => {
       clearTimeout(joinTimeout);
       // The old server terminates its sockets before loadRoomSlot resolves.
       // Don't tear down the dialog (and invalidate its IPC result) mid-swap.
@@ -4997,7 +5102,15 @@
         setLobbyError('无法连接到房间，请确认房间信息和网络状态');
       } else {
         setConnectionStatus('连接已断开', true, 'disconnected');
-        showToast('连接已断开，可点击「重新连接」恢复原座位');
+        const previous = state.conn;
+        if (event.code === 1006 && previous?.playerToken && previous.p2p && !state.isHost) {
+          showToast('网络中断，正在尝试恢复座位…');
+          setTimeout(() => {
+            if (state.conn === previous && !state.ws && !state.roomLookup && state.mode === 'online' && !state.closingIntentionally) {
+              connectP2p(previous, true);
+            }
+          }, 1200);
+        } else showToast('连接已断开，可点击「重新连接」恢复原座位');
         renderTable();
       }
     });
@@ -5198,6 +5311,7 @@
           perHand: field('sng-clock').value === 'hand',
           maxLevel: field('sng-cap').value === 'limit' ? field('sng-max').valueAsNumber : null,
           entries: field('sng-entries').valueAsNumber,
+          allowLateJoin: field('sng-late-join').value === 'allow',
           minutes: field('sng-minutes').valueAsNumber,
           speed
         };
@@ -5242,6 +5356,8 @@
 
     if (el.btnCreate) el.btnCreate.disabled = true;
     const enableP2p = el.createEnableP2p.checked;
+    const originalCreateLabel = el.btnCreate.textContent;
+    if (enableP2p && createTransport.value === 'eos') el.btnCreate.textContent = '正在创建 EOS 房间…';
     try {
       const info = await window.holdlab.createRoom({
         turnTimeLimitSec,
@@ -5251,7 +5367,8 @@
         walkEnabled,
         allowCoach: true,
         enableP2p,
-        p2pPeers: el.createP2pPeers.value.trim(),
+        transport: createTransport.value,
+        p2pPeers: enableP2p && createTransport.value === 'eos' ? '' : el.createP2pPeers.value.trim(),
         autoStart: false
       });
       state.isHost = true;
@@ -5273,7 +5390,8 @@
     } catch (err) {
       setLobbyError(`创建牌桌失败：${err && err.message ? err.message : err}`);
     } finally {
-      if (el.btnCreate) el.btnCreate.disabled = false;
+      el.btnCreate.textContent = originalCreateLabel;
+      el.btnCreate.disabled = false;
     }
   }
 
@@ -5290,7 +5408,12 @@
     if (target) {
       const { roomCode, port: targetPort } = target;
       const customPeers = el.joinP2pPeers.value.trim();
-      conn = { roomCode, p2p: { roomCode, targetPort, customPeers } };
+      const transport = selectedJoinTransport();
+      if (transport === 'eos' && joinTransport.querySelector('[value=eos]').disabled) {
+        setLobbyError('此房间使用 Epic EOS，请安装带 EOS 配置的好友版。旧版房间可在高级网络设置中选择 EasyTier。');
+        return;
+      }
+      conn = { roomCode, p2p: { roomCode, targetPort, customPeers: transport === 'eos' ? '' : customPeers, transport } };
     } else {
       const parsed = parseDirectInvite(raw);
       if (!parsed.ok) {
@@ -5367,6 +5490,7 @@
     closeWs();
     if ($('table-options').open) $('table-options').close();
     if (el.standUpModal.open) el.standUpModal.close('cancel');
+    if ($('remove-ai-confirm').open) $('remove-ai-confirm').close('cancel');
     if (!el.leaveConfirmModal.hidden) setLeaveConfirmOpen(false);
     closeTagModal();
     closeAddAiModal();
@@ -5427,6 +5551,33 @@
   initLobbyControls();
   bindUpdateControls();
   bindNetworkSetting(P2P_PEERS_KEY, el.createP2pPeers, el.joinP2pPeers);
+  const createTransport = document.querySelector('#form-create .room-transport');
+  const joinTransport = document.querySelector('#form-join .room-transport');
+  function selectedJoinTransport() {
+    if (joinTransport.value !== 'auto') return joinTransport.value;
+    return el.joinInvite.value.trim().includes('-') ? 'easytier' : 'eos';
+  }
+  function refreshTransportControls() {
+    el.createP2pPeers.disabled = createTransport.value === 'eos';
+    const eos = selectedJoinTransport() === 'eos';
+    el.joinP2pPeers.disabled = eos;
+    const code = protocol.parseRoomCodeTarget(el.joinInvite.value);
+    joinTransport.querySelector('[value=auto]').textContent = code && joinTransport.value === 'auto'
+      ? `跟随房主 · ${eos ? 'Epic EOS' : 'EasyTier / 局域网'}` : '自动跟随房主';
+  }
+  createTransport.onchange = joinTransport.onchange = refreshTransportControls;
+  el.joinInvite.addEventListener('input', refreshTransportControls);
+  refreshTransportControls();
+  window.holdlab?.eosAvailable?.().then(available => {
+    if (!available) return;
+    for (const select of [createTransport, joinTransport]) {
+      const option = select.querySelector('[value=eos]');
+      option.disabled = false;
+      option.textContent = 'Epic EOS';
+    }
+    createTransport.value = 'eos';
+    refreshTransportControls();
+  }).catch(() => {});
   const unsubscribeP2pStatus = window.holdlab?.onP2pStatus?.((status) => {
     state.p2pStatus = status;
     showRoomLookupProgress(status);
@@ -5501,11 +5652,13 @@
     const target=$('poker-terminal-seats');
     if(!view?.seats)return;
     target.replaceChildren(...view.seats.map((s,i)=>{
-      const row=document.createElement('div'),text=document.createElement('span');text.textContent=`${i+1} 号位 · ${s?.nickname||'空位'}`;row.append(text);
-      if(!s||s.isAI){const b=worldButton(s?'移除 AI':'添加 AI',()=>{
-        if(s)sendWs({type:protocol.CLIENT_MSG.REMOVE_AI,seatIndex:i});
-        else openAddAiModal(i, true);
-      });b.disabled=!canManageSeats(view);row.append(b);}
+      const row=document.createElement('div'),text=document.createElement('span');text.textContent=`${i+1} 号位 · ${s?.nickname||'空位'}${s?.waitingForNextHand && !s.pendingRemoval?' · 下手参赛':''}`;row.append(text);
+      if (!s || s.isAI) {
+        const label = !s ? '添加 AI' : s.pendingRemoval ? '本手后移除' : '移除 AI';
+        const button = worldButton(label, () => s ? requestAiRemoval(view, s) : openAddAiModal(i, true));
+        button.disabled = s ? !canRemoveAi(view, s) : !canAddAi(view);
+        row.append(button);
+      }
       return row;
     }));
   }
@@ -5566,6 +5719,7 @@
         $('create-sng-clock').value = sng.perHand ? 'hand' : 'time';
         $('create-sng-speed').value = sng.speed;
         $('create-sng-entries').value = sng.entries;
+        $('create-sng-late-join').value = sng.allowLateJoin === false ? 'deny' : 'allow';
         $('create-sng-minutes').value = sng.minutes;
         $('create-sng-cap').value = sng.maxLevel ? 'limit' : 'none';
         $('create-sng-max').value = sng.maxLevel || 10;
@@ -5583,7 +5737,7 @@
       }
       refreshStartOption();
     } else {
-      $('active-game-summary').textContent = (view.sng ? 'SNG 锦标赛' : '常规桌') + ' · 盲注 ' + bigBlind / 2 + ' / ' + bigBlind;
+      $('active-game-summary').textContent = (view.sng ? 'SNG 锦标赛 · '+(sng.allowLateJoin===false?'禁止中途入座':'允许中途入座') : '常规桌') + ' · 盲注 ' + bigBlind / 2 + ' / ' + bigBlind;
       $('live-blind-minutes').value = view.sng?.minutes ?? 5;
       $('active-game-hint').textContent = timed ? '从当前级别起生效，保留本级已用时间。' :
         (view.sng ? '当前为每手升一级。' : '') + '结束本场后，可在同一房间更换玩法和盲注。';
@@ -6103,7 +6257,9 @@
       if (event.code === 'Space' && event.target instanceof Element && event.target.closest('button, a')) return;
       event.preventDefault();
       if (event.repeat) return;
-      if (event.code === 'KeyE') sitNearby();
+      if (event.code === 'KeyE') {
+        if (!poolUi?.interact?.()) sitNearby();
+      }
       else if (event.code === 'Space') sendWalkInput({ jump: true });
       else useNearbyItem();
     }

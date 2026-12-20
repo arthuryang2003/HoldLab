@@ -10,10 +10,21 @@ const scripts = require('../src/games/fogbell/scripts');
 function ui() {
   const events = new Map(), timers = new Map(), doc = {};
   let serial = 0;
+  const listen = (map, type, handler) => {
+    if (!map.has(type)) map.set(type, new Set());
+    map.get(type).add(handler);
+  };
+  const unlisten = (map, type, handler) => {
+    map.get(type)?.delete(handler);
+    if (!map.get(type)?.size) map.delete(type);
+  };
+  const fire = (map, type, event) => {
+    for (const handler of map.get(type) ?? []) handler(event);
+  };
   const win = {
     FogScripts: scripts,
-    addEventListener(type, handler) { events.set(type, handler); },
-    removeEventListener(type, handler) { if (events.get(type) === handler) events.delete(type); },
+    addEventListener(type, handler) { listen(events, type, handler); },
+    removeEventListener(type, handler) { unlisten(events, type, handler); },
     setInterval(callback) { const id = ++serial; timers.set(id, callback); return id; },
     clearInterval(id) { timers.delete(id); }
   };
@@ -32,10 +43,21 @@ function ui() {
     get textContent() { return (this.valueText || '') + this.children.map(child => child.textContent).join(''); }
     get childElementCount() { return this.children.length; }
     append(...children) { this.children.push(...children); }
+    insertBefore(child, next) {
+      child.parentNode = this;
+      this.children.splice(next ? this.children.indexOf(next) : this.children.length, 0, child);
+    }
+    remove() {
+      this.parentNode.children.splice(this.parentNode.children.indexOf(this), 1);
+      if (doc.activeElement === this) doc.activeElement = null;
+      this.parentNode = null;
+    }
     replaceChildren(...children) { this.children = children; this.valueText = ''; }
     setAttribute(name, value) { this.attrs[name] = value; }
-    addEventListener(type, handler) { this.events.set(type, handler); }
-    run(type) { this.events.get(type)?.({ preventDefault() {} }); }
+    removeAttribute(name) { delete this.attrs[name]; }
+    addEventListener(type, handler) { listen(this.events, type, handler); }
+    removeEventListener(type, handler) { unlisten(this.events, type, handler); }
+    run(type) { fire(this.events, type, { preventDefault() {} }); }
     click() { if (!this.disabled) this.run('click'); }
     focus() { doc.activeElement = this; }
     showModal() { this.open = true; }
@@ -51,7 +73,7 @@ function ui() {
   return { root, win, doc, timers, events, all,
     byClass: label => all(n => n.className?.split(' ').includes(label))[0],
     btn: label => all(n => n.tag === 'button' && n.textContent === label)[0],
-    select: seat => events.get('fog-whisper')?.({ detail: { seat } }) };
+    select: seat => fire(events, 'fog-whisper', { detail: { seat } }) };
 }
 const seats = Array.from({length:8}, (_,i) => i < 5
   ? {uid:`p${i}`,name:`玩家${i+1}`,connected:true} : {uid:null,name:'',avatar:null,connected:false});
@@ -174,4 +196,89 @@ test('waiting and eliminated players can open separate human and bot threads fro
   env.btn('本桌角色表').click();
   assert.match(env.byClass('fogbell-script-dialog').textContent,/胜负与行动规则/);
   app.destroy();
+});
+
+
+test('external toggle controls only the sidebar and keeps it closed across private messages and game phases', () => {
+  const env = ui(), panelHost = env.doc.createElement('aside'), panelToggle = env.doc.createElement('button');
+  panelHost.id = 'fogbell-sidebar';
+  const state = [];
+  const options = { root:env.root, panelHost, panelToggle, send:()=>assert.fail('unexpected command'),
+    onPanelChange:open=>{ panelHost.hidden = !open; state.push(open); } };
+  const app = mount(options);
+  const panel = panelHost.children[0];
+  assert.equal(panel.hidden, true);
+  assert.deepEqual(state, [false]);
+  assert.equal(panelToggle.attrs['aria-controls'], 'fogbell-sidebar');
+  assert.equal(panelToggle.attrs['aria-expanded'], 'false');
+  assert.equal(panelToggle.textContent, '剧本与操作');
+  assert.ok(!env.byClass('fogbell-hud'));
+  assert.ok(env.byClass('fogbell-table-cards'));
+  assert.ok(env.byClass('fogbell-script-dialog'));
+
+  app.update(view({phase:'waiting',role:null}));
+  panelToggle.focus();
+  panelToggle.click();
+  assert.equal(panelHost.hidden, false);
+  assert.equal(panel.hidden, false);
+  assert.equal(panelToggle.attrs['aria-expanded'], 'true');
+  assert.equal(panelToggle.textContent, '剧本与操作');
+  panelToggle.click();
+  assert.equal(panelHost.hidden, true);
+  assert.equal(panel.hidden, true);
+
+  const privateText = '只有你听得到';
+  const messages = [{from:2,to:0,text:privateText,at:1}];
+  app.update(view({phase:'waiting',role:null,messages}));
+  assert.equal(panelToggle.textContent, '剧本与操作 · 新私聊');
+  assert.equal(env.doc.activeElement, panelToggle);
+  app.update(view({phase:'night',messages,choices:[{kind:'night',target:2}]}));
+  assert.equal(panelToggle.textContent, '剧本与操作 · 新私聊 · 新身份 · 待操作');
+  assert.deepEqual(state, [false,true,false], 'passive updates never reopen the panel');
+  assert.equal(env.doc.activeElement, panelToggle);
+  assert.doesNotMatch(env.root.textContent, new RegExp(privateText));
+
+  app.show();
+  assert.equal(panelToggle.textContent, '剧本与操作 · 新私聊');
+  assert.equal(env.doc.activeElement, panelToggle, 'opening the panel does not move focus');
+  const peerButton = env.all(n=>n.tag==='button' && n.textContent==='玩家3（1）', panelHost)[0];
+  peerButton.focus();
+  app.update(view({phase:'night',messages:[...messages,{from:2,to:0,text:'再来一条',at:2}],choices:[{kind:'night',target:2}]}));
+  assert.equal(env.all(n=>n.tag==='button' && n.textContent==='玩家3（2）', panelHost)[0], peerButton);
+  assert.equal(env.doc.activeElement, peerButton);
+  assert.equal(app.openWhisper(2), true);
+  assert.equal(panelToggle.textContent, '剧本与操作');
+  assert.match(panel.textContent, new RegExp(privateText));
+  assert.equal(env.doc.activeElement.tag, 'input', 'an explicit whisper starts composition');
+  assert.deepEqual(state, [false,true,false,true], 'opening an already visible panel does not notify twice');
+  app.dismiss();
+  assert.equal(panelHost.hidden, true);
+  assert.equal(panelToggle.attrs['aria-expanded'], 'false');
+  assert.equal(panelToggle.textContent, '剧本与操作 · 待操作');
+  app.update(view({phase:'day',selfSeat:1,messages}));
+  assert.equal(panelToggle.textContent, '剧本与操作 · 新身份');
+  assert.doesNotMatch(panel.textContent, new RegExp(privateText));
+
+  app.show();
+  app.destroy();
+  assert.equal(panelHost.hidden, true);
+  assert.equal(panelHost.childElementCount, 0);
+  assert.equal(env.root.childElementCount, 0);
+  assert.equal(env.events.size, 0);
+  assert.equal(env.timers.size, 0);
+  assert.equal(panelToggle.events.size, 0);
+  assert.equal(panelToggle.attrs['aria-controls'], undefined);
+  assert.equal(panelToggle.textContent, '剧本与操作');
+  assert.deepEqual(state, [false,true,false,true,false,true,false]);
+  panelToggle.click();
+  app.show();
+  assert.equal(panelHost.hidden, true);
+
+  const next = mount(options);
+  assert.equal(panelToggle.events.get('click').size, 1);
+  assert.equal(env.events.get('fog-whisper').size, 1);
+  panelToggle.click();
+  assert.equal(panelHost.hidden, false);
+  assert.deepEqual(state.slice(-2), [false,true]);
+  next.destroy();
 });

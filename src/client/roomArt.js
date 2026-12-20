@@ -1,5 +1,6 @@
 import * as THREE from './vendor/three.module.js';
 import { CUE_LENGTH } from '../games/pool/client/geometry.mjs';
+import { paintClubRug } from './clubTheme.mjs';
 
 const HALF_WIDTH = 13;
 const HALF_DEPTH = 12;
@@ -19,10 +20,10 @@ export function liftFrameVisual(frame,fallbackNumber){
 }
 
 export function liftKeyLayout(floors, floor, number) {
-  const keys = floors.slice(0,8).map(item => ({
-    id: item.id, current: item.id===floor,
-    text: `${item.number ?? item.id}F   ${item.label}${item.id===floor?' · 当前':''}`
-  }));
+  const keys = floors.slice(0,8).map(item => {
+    const current = item.id === floor;
+    return { id: item.id, current, text: `${item.number ?? item.id}F   ${item.label ?? ''}${current ? ' ·' : ''}` };
+  });
   if(keys.length<8)keys.push({id:'add',current:false,text:'＋ 新建楼层'});
   return {keys,sign:String(number ?? floors.find(item=>item.id===floor)?.number ?? floor).padStart(2,'0')};
 }
@@ -109,42 +110,6 @@ function createStoneTexture() {
         }
         ctx.restore();
       }
-    }
-  });
-}
-
-function createCarpetTexture() {
-  return texture(1024, 768, (ctx, w, h) => {
-    const cx = w / 2;
-    const cy = h / 2;
-    const grad = ctx.createRadialGradient(cx, cy, 40, cx, cy, w * 0.52);
-    grad.addColorStop(0, '#2a1c24');
-    grad.addColorStop(0.62, '#1d141c');
-    grad.addColorStop(1, '#120d14');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, w, h);
-
-    // Fine woven wool carpet grain
-    for (let y = 0; y < h; y += 3) {
-      ctx.fillStyle = y % 2 ? 'rgba(232, 198, 146, 0.035)' : 'rgba(6, 4, 8, 0.14)';
-      ctx.fillRect(0, y, w, 1);
-    }
-    for (let x = 0; x < w; x += 4) {
-      ctx.fillStyle = x % 2 ? 'rgba(255, 220, 175, 0.022)' : 'rgba(5, 3, 7, 0.10)';
-      ctx.fillRect(x, 0, 1, h);
-    }
-
-    // Art-Deco champagne-gold inlaid rug borders
-    for (const [rx, ry, color, lw] of [
-      [cx * 0.94, cy * 0.92, 'rgba(218, 180, 118, 0.72)', 5],
-      [cx * 0.89, cy * 0.87, 'rgba(218, 180, 118, 0.38)', 2],
-      [cx * 0.78, cy * 0.75, 'rgba(196, 156, 98, 0.22)', 1.5]
-    ]) {
-      ctx.strokeStyle = color;
-      ctx.lineWidth = lw;
-      ctx.beginPath();
-      ctx.ellipse(cx, cy, rx, ry, 0, 0, (Math.PI * 2));
-      ctx.stroke();
     }
   });
 }
@@ -525,7 +490,9 @@ export function createRoomArt(scene) {
     }
   }
 
-  const carpetMat = standards(0xffffff, 0.88, { metalness: 0.04, map: createCarpetTexture() });
+  const rugTexture = texture(512, 384, () => {});
+  let paintedRug = null;
+  const carpetMat = standards(0xffffff, 0.88, { metalness: 0.04, map: rugTexture });
   const carpet = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 0.012, 72), carpetMat);
   carpet.name = 'Woven table rug';
   carpet.position.set(0, 0.006, 0.15);
@@ -595,6 +562,21 @@ export function createRoomArt(scene) {
   const initial = [-9.25, -8.75, 8.75, 9.25].map((x, id) => ({ id, x, y: 0, z: 4, rack: true }));
 
   return {
+    setTheme(theme) {
+      const m = theme.materials;
+      plaster.color.setHex(m.wall);
+      panel.color.setHex(m.panel);
+      floorMat.color.setHex(m.floor);
+      floorMat.roughness = m.floorRoughness;
+      brass.color.setHex(m.trim);
+      light.color.setHex(m.fixture);
+      if (theme.rug && paintedRug !== theme.rug) {
+        const canvas = rugTexture.image;
+        paintClubRug(canvas.getContext('2d'), canvas.width, canvas.height, theme.rug);
+        rugTexture.needsUpdate = true;
+        paintedRug = theme.rug;
+      }
+    },
     liftKeys(index){return cabins[index]?.keys??[];},
     update(camera, bats = initial, walking = false, floor = 1, liftFrames = [], inside = false, game = 'poker', panelState = {}, poolState = {}) {
       cueStand.visible = game === 'pool';
@@ -629,7 +611,7 @@ export function createRoomArt(scene) {
           if(!item)continue;
           cap.position.y=rim.position.y=label.mesh.position.y=(row-(keys.length-1)/2)*pitch;
           cap.scale.y=pitch-.08;rim.scale.y=pitch-.04;label.mesh.scale.y=pitch-.12;
-          rim.material=panelState.lift===i&&panelState.focus===id?glow:brass;
+          rim.material=panelState.lift===i&&panelState.focus===id?glow:item.current?light:brass;
           label(item.text,label.mesh.scale.y);
         }
       });

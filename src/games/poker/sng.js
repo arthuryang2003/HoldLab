@@ -81,18 +81,19 @@ class SitAndGo {
 
   start(players, seats, now) {
     this.state.phase = 'running';
-    this.state.rows = [...players].filter((player) => !player.leftTable && seats[player.seatIndex]?.stack > 0)
-      .sort((a, b) => a.seatIndex - b.seatIndex)
-      .map(({ seatIndex, clientUid, nickname, isAI, avatar, aiDifficulty, aiPersona }) => ({
-        seatIndex, clientUid, nickname, isAI, avatar, aiDifficulty, aiPersona,
-        entriesUsed: 1,
-        startStack: 0,
-        reentryPending: false,
-        reentryQueued: false,
-        eliminatedHandId: null,
-        rank: null
-      }));
+    this.state.rows = [];
+    const entrants = [...players].filter(player => !player.leftTable && seats[player.seatIndex]?.stack > 0)
+      .sort((a, b) => a.seatIndex - b.seatIndex);
+    for (const player of entrants) this.addEntrant(player);
     this.setClock(true, now);
+  }
+
+  addEntrant({ seatIndex, clientUid, nickname, isAI, avatar, aiDifficulty, aiPersona }) {
+    this.state.rows.push({
+      seatIndex, clientUid, nickname, isAI, avatar, aiDifficulty, aiPersona,
+      entriesUsed: 1, startStack: 0, reentryPending: false, reentryQueued: false,
+      eliminatedHandId: null, rank: null
+    });
   }
 
   row(seatIndex) {
@@ -107,17 +108,38 @@ class SitAndGo {
     row.startStack = startStack;
   }
 
+  removeAI(row, handId, startStack, stack) {
+    if (!row?.isAI) return;
+    const wasBusted = row.pendingRemoval && stack === 0;
+    delete row.pendingRemoval;
+    row.removedByHost = true;
+    if (this.state.phase === 'finished') {
+      // The chair can be cleared without rewriting the completed results.
+      row.finalStack = stack;
+      return;
+    }
+    this.eliminate(row, handId, startStack);
+    if (!wasBusted) {
+      // Regular busts happen first. Administrative forfeits between the
+      // same two hands are ranked in the order in which they took effect.
+      row.removalOrder = 1 + this.state.rows.filter(other =>
+        other.eliminatedHandId === handId && other.removalOrder > 0).length;
+    }
+  }
+
   updateRanks(now) {
     const remaining = this.state.rows.filter((row) => row.eliminatedHandId === null);
     const eliminated = this.state.rows.filter((row) => row.eliminatedHandId !== null)
-      .sort((a, b) => a.eliminatedHandId - b.eliminatedHandId || a.startStack - b.startStack);
+      .sort((a, b) => a.eliminatedHandId - b.eliminatedHandId ||
+        (a.removalOrder ?? 0) - (b.removalOrder ?? 0) || a.startStack - b.startStack);
     const rankAsOfHand = Math.min(Infinity, ...remaining.filter((row) => row.reentryPending)
       .map((row) => row.bustedHandId));
     for (let index = eliminated.length - 1; index >= 0; index -= 1) {
       const row = eliminated[index];
       const higher = eliminated[index + 1];
       row.rank = row.eliminatedHandId >= rankAsOfHand ? null
-        : higher?.eliminatedHandId === row.eliminatedHandId && higher.startStack === row.startStack
+        : higher?.eliminatedHandId === row.eliminatedHandId && !higher.removalOrder && !row.removalOrder &&
+          higher.startStack === row.startStack
           ? higher.rank : this.state.rows.length - index;
     }
     if (remaining.length <= 1 && remaining.every((row) => !row.reentryPending)) {
@@ -135,13 +157,14 @@ class SitAndGo {
         ...entry, entriesUsed: 1, eliminatedHandId: null, rank: null
       })) : this.state.rows;
     const ownRow = player && rows.find(row => row.clientUid === player.clientUid);
-    const funded = rows.filter(row => row.eliminatedHandId === null && seats[row.seatIndex]?.stack > 0);
+    const funded = rows.filter(row => row.eliminatedHandId === null && !row.removedByHost && seats[row.seatIndex]?.stack > 0);
     return {
       phase, level, remainingMs, nextBB, perHand, maxLevel, elapsedMs, waitingForSeats,
+      allowLateJoin: this.config.sng.allowLateJoin,
       awaitingReentry: funded.length < 2 && rows.some(row => row.reentryPending),
-      rows: rows.map(({ seatIndex, clientUid, nickname, entriesUsed, eliminatedHandId, rank }) => ({
+      rows: rows.map(({ seatIndex, clientUid, nickname, entriesUsed, eliminatedHandId, rank, finalStack }) => ({
         nickname, seatIndex, entriesUsed, rank, out: eliminatedHandId !== null,
-        stack: eliminatedHandId === null ? seats[seatIndex]?.stack ?? 0 : 0,
+        stack: eliminatedHandId === null ? (finalStack ?? seats[seatIndex]?.stack ?? 0) : 0,
         isSelf: Boolean(player?.clientUid && clientUid === player.clientUid)
       })),
       pendingMs: null,

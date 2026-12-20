@@ -242,6 +242,42 @@ test('unstarted practice setting does not deal automatically when saved clients 
   await state(g, view => view.handId === 1 && view.phase === PHASES.PREFLOP);
 });
 
+test('SNG save keeps closed registration, while legacy saves default to open registration', async t => {
+  const { room, host, guest } = await cashRoom(t, { mode: 'sng', maxSeats: 4, sng: { allowLateJoin: false } });
+  host.send(C.START_HAND);
+  await state(guest, view => view.sng.phase === 'running');
+  const data = json(room.exportSave('host-saves'));
+  assert.equal(data.snapshot.config.sng.allowLateJoin, false);
+  assert.equal(data.snapshot.engine.config.sng.allowLateJoin, false);
+  await room.stop();
+
+  const restored = RoomServer.fromSave(data, launch);
+  const info = await listen(t, restored);
+  const owner = await join(t, info, 'host-saves', { playerToken: host.welcome.playerToken });
+  const frozen = await state(owner, view => view.paused);
+  assert.equal(frozen.config.sng.allowLateJoin, false);
+  assert.equal(frozen.canAddAI, false);
+  const spectator = await join(t, info, 'new-saves', { seatIndex: 2 });
+  assert.deepEqual((await state(spectator, view => view.paused)).joinSeats, []);
+  spectator.send(C.TAKE_SEAT, { seatIndex: 2 });
+  assert.equal((await spectator.next(S.ERROR)).code, ERROR_CODES.INVALID_SEAT);
+  owner.send(C.ADD_AI, { seatIndex: 3 });
+  assert.equal((await owner.next(S.ERROR)).code, ERROR_CODES.BAD_MESSAGE);
+  const returned = await join(t, info, 'guest-saves', { playerToken: guest.welcome.playerToken });
+  const privateState = await state(returned, view => view.viewerSeat === 1);
+  assert.equal(privateState.seats[1].holeCards.length, 2);
+  assert.equal(privateState.seats[0].holeCards, null);
+  assert.equal(privateState.sng.rows.length, 2);
+
+  delete data.snapshot.config.sng.allowLateJoin;
+  delete data.snapshot.engine.config.sng.allowLateJoin;
+  const legacy = RoomServer.fromSave(data, launch);
+  t.after(() => legacy.stop());
+  assert.equal(legacy.config.sng.allowLateJoin, true);
+  assert.equal(legacy.engine.getSeatView(null).config.sng.allowLateJoin, true);
+  assert.equal(legacy.canJoinSngSeat('new-saves', 2), true);
+});
+
 test('SNG restores its relative blind clock and AI persona, with no turn taken before continue', async t => {
   const room = new RoomServer({ ...launch, mode: 'sng', aiCount: 1, walkEnabled: false, aiDelayMs: 200, allowCoach: false, deckFactory });
   const info = await listen(t, room);

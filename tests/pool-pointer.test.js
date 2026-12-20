@@ -30,8 +30,27 @@ async function fixture(t){
     return controller.frame({table,actor,camera,dt:.042,now:performance.now()});
   };
   draw();
-  return {engine,stage,moves,controller,actor,calls,draw,state,root,camera};
+  return {engine,stage,moves,controller,actor,calls,draw,state,root,camera,table};
 }
+
+test('AI rack keeps paired columns after pots and names each ball group',async t=>{
+  const {stage,controller,state}=await fixture(t);
+  t.after(()=>controller.close());
+  const view={...state,config:{mode:'ai',difficulty:'hard'},groups:['solid','stripe'],
+    seats:[{uid:'a',name:'玩家'},{uid:'@pool-ai',name:'电脑',isAI:true}]};
+  controller.update(view);
+  const [hud,lower]=stage.children[0].children;
+  assert.equal(hud.children[0].textContent,'AI 对战 · 困难');
+  assert.deepEqual(hud.children[1].children.map(member=>member.children[1].textContent),['全色球','双色球']);
+  const rack=lower.children[0];
+  const slots=()=>rack.children.map(dot=>[Number(dot.textContent),dot.style.gridColumn,dot.style.gridRow]);
+  const all=slots();
+  assert.deepEqual(all[0],[8,'1','1 / 3']);
+  assert.deepEqual(all[1],[1,'2','1']);assert.deepEqual(all[8],[9,'2','2']);
+  const sunk=[1,5,10,15];
+  controller.update({...view,balls:view.balls.map(ball=>({...ball,pocketed:sunk.includes(ball.id)}))});
+  assert.deepEqual(slots(),all.filter(([id])=>!sunk.includes(id)));
+});
 
 test('pool raw mouse accumulates both axes, rejects nonfinite events and bounds spikes',async()=>{
   const {createAimAdjuster}=await load;
@@ -72,7 +91,8 @@ test('shared-scene pool consumes only aim mouse, permits movement, and cancels o
   actor.root.position.z=.20;const moved=draw();assert.notEqual(moved.rig.dz,steered.rig.dz);
   assert.equal(controller.mouseDown(2),true);assert.equal(stage.dataset.charging,'true');
   controller.update({...state,revision:state.revision+1});assert.equal(controller.mouseUp(2),false);
-  assert.deepEqual(moves,[]);assert.equal(stage.dataset.aiming,'false');
+  assert.ok(moves.length&&moves.every(m=>m.action==='aim'&&m.revision===state.revision));
+  assert.equal(stage.dataset.aiming,'false');moves.length=0;
   draw();assert.ok(camera.fov>44&&camera.fov<60);
   for(let i=0;i<18;i++)draw();
   assert.equal(camera.fov,60);assert.equal(camera.filmOffset,1.75);
@@ -88,6 +108,22 @@ test('shared-scene pool consumes only aim mouse, permits movement, and cancels o
   assert.equal(root.children.length,1);controller.close();assert.equal(root.children.length,0);
   assert.equal(camera.fov,60);assert.equal(camera.filmOffset,1.75);
   assert.equal(stage.children.length,0);assert.equal(stage.dataset.renderer,undefined);
+});
+
+test('aim previews are throttled, kept alive and cancelled when a player opens a menu',async t=>{
+  const {controller,moves,table,actor,camera}=await fixture(t);
+  assert.equal(controller.mouseDown(0),true);
+  assert.equal(moves.length,1);assert.equal(moves[0].power,0);
+  const start=performance.now();
+  const frame=ms=>controller.frame({table,actor,camera,dt:.016,now:start+ms});
+  for(let i=1;i<=20;i++)frame(i*10);
+  assert.equal(moves.length,1);
+  frame(360);assert.equal(moves.length,2);
+  controller.mouseMove(30,0);frame(380);assert.equal(moves.length,2);
+  frame(455);assert.equal(moves.length,3);assert.notEqual(moves[2].dz,0);
+  controller.setUiBlocked(true);controller.dismiss();frame(800);
+  assert.equal(moves.length,4);assert.equal(moves.at(-1).cancel,true);
+  assert.ok(moves.every(m=>m.action==='aim'));
 });
 
 test('four corner sightlines and both rails put the cue and centre of the cue ball in one visible screen-right column',async()=>{
@@ -127,13 +163,106 @@ test('four corner sightlines and both rails put the cue and centre of the cue ba
 test('shared-scene controller submits one versioned right release after canceled attempt',async t=>{
   const {engine,stage,moves,controller,draw,state}=await fixture(t);
   controller.mouseDown(0);draw();controller.mouseDown(2);controller.mouseUp(0);controller.mouseUp(2);
-  assert.deepEqual(moves,[]);
+  assert.equal(moves[0].action,'aim');assert.equal(moves.at(-1).cancel,true);
+  assert.ok(moves.every(m=>m.action==='aim'));
   controller.mouseDown(0);draw();controller.mouseDown(2);controller.mouseUp(2);controller.mouseUp(2);
-  assert.equal(moves.length,1);
-  const [shot]=moves;assert.equal(shot.roundId,state.roundId);assert.equal(shot.revision,state.revision);
+  const shots=moves.filter(m=>m.action!=='aim');assert.equal(shots.length,1);
+  const [shot]=shots;assert.equal(shot.action,'shoot');assert.equal(shot.roundId,state.roundId);assert.equal(shot.revision,state.revision);
   assert.equal(shot.dx,1);assert.equal(shot.dz,0);assert.equal(stage.dataset.charging,'false');
   // Charge minimum is intentionally weak; this test buys a full-strength shot
   // for measuring the rules engine, not another replay from the controller.
   assert.ok(engine.act('a',{...shot,power:1}));clearInterval(engine.timer);engine.advance(4000);
   assert.equal(engine.stroke.first,1);controller.close();
+});
+
+
+test('cue placement client hint matches the server on felt, pocket and collision boundaries',async()=>{
+  const {cuePlacementLegal,cuePlacementPoint}=await load;
+  const {validCuePosition}=require('../src/games/pool/table');
+  const rules={width:1.27,depth:.635,radius:.028575,pocket:.061},balls=rack();
+  for(let i=-65;i<=65;i++)for(let j=-33;j<=33;j++){
+    const point={x:i*.02,z:j*.02};
+    assert.equal(cuePlacementLegal(point,balls,rules),validCuePosition(balls,point.x,point.z));
+  }
+  assert.deepEqual(cuePlacementPoint({x:-2,y:1,z:1},{x:.5,y:-.25,z:-.125}),{x:0,z:.5});
+  assert.equal(cuePlacementPoint({x:0,y:1,z:0},{x:1,y:0,z:0}),null);
+});
+
+test('pool placement input uses two E presses and adjusts the drop point with the mouse',async t=>{
+  const {controller,stage,moves,calls,table,actor,root,camera,state}=await fixture(t);
+  t.after(()=>controller.close());
+  root.scale.setScalar(3.15);root.position.y=1.03;
+  camera.filmOffset=0;camera.updateProjectionMatrix();
+  const now=performance.now();
+  const frame=(ms,x,z)=>{
+    camera.position.set(-9.5,2.55,0);camera.lookAt(x*3.15,1.03,z*3.15);camera.updateMatrixWorld();
+    return controller.frame({table,actor,camera,dt:.016,now:now+ms});
+  };
+  const view={...state,canShoot:false,canPlaceCue:true,ballInHand:{seat:0,holding:false}};
+  controller.update(view);frame(1,-.3,.1);
+  assert.equal(stage.dataset.ballInHand,'available');
+  assert.equal(controller.canAimNow(),false);
+  assert.equal(controller.interact(),true);assert.equal(controller.interact(),true);
+  assert.deepEqual(moves,[{action:'cue_pickup',roundId:state.roundId,revision:state.revision}]);
+  controller.update({...view,revision:view.revision+1,ballInHand:{seat:0,holding:true}});
+  frame(75,.635,0);assert.equal(stage.dataset.placement,'invalid');
+  assert.equal(controller.interact(),true);assert.equal(moves.length,1);
+  assert.equal(calls.at(-1)[0].balls.some(ball=>ball.id===0),false);
+  frame(145,-.2,.1);assert.equal(stage.dataset.placement,'valid');
+  const before=moves.at(-1);assert.equal(before.action,'cue_preview');
+  assert.ok(Math.abs(before.x+.2)<1e-6&&Math.abs(before.z-.1)<1e-6);
+  assert.equal(controller.mouseMove(0,24),false);
+  frame(220,-.2,.1);const adjusted=moves.at(-1);assert.equal(adjusted.action,'cue_preview');
+  assert.ok(adjusted.x<before.x-.5);
+  assert.equal(stage.dataset.placement,'valid');assert.equal(controller.interact(),true);
+  assert.deepEqual(moves.at(-1),{...adjusted,action:'cue_place'});
+  controller.update({...view,revision:view.revision+2,canShoot:true,canPlaceCue:false,ballInHand:null});
+  frame(285,-.2,.1);assert.equal(stage.dataset.ballInHand,'none');
+  assert.equal(controller.interact(),false);assert.equal(calls.at(-1)[0].balls.some(ball=>ball.id===0),true);
+});
+
+for(const viewer of [0,1])test(`live duel shows the public winner to holder ${viewer+1}`,async t=>{
+  const {controller,stage,state}=await fixture(t);
+  t.after(()=>controller.close());
+  const opening={...state,roundId:state.roundId+1,config:{mode:'duel'},selfSeat:viewer,
+    seats:[{uid:'a',name:'甲'},{uid:'b',name:'乙'}],canShoot:viewer===0};
+  controller.update(opening);
+  const result={...opening,phase:'finished',winner:1,revision:opening.revision+2,canShoot:false};
+  controller.update(result);
+  const announcement=stage.children[0].children.find(node=>node.className==='pool-victory');
+  assert.equal(announcement.hidden,false);
+  assert.equal(announcement.children[1].textContent,'恭喜 乙 获得胜利！');
+});
+
+
+test('the other holder sees the placement guide without being able to move the cue ball',async t=>{
+  const {controller,stage,moves,calls,root,state,draw}=await fixture(t);
+  t.after(()=>controller.close());
+  const held={...state,canShoot:false,canPlaceCue:false,ballInHand:{seat:1,holding:true}};
+  controller.update({...held,cuePreview:{x:-.4,z:.2}});draw();
+  const guide=root.getObjectByName('Pool cue placement guide');
+  assert.equal(stage.dataset.ballInHand,'opponent');
+  assert.equal(guide.visible,true);assert.deepEqual(guide.position.toArray(),[-.4,0,.2]);
+  assert.equal(calls.at(-1)[0].balls.some(ball=>ball.id===0),false);
+  assert.equal(controller.interact(),false);assert.deepEqual(moves,[]);
+  controller.update({...held,cuePreview:null});draw();assert.equal(guide.visible,false);
+});
+
+
+test('a normal mouse sweep from the long rail stays on the playable felt',async t=>{
+  const {controller,stage,moves,root,table,actor,camera,state}=await fixture(t);
+  t.after(()=>controller.close());
+  root.scale.setScalar(3.15);root.position.y=1.03;
+  actor.root.position.set(-1,0,3.05);actor.root.rotation.y=Math.PI;
+  camera.filmOffset=0;camera.updateProjectionMatrix();
+  controller.update({...state,canShoot:false,canPlaceCue:true,ballInHand:{seat:0,holding:true}});
+  const now=performance.now();
+  const frame=ms=>{
+    camera.position.set(-1,2.55,7.65);camera.lookAt(-1,1.35,1.35);camera.updateMatrixWorld();
+    controller.frame({table,actor,camera,dt:.016,now:now+ms});
+  };
+  frame(1);const before=moves.at(-1);
+  controller.mouseMove(0,20);frame(80);const after=moves.at(-1);
+  assert.equal(stage.dataset.placement,'valid');
+  assert.equal(after.action,'cue_preview');assert.ok(after.z>before.z+.2&&after.z<.606);
 });

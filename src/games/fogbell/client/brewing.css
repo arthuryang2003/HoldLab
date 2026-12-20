@@ -13,7 +13,7 @@
 #fogbell-floor .fog-editor-heading { justify-content: space-between; align-items: center; }
 #fogbell-floor .fog-brewing-editor .fogbell-actions { align-items: center; }
 #fogbell-floor .fog-brewing-editor input:not([type=checkbox]), #fogbell-floor .fog-brewing-editor select,
-#fogbell-floor .fog-brewing-start select, #fogbell-floor .fog-brewing-controls select {
+:is(#fogbell-floor, .fogbell-panel-host) .fog-brewing-start select, :is(#fogbell-floor, .fogbell-panel-host) .fog-brewing-controls select {
   color: #edf2f6; background: #17283b; border: 1px solid #8b9da7; border-radius: 6px; padding: 5px 8px; max-width: 100%;
 }
 #fogbell-floor .fog-brewing-editor input:not([type=checkbox]) { width: min(30vw, 250px); min-width: 90px; }
@@ -61,14 +61,14 @@
 #fogbell-floor .fog-brewing-role-edit .fog-sheet-row { grid-template-columns: 16px 23px minmax(62px, 16%) minmax(0, 1fr); align-items: center; cursor: pointer; }
 #fogbell-floor .fog-brewing-role-edit .fog-sheet-row:has(input:checked) { background: #79b5b619; }
 #fogbell-floor .fog-brewing-role-edit .fog-sheet-row input { margin: 0; accent-color: #a9dbce; }
-#fogbell-floor .fog-brewing-start, #fogbell-floor .fog-brewing-controls { width: 100%; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-#fogbell-floor .fog-brewing-controls p, #fogbell-floor .fog-brewing-start p { flex-basis: 100%; }
-#fogbell-floor .fog-brewing-editor button[aria-pressed=true], #fogbell-floor .fog-brewing-controls button[aria-pressed=true] { background: #ecd5ad; color: #1b2433; }
-#fogbell-floor .fog-action-picker { display: grid; width: 100%; min-width: 0; gap: 7px; }
-#fogbell-floor .fog-action-picker select { width: 100%; font: inherit; }
-#fogbell-floor .fog-action-heading { color: #eed6a2; font-weight: 700; }
-#fogbell-floor .fog-action-detail { font-size: 12px; color: #c3d3dd; }
-#fogbell-floor .fog-action-receipt { padding: 6px 8px; background: #10423d79; border-inline-start: 2px solid #7bb8a6; border-radius: 4px; }
+:is(#fogbell-floor, .fogbell-panel-host) .fog-brewing-start, :is(#fogbell-floor, .fogbell-panel-host) .fog-brewing-controls { width: 100%; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+:is(#fogbell-floor, .fogbell-panel-host) .fog-brewing-controls p, :is(#fogbell-floor, .fogbell-panel-host) .fog-brewing-start p { flex-basis: 100%; }
+#fogbell-floor .fog-brewing-editor button[aria-pressed=true], :is(#fogbell-floor, .fogbell-panel-host) .fog-brewing-controls button[aria-pressed=true] { background: #ecd5ad; color: #1b2433; }
+:is(#fogbell-floor, .fogbell-panel-host) .fog-action-picker { display: grid; width: 100%; min-width: 0; gap: 7px; }
+:is(#fogbell-floor, .fogbell-panel-host) .fog-action-picker select { width: 100%; font: inherit; }
+:is(#fogbell-floor, .fogbell-panel-host) .fog-action-heading { color: #eed6a2; font-weight: 700; }
+:is(#fogbell-floor, .fogbell-panel-host) .fog-action-detail { font-size: 12px; color: #c3d3dd; }
+:is(#fogbell-floor, .fogbell-panel-host) .fog-action-receipt { padding: 6px 8px; background: #10423d79; border-inline-start: 2px solid #7bb8a6; border-radius: 4px; }
 #fogbell-floor .fog-brewing-script { width: min(745px, calc(100vw - 24px)); }
 #fogbell-floor .fog-sheet-rules { margin-block: 10px; padding: 8px; border: 1px solid #9a8c694d; border-radius: 6px; }
 #fogbell-floor .fog-sheet-rules summary { cursor: pointer; color: #ecd5ad; }

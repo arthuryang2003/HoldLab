@@ -102,9 +102,9 @@ test('elevator text compacts display numbers, but its active keys retain stable 
   assert.equal(layout.sign, '02');
   assert.deepEqual(layout.keys.map(key => key.id), [1, 4, 18, 'add']);
   assert.equal(layout.keys[1].current, true);
-  assert.equal(layout.keys[1].text, '2F   上海麻将 · 当前');
+  assert.equal(layout.keys[1].text, '2F   上海麻将 ·');
   assert.equal(layout.keys[2].text, '3F   桌球');
-  assert.equal(liftKeyLayout([{ id: 5, label: '日麻' }], 5).keys[0].text, '5F   日麻 · 当前');
+  assert.equal(liftKeyLayout([{ id: 5, label: '日麻' }], 5).keys[0].text, '5F   日麻 ·');
   assert.equal(liftKeyLayout(floors, 4, 7).sign, '07');
   const full = liftKeyLayout(Array.from({ length: 8 }, (_, i) => ({ id: i * 3 + 5, number: i + 1 })), 5);
   assert.equal(full.keys.length, 8);

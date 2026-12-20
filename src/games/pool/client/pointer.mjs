@@ -1,4 +1,4 @@
-// Only aim deltas live here. The clubhouse owns pointer lock and raw events.
+// The clubhouse owns pointer lock and raw events.
 const clamp=(value,low,high)=>Math.min(high,Math.max(low,value));
 
 export function createAimAdjuster(arc){
@@ -21,6 +21,30 @@ export function createAimAdjuster(arc){
     },
     reset(){turn=tilt=turnPending=tiltPending=0;}
   };
+}
+
+export function adjustCuePlacementTilt(tilt,dy,sensitivity=1,fine=false){
+  if(!Number.isFinite(dy))return tilt;
+  const scale=Number.isFinite(sensitivity)?clamp(sensitivity,.2,3):1;
+  // A third-person ray sweeps quickly across the cloth; use a smaller gain
+  // than the cue-aim camera to avoid jumping over the playable bed.
+  return clamp(tilt-clamp(dy,-105,105)*scale*(fine?.00065:.002),-.65,.35);
+}
+
+// The caller converts its pointer ray to table-local metres first.
+export function cuePlacementPoint(origin,direction){
+  if(![origin.x,origin.y,origin.z,direction.x,direction.y,direction.z].every(Number.isFinite)||
+    origin.y<=0||direction.y>=-1e-6)return null;
+  const length=-origin.y/direction.y;
+  return {x:origin.x+length*direction.x,z:origin.z+length*direction.z};
+}
+
+// Client hint only; the room independently validates every proposed placement.
+export function cuePlacementLegal(point,balls,{width,depth,radius,pocket}){
+  if(!point||!Number.isFinite(point.x)||!Number.isFinite(point.z))return false;
+  const {x,z}=point,ax=Math.abs(x),az=Math.abs(z);
+  if(ax>width-radius||az>depth-radius||Math.hypot(Math.min(ax,width-ax),depth-az)<pocket+radius)return false;
+  return balls.every(b=>b.id===0||b.pocketed||Math.hypot(x-b.x,z-b.z)>=2*radius);
 }
 
 // The line and the submitted direction use the same rail and contact geometry,

@@ -244,17 +244,42 @@
 
   window.HoldLabAudio = {
     playPool(event, level = 1) {
-      emitCombat(level, .19, (start, gain) => {
+      emitCombat(level, event === 'pocket' ? .19 : .058, (start, gain) => {
         if (event === 'pocket') {
           tone(start, .126, gain * .22, 236, {endFrequency: 94});
           noise(start + .045, .136, {level: gain * .18, type: 'lowpass', frequency: 680, q: .7, attack: .003});
           tone(start + .072, .078, gain * .13, 153, {endFrequency: 113});
           return;
         }
-        const cue = event === 'cue';
-        noise(start, .017, {level: gain * .21, type: 'bandpass', frequency: cue ? 1600 : 2900, q: .94, attack: .001});
-        tone(start, .034, gain * .16, cue ? 803 : 1770, {attack: .0008});
-        tone(start, .056, gain * .1, cue ? 405 : 2980, {attack: .001});
+        if (event === 'cue') {
+          noise(start, .017, {level: gain * .21, type: 'bandpass', frequency: 1600, q: .94, attack: .001});
+          tone(start, .034, gain * .16, 803, {attack: .0008});
+          tone(start, .056, gain * .10, 405, {attack: .001});
+          return;
+        }
+        const brightness = 0.85 + gain * 0.15;
+        noise(start, .015, {level: gain * .21, type: 'bandpass', frequency: 2900 * brightness, q: .94, attack: .001});
+        tone(start, .034, gain * .16, 1770 * brightness, {attack: .0008});
+        tone(start, .049, gain * .10, 2980 * brightness, {attack: .001});
+      });
+    },
+    playClocktowerPhase(phase) {
+      if (phase !== 'day' && phase !== 'night') return;
+      const root = phase === 'day' ? 440 : 293.66;
+      emit((start) => {
+        tone(start, .44, .11, root, {attack: .006});
+        tone(start, .34, .06, root * 1.51, {attack: .004});
+        tone(start, .22, .045, root * 2.03, {attack: .003});
+        tone(start, .11, .022, root * 2.68, {attack: .002});
+      });
+    },
+    playPokerAllIn() {
+      emit((start) => {
+        for (const [offset, level] of [[0, .17], [.146, .11]]) {
+          const at = start + offset;
+          tone(at, .13, level, 112, {endFrequency: 53, attack: .015});
+          tone(at, .085, level * .23, 208, {endFrequency: 96, attack: .011});
+        }
       });
     },
     playMahjong(action) {

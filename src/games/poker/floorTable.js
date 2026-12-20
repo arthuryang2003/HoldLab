@@ -169,10 +169,10 @@ class PokerFloorTable {
     if(p){
       p.ws=null;this.engine.setPlayerConnected(seat,false);
       if(!p.leftTable){
-        this.d._forfeitSng(seat);
+        this.d._forfeitSng(p.movedFromSeat??seat);
         this.engine.leavePlayer(seat);p.leftTable=true;
         if(!this.engine.seats[seat])this.players.delete(seat);
-      }else if(!preserve)this.d._forfeitSng(seat);
+      }else if(!preserve)this.d._forfeitSng(p.movedFromSeat??seat);
       this.d.saveSeatHold?.delete(uid);
     }
     this.publish();
@@ -191,7 +191,7 @@ class PokerFloorTable {
   view(uid,canManage,meta={}){
     const h=this.handles.get(uid),d=this.d;
     const player=h&&d._memberOf(h)||{clientUid:uid,seatIndex:null};
-    const info=d._memberMeta(player,{...d._meta(),...meta,isHost:canManage});
+    const info=d._memberMeta({...player,isHost:canManage},{...d._meta(),...meta});
     Object.assign(info,{isHost:meta.isHost??canManage,canManage:canManage,canManageTable:canManage,canManageSeats:canManage,
       canConfigureGame:canManage&&(d.engine.phase===PHASES.WAITING||d.sng?.state.phase==='finished'),
       canStart:canManage&&!d.paused&&this.canResume()&&d.engine.phase===PHASES.WAITING&&d.engine.canStartHand()});
@@ -275,7 +275,8 @@ class PokerFloorTable {
         p.holeCards!==null&&(!Array.isArray(p.holeCards)||p.holeCards.length!==2||!p.holeCards.every(x=>e.deck.includes(x)))||
         !p.isAI&&(!p.leftTable&&(!person||members.get(uid)!==seatIndex)))throw badSave();
       return [{...identity(person??p,uid),clientUid:uid,playerId:p.playerId,seatIndex,isAI:p.isAI,isHost:false,
-        leftTable:p.leftTable,aiDifficulty:p.aiDifficulty,aiPersona:p.aiPersona,movedFromSeat:source?.movedFromSeat}];
+        leftTable:p.leftTable,aiDifficulty:p.aiDifficulty,aiPersona:p.aiPersona,movedFromSeat:source?.movedFromSeat,
+        ...(p.isAI?{aiId:source?.aiId}:{})}];
     });
     const walks=Array.isArray(data.walkProfiles)?data.walkProfiles.flatMap(w=>{
       if(!w||!profiles.has(w.clientUid))throw badSave();

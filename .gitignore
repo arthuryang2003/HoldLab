@@ -6,5 +6,8 @@ Thumbs.db
 vendor/easytier/*.exe
 vendor/easytier/*.dll
 vendor/easytier/*.zip
+vendor/eos/
+eos.json
+game-client.json
 HoldLab_Strategy_Knowledge.md
 *.pdf

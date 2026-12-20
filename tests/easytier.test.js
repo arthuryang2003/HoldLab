@@ -29,6 +29,8 @@ test('room-code targets use the default or an explicit valid port', () => {
   assert.deepEqual(parseRoomCodeTarget('invalid'), { roomCode: 'INVALID', port: DEFAULT_PORT });
   assert.equal(formatRoomShareCode('AB12CD', DEFAULT_PORT), 'AB12CD');
   assert.equal(formatRoomShareCode('AB12CD', 37895), 'AB12CD-37895');
+  assert.equal(formatRoomShareCode('AB12CD', 37895, 'eos'), 'AB12CD');
+  assert.equal(formatRoomShareCode('AB12CD', DEFAULT_PORT, 'easytier'), `AB12CD-${DEFAULT_PORT}`);
   assert.equal(isRoomCodeOnly('ab12cd-37895'), true);
 
   for (const input of ['192.168.1.5:37890/AB12CD', 'not a code', 'AB12CD-0', 'AB12CD-65536', 'AB1', 'ABCDEFGHIJKLM']) {

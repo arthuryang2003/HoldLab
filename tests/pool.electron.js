@@ -114,7 +114,7 @@ async function run(){
   assert.equal(await js('poolFixture.mouseMove(12,-10)'),true);await paint();
   assert.notEqual(await js('poolFixture.movementYaw'),facing);
   await project({...leftEnd,z:.28},true);await paint();assert.deepEqual(await identity(),before);
-  await down(2);await up(0);await up(2);assert.equal(await js('poolMoves.length'),0);
+  await down(2);await up(0);await up(2);assert.equal(await js("poolMoves.filter(m=>m.action!=='aim').length"),0);
   await wait(()=>js(`Number(document.getElementById('pool-stage').dataset.cameraFov)>59.8`),'walk camera did not ease back to 60°');
   await js('poolFixture.setUiBlocked(true);true');assert.equal(await down(0),false);
   await js('poolFixture.setUiBlocked(false);true');
@@ -124,7 +124,7 @@ async function run(){
   assert.equal(await down(0),false,'far left input should be available to the existing cartoon interaction');
   assert.equal(await marker('aiming','false'),true);
   assert.equal(await down(2),false);assert.equal(await marker('charging','false'),true);
-  await up(2);await up(0);assert.equal(await js('poolMoves.length'),0);
+  await up(2);await up(0);assert.equal(await js("poolMoves.filter(m=>m.action!=='aim').length"),0);
 
   await project(leftEnd,true);await delay(310);assert.equal(await down(0),true);
   await wait(()=>marker('target','1'),'return to shot stance did not reset the angle');
@@ -132,7 +132,9 @@ async function run(){
   await down(2);await wait(()=>marker('charging','true'),'right hold did not charge');
   await delay(1240);await shot('02-pool-shared-aim');
   await up(2);await up(0);
-  const sent=await js('poolMoves');assert.equal(sent.length,1);
+  const previews=await js("poolMoves.filter(m=>m.action==='aim')");
+  assert.ok(previews.some(m=>m.cancel)&&previews.some(m=>m.power>0),'aim, charge or cancellation not published');
+  const sent=await js("poolMoves.filter(m=>m.action!=='aim')");assert.equal(sent.length,1);
   const input=sent[0];assert.ok(Math.abs(input.dx-1)<1e-9&&Math.abs(input.dz)<1e-9&&input.power>.7);
   assert.ok(desk.act('a',input));clearInterval(desk.timer);desk.advance(4000);assert.equal(desk.stroke.first,1);
   await shot('03-pool-shared-stroke');
@@ -153,7 +155,8 @@ async function run(){
   const loss=finishBlackEight(true,true);
   assert.equal(loss.result.winner,1);
   await publishResult(loss.moving);await publishResult(loss.result);
-  assert.equal(await victoryVisible(),false);
+  assert.equal(await victoryVisible(),true);
+  assert.equal(await js(`document.querySelector('.pool-victory strong').textContent`),'恭喜 玩家乙 获得胜利！');
   assert.equal(await js(`document.querySelector('.pool-status').textContent`),'玩家乙 获胜');
 
   const victory=finishBlackEight(false,false);

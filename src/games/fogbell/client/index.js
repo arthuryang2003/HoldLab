@@ -21,6 +21,12 @@
   const text = value => typeof value === 'string' ? value : '';
   const lists = value => Array.isArray(value) ? value : [];
   const versionOf = ({ roundId, revision }) => ({ roundId, revision });
+  const seatUid = (view, seat) => text(view?.seats?.[seat]?.uid);
+  const noteKinds = [
+    ['light', '疑善', '推测善良'], ['fog', '疑恶', '推测邪恶'],
+    ['unsure', '存疑', '暂时存疑'], ['', '', '清除标记']
+  ];
+  let panelSerial = 0;
 
   // This is a permission list projected by the server, not an inference made
   // from roles or investigation results.
@@ -35,7 +41,8 @@
 
   function mount(first, second) {
     const options = typeof first === 'function' ? { ...second, send: first } : first;
-    const { root = options?.stage, send, notify, onConfigure, onPause, onEnd } = options || {};
+    const { root = options?.stage, send, notify, onConfigure, onPause, onEnd,
+      panelToggle, panelHost, onPanelChange } = options || {};
     if (!root || typeof send !== 'function') throw new TypeError('Fogbell HUD needs a root and action sender');
     const doc = root.ownerDocument, win = doc.defaultView || env;
     const globals = name => win[name] ?? env[name];
@@ -67,18 +74,33 @@
       return svg;
     }
 
-    const box = el('aside', 'fogbell-hud');
+    const box = el(panelHost ? 'section' : 'aside', 'fogbell-hud');
+    box.id = `fogbell-panel-${++panelSerial}`;
+    box.hidden = true;
     box.setAttribute('aria-label', '血染钟楼 · 牌桌面板');
-    const toggle=button('剧本与操作',()=>setPanel(box.hidden),'fogbell-button fogbell-panel-toggle');
-    toggle.dataset.action='toggle-panel';
-    function setPanel(open){
-      box.hidden=!open;
-      toggle.setAttribute('aria-expanded',String(open));
-      toggle.textContent=open?'收起面板':'剧本与操作';
-      if(open){
-        box.scrollTop=0;
-        if(doc.pointerLockElement)doc.exitPointerLock?.();
-      }else dm.open=false;
+    const toggle = panelToggle || el('button', 'fogbell-button fogbell-panel-toggle');
+    toggle.type = 'button';
+    toggle.dataset.action = 'toggle-panel';
+    toggle.setAttribute('aria-controls', panelHost?.id || box.id);
+    toggle.setAttribute('aria-expanded', 'false');
+    const onPanelClick = () => setPanel(box.hidden);
+    toggle.addEventListener('click', onPanelClick);
+    function syncToggle() {
+      const label = ['剧本与操作', unread.size && '新私聊', unseenRole && '新身份', needsAction && box.hidden && '待操作']
+        .filter(Boolean).join(' · ');
+      if (toggle.textContent !== label) toggle.textContent = label;
+    }
+    function setPanel(open) {
+      if ((closed && open) || box.hidden === !open) return;
+      box.hidden = !open;
+      toggle.setAttribute('aria-expanded', String(open));
+      if (open) {
+        unseenRole = false;
+        box.scrollTop = 0;
+        if (doc.pointerLockElement) doc.exitPointerLock?.();
+      } else dm.open = false;
+      syncToggle();
+      onPanelChange?.(open);
     }
     const heading = el('header', 'fogbell-header');
     const title = el('h2', null, '血染钟楼'), time = el('span', 'fogbell-time');
@@ -103,7 +125,6 @@
     const historyRows = el('ol', 'fogbell-history');
     history.append(el('summary', null, '说书人公告记录'), historyRows);
     const dm = el('details', 'fogbell-fold fogbell-whisper');
-    setPanel(false);
     const dmHeading = el('summary', null, '玩家私聊');
     const dmHistory = el('ul', 'fogbell-messages'), dmTargets = el('div', 'fogbell-actions');
     dmHistory.setAttribute('aria-label', '我的私聊记录');
@@ -130,15 +151,119 @@
     const editorRoot = el('div'); editorHost.append(editorRoot);
     const tableCards=el('div','fogbell-table-cards');
     tableCards.setAttribute('aria-label','桌上玩家座位卡');
-    root.replaceChildren(tableCards, toggle, box, editorHost, scriptHost);
+    const noteHint = el('span', 'fog-seat-note-hint', '右键，或按 Shift+F10，打开仅自己可见的推理标记。');
+    noteHint.id = `${box.id}-note-hint`;
+    const noteMenu = el('div', 'fog-seat-note-menu');
+    noteMenu.setAttribute('role', 'menu');
+    noteMenu.hidden = true;
+    const noteItems = noteKinds.map(([kind, , label]) => {
+      const item = button(label, () => setSeatNote(kind), 'fog-seat-note-item');
+      item.setAttribute('role', 'menuitemradio');
+      item.tabIndex = -1;
+      noteMenu.append(item);
+      return item;
+    });
+    root.replaceChildren(tableCards, noteHint, noteMenu, ...(!panelToggle ? [toggle] : []), ...(!panelHost ? [box] : []), editorHost, scriptHost);
+    if (panelHost) {
+      panelHost.classList.toggle('fogbell-panel-host', true);
+      panelHost.replaceChildren(box);
+    }
     root.hidden = false;
 
     let view = null, target = null, closed = false, editor = null, lastPhaseText = '';
     let threads = new Map(), lastMessages = [];
-    const unread = new Map();
+    const unread = new Map(), peerButtons = new Map();
+    let unseenRole = false, needsAction = false;
+    syncToggle();
     let library,libraryOwner,brewingEditor,brewingEditorOwner,brewingSeats=5;
     let selectedTargets=[],targetPrompt='',dayKind=null,dayKey='',controlKey='',refreshTargets=null,cardTargeting=false;
     const cards=new Map();
+    // These guesses belong to this HUD only; never add them to view or an action payload.
+    const seatNotes = new Map();
+    let noteSeat = null;
+    const noteAvailable = seat => local() && seat !== view.selfSeat && !!seatUid(view, seat);
+    const closeSeatNotes = (restoreFocus = false) => {
+      if (noteSeat === null) return;
+      const card = cards.get(noteSeat);
+      noteSeat = null;
+      noteMenu.hidden = true;
+      if (restoreFocus && card && !card.host.hidden) card.action.focus({preventScroll:true});
+    };
+    function layoutNoteMenu() {
+      if (noteSeat === null) return;
+      const card = cards.get(noteSeat);
+      if (!card || card.host.hidden) return closeSeatNotes();
+      const anchor = card.host.getBoundingClientRect(), bounds = tableCards.getBoundingClientRect();
+      const inset = 4, width = noteMenu.offsetWidth, height = noteMenu.offsetHeight;
+      const left = Math.max(bounds.left + inset, Math.min(anchor.left, bounds.right - width - inset));
+      const top = anchor.bottom + inset + height <= bounds.bottom - inset ? anchor.bottom + inset : anchor.top - height - inset;
+      noteMenu.style.left = `${Math.round(left)}px`;
+      noteMenu.style.top = `${Math.round(Math.max(bounds.top + inset, top))}px`;
+    }
+    function openSeatNotes(seat, event) {
+      const card = cards.get(seat);
+      if (closed || !card || card.host.hidden || !noteAvailable(seat)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (doc.pointerLockElement) doc.exitPointerLock?.();
+      noteSeat = seat;
+      noteMenu.setAttribute('aria-label', `${seat+1} 号 ${rosterName(seat)}的推理标记 · 仅自己可见`);
+      const current = seatNotes.get(seat) ?? '';
+      noteItems.forEach((item, index) => item.setAttribute('aria-checked', String(noteKinds[index][0] === current)));
+      noteMenu.hidden = false;
+      layoutNoteMenu();
+      noteItems[noteKinds.findIndex(([kind]) => kind === current)].focus({preventScroll:true});
+    }
+    function setSeatNote(kind) {
+      if (noteSeat === null || !noteAvailable(noteSeat)) return;
+      if (kind) seatNotes.set(noteSeat, kind);
+      else seatNotes.delete(noteSeat);
+      updateSeatNote(noteSeat, cards.get(noteSeat));
+      closeSeatNotes(true);
+    }
+    function updateSeatNote(seat, card) {
+      const player = view.seats[seat], enabled = noteAvailable(seat);
+      const note = enabled && noteKinds.find(([kind]) => kind === seatNotes.get(seat));
+      card.note.hidden = !note;
+      const badge = note ? note[1] : '';
+      if (card.note.textContent !== badge) card.note.textContent = badge;
+      card.note.dataset.tone = note ? note[0] : '';
+      const label = `${seat+1} 号 ${card.name.textContent}${player.bot?'，电脑':''}`;
+      card.action.setAttribute('aria-label', note ? `${label}，我的推理：${note[2]}` : label);
+      card.action.title = enabled ? `${rosterName(seat)} · 右键添加推理标记（仅自己可见）` : rosterName(seat);
+      if (enabled) {
+        card.action.setAttribute('aria-describedby', noteHint.id);
+        card.action.setAttribute('aria-keyshortcuts', 'Shift+F10');
+      } else {
+        card.action.removeAttribute('aria-describedby');
+        card.action.removeAttribute('aria-keyshortcuts');
+      }
+    }
+    function syncSeatNotes(next) {
+      const seat = next.selfSeat;
+      if (next.floorId !== view?.floorId || next.roundId !== view?.roundId || seat !== view?.selfSeat ||
+        seatUid(next, seat) !== seatUid(view, seat) || (next.phase === 'waiting') !== (view?.phase === 'waiting')) {
+        closeSeatNotes();
+        seatNotes.clear();
+        return;
+      }
+      for (const i of seatNotes.keys()) if (seatUid(next,i) !== seatUid(view,i)) seatNotes.delete(i);
+      if (noteSeat !== null && seatUid(next,noteSeat) !== seatUid(view,noteSeat)) closeSeatNotes();
+    }
+    noteMenu.addEventListener('keydown', event => {
+      if (event.key === 'Tab') return closeSeatNotes(true);
+      if (event.key === 'Escape') {
+        event.preventDefault(); event.stopPropagation(); closeSeatNotes(true); return;
+      }
+      const index = noteItems.indexOf(doc.activeElement), length = noteItems.length;
+      const next = event.key === 'ArrowDown' ? (index+1)%length : event.key === 'ArrowUp' ? (index+length-1)%length :
+        event.key === 'Home' ? 0 : event.key === 'End' ? length-1 : -1;
+      if (next < 0) return;
+      event.preventDefault(); event.stopPropagation(); noteItems[next].focus({preventScroll:true});
+    });
+    noteMenu.addEventListener('focusout', event => { if (!noteMenu.contains(event.relatedTarget)) closeSeatNotes(); });
+    const onNoteOutside = event => { if (noteSeat !== null && !noteMenu.contains(event.target)) closeSeatNotes(); };
+    win.addEventListener('pointerdown', onNoteOutside);
     const externalObstacles=doc.querySelectorAll?.('#conn-bar, #walk-hud')??[];
     let cardFrame=null,lastLayout=-100;
     function updateCardStates(){
@@ -158,7 +283,7 @@
       if(closed)return;
       if(cards.size&&time-lastLayout>=27){
         lastLayout=time;
-        // Floating controls may cover cards, but opening them must not move the table layout.
+        // The external sidebar is outside the table viewport; only avoid HUD overlays here.
         const visible=[...externalObstacles].filter(node=>!node.hidden)
           .map(node=>node.getBoundingClientRect()).filter(r=>r.width>0&&r.height>0);
         const placed=new Map(lists(globals('HoldLab3D')?.layoutFogSeatCards?.(visible)).map(rect=>[rect.seat,rect]));
@@ -174,6 +299,7 @@
           }
           card.host.classList.toggle('fog-card-speaking',speaking);
         }
+        layoutNoteMenu();
       }
       cardFrame=win.requestAnimationFrame(layoutCards);
     }
@@ -191,20 +317,25 @@
           const host=el('div','opponent-slot fogbell-table-card');host.dataset.fogSeat=String(i);host.hidden=true;
           const face=el('span','seat-avatar'),portrait=el('span','seat-portrait');
           face.setAttribute('aria-hidden','true');portrait.append(face);
-          const name=el('span','seat-name'),nameLine=el('span','seat-name-line');nameLine.append(name);
+          const name=el('span','seat-name'),nameLine=el('span','seat-name-line');
+          const note=el('span','fog-seat-note');note.setAttribute('aria-hidden','true');nameLine.append(name,note);
           const status=el('span','seat-stack-line fog-card-status'),info=el('span','seat-identity');info.append(nameLine,status);
           const row=el('span','seat-top-row');row.append(portrait,info);
           const action=button('',()=>selectSeat(i),'seat-card is-opponent');action.append(row);
-          host.append(action);tableCards.append(host);cards.set(i,card={host,action,face,name,status});
+          action.addEventListener('contextmenu', event=>openSeatNotes(i,event));
+          action.addEventListener('keydown', event=>{
+            if(event.key==='ContextMenu'||event.shiftKey&&event.key==='F10')openSeatNotes(i,event);
+          });
+          host.append(action);tableCards.append(host);cards.set(i,card={host,action,face,name,status,note});
         }
         const avatars=globals('HoldLabProtocol')?.AVATARS??[];
         const face=(avatars.find(a=>a.id===player.avatar)??avatars[i%avatars.length])?.emoji??'●';
         if(card.face.textContent!==face)card.face.textContent=face;
         const name=rosterName(i).replace(/ · 电脑$/u,'');
-        if(card.name.textContent!==name){card.name.textContent=name;card.action.title=name;}
+        if(card.name.textContent!==name)card.name.textContent=name;
         card.host.classList.toggle('fog-card-self',i===view.selfSeat);
         card.action.classList.toggle('my-plaque',i===view.selfSeat);
-        card.action.setAttribute('aria-label',`${i+1} 号 ${name}${player.bot?'，电脑':''}`);
+        updateSeatNote(i,card);
       }
       updateCardStates();
       if(cardFrame===null)cardFrame=win.requestAnimationFrame(layoutCards);
@@ -342,6 +473,7 @@
         input.placeholder = `发给 ${rosterName(target)}`;
       }
       const count = [...unread.values()].reduce((sum, amount) => sum + amount, 0);
+      syncToggle();
       const heading = target === null ? '玩家私聊' : `私聊 · ${rosterName(target)}`;
       dmHeading.textContent = count ? `${heading}（${count} 条新消息）` : heading;
       const computer=target!==null&&view?.seats[target]?.bot;
@@ -450,20 +582,31 @@
       dmHistory.hidden = !messages.length;
       dmHistory.scrollTop = dmHistory.scrollHeight;
       const peers = new Set([...allowedWhispers(view), ...threads.keys()]);
-      dmTargets.replaceChildren(...[...peers].map(seat => {
+      for (const [seat, item] of peerButtons) {
+        if (!peers.has(seat)) { item.remove(); peerButtons.delete(seat); }
+      }
+      // Keep existing thread buttons in place when unread counts change, so a
+      // message arriving while the player is tabbing does not move their focus.
+      for (const [index, seat] of [...peers].sort((a, b) => a - b).entries()) {
+        let item = peerButtons.get(seat);
+        if (!item) {
+          item = button('', () => {
+            if (allowedWhispers(view).has(seat)) openWhisper(seat);
+            else {
+              target = seat;
+              unread.delete(seat);
+              syncCompose();
+              renderThreads();
+            }
+          }, 'fogbell-button fogbell-quiet');
+          peerButtons.set(seat, item);
+          dmTargets.insertBefore(item, dmTargets.children[index] ?? null);
+        }
         const count = unread.get(seat);
-        const item = button(count ? `${rosterName(seat)}（${count}）` : rosterName(seat), () => {
-          if (allowedWhispers(view).has(seat)) openWhisper(seat);
-          else {
-            target = seat;
-            unread.delete(seat);
-            syncCompose();
-            renderThreads();
-          }
-        }, 'fogbell-button fogbell-quiet');
+        const label = count ? `${rosterName(seat)}（${count}）` : rosterName(seat);
+        if (item.textContent !== label) item.textContent = label;
         item.setAttribute('aria-pressed', String(target === seat));
-        return item;
-      }));
+      }
     }
     function updateThreads() {
       const messages = local() ? lists(view.messages).filter(message => message &&
@@ -482,7 +625,6 @@
         if (count) previous.set(key(message), count - 1);
         else if (incoming && (other !== target || !dm.open || box.hidden)) unread.set(other, (unread.get(other) || 0) + 1);
       }
-      if(box.hidden)toggle.textContent=unread.size?'剧本与操作 · 新私聊':'剧本与操作';
       lastMessages = messages;
       dm.hidden=!local();
       syncCompose();
@@ -594,21 +736,22 @@
     }
     function update(next) {
       if (closed || !next || !Object.hasOwn(phases, next.phase)) return;
-      if (next.roundId !== view?.roundId || next.selfSeat !== view?.selfSeat) {
+      const changedSeat = next.roundId !== view?.roundId || next.selfSeat !== view?.selfSeat;
+      if (changedSeat) {
         target = null; input.value = ''; dm.open = false; status.textContent = '';
-        unread.clear(); lastMessages = [];
+        unread.clear(); lastMessages = []; unseenRole = false;
       }
-      if((next.reference&&!view?.reference)||
-        (next.phase==='waiting'&&seatIndex(next.selfSeat)&&next.selfSeat!==view?.selfSeat))setPanel(true);
-      if((next.phase!==view?.phase&&next.phase!=='waiting')||
-        (Number.isInteger(next.myIndex)&&next.myIndex!==view?.myIndex)||
-        (next.brewing?.prompt?.kind==='ravenkeeper'&&view?.brewing?.prompt?.kind!=='ravenkeeper'))setPanel(true);
+      const nextRole = next.brewing?.role ?? next.role ?? next.myIndex;
+      const prevRole = view?.brewing?.role ?? view?.role ?? view?.myIndex;
+      if (box.hidden && active(next.phase) && seatIndex(next.selfSeat) && (
+        nextRole != null && (changedSeat || nextRole !== prevRole || next.myIndex !== view?.myIndex))) unseenRole = true;
       if(narrationDialog?.open&&(!next.canManage||next.phase!=='waiting'||next.reference!==view?.reference||
         next.revision!==view?.revision||next.roundId!==view?.roundId))narrationDialog.close();
       if(next.phase!==view?.phase && next.phase!=='finished')roster.open=false;
       if(next.revision!==view?.revision||next.roundId!==view?.roundId||next.selfSeat!==view?.selfSeat){
         selectedTargets=[];cardTargeting=false;dayKind=null;
       }
+      syncSeatNotes(next);
       view = next;
       if (!managing() || view.phase !== 'waiting') closeEditor();
       const imported=view.reference?globals('HoldLabReference').parse(view.reference):null;
@@ -679,6 +822,9 @@
       clueList.hidden = clueList.childElementCount === 0;
 
       const choices = local() && !eliminated && active(view.phase) && !view.paused ? lists(view.choices) : [];
+      needsAction = local() && active(view.phase) && !view.paused && (brewing
+        ? !!(brewing.prompt && !brewing.submitted || lists(brewing.choices).length)
+        : choices.length > 0);
       const nextKey=JSON.stringify([view.floorId,view.roundId,view.revision,view.selfSeat,view.phase,view.paused,
         choices,brewing?.prompt,brewing?.choices,brewing?.submitted,brewing?.nominationStatus,brewing?.confirmedTargets,brewing?.ballot,brewing?.standings,
         lists(view.seats).map(p=>[p?.uid,p?.name,p?.alive])]);
@@ -793,20 +939,34 @@
       updateClock();
     }
     function dismiss() {
+      closeSeatNotes();
       if(narrationDialog?.open)narrationDialog.close();
       closeReader();library?.close();closeEditor(); if (scriptHost.open) scriptHost.close();
+      if (panelHost) setPanel(false);
       target = null; input.value = ''; dm.open = false; syncCompose(); renderThreads();
     }
     function destroy() {
       if (closed) return;
       closed = true;
       win.removeEventListener('fog-whisper', onWhisper);
+      win.removeEventListener('pointerdown', onNoteOutside);
+      seatNotes.clear();
+      toggle.removeEventListener('click', onPanelClick);
+      toggle.removeAttribute('aria-controls');
+      unread.clear(); unseenRole = needsAction = false;
+      setPanel(false);
       win.clearInterval(tick);
       if(cardFrame!==null)win.cancelAnimationFrame(cardFrame);
       cards.clear();
       dismiss();library?.destroy();brewingEditor?.destroy();view=null;
+      peerButtons.clear();
+      if (panelHost) {
+        panelHost.replaceChildren();
+        panelHost.classList.toggle('fogbell-panel-host', false);
+      }
       root.replaceChildren(); root.hidden = true;
     }
+    onPanelChange?.(false);
     return { update, openWhisper, openEditor, openLibrary, openNarration, show:()=>setPanel(true), dismiss, destroy, close: destroy };
   }
   return { mount, allowedWhispers };

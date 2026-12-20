@@ -1,13 +1,15 @@
 import * as T from '../../../client/vendor/three.module.js';
-import {radius,width,depth,colors} from './art.js';
+import {radius,width,depth,colors,pocketRadius} from './art.js';
 import {AIM_ARC,aimFromStand,clearEye,CUE_LENGTH,shotRig,tipAt} from './geometry.mjs';
-import {createAimAdjuster,predictContact} from './pointer.mjs';
+import {createAimAdjuster,predictContact,cuePlacementPoint,cuePlacementLegal,adjustCuePlacementTilt} from './pointer.mjs';
 export {createPoolArt} from './art.js';
 
 const clamp=T.MathUtils.clamp;
-const rules={width,depth,radius};
+const rules={width,depth,radius,pocket:pocketRadius};
 const ballColor=id=>colors[id>8?id-8:id];
-const groupName=g=>g==='solid'?'全色':g==='stripe'?'花色':'待分组';
+const groupName=g=>g==='solid'?'全色球':g==='stripe'?'双色球':'待分组';
+const difficultyName={easy:'简单',normal:'普通',hard:'困难'};
+const rackOrder=[8,1,2,3,4,5,6,7,9,10,11,12,13,14,15];
 const recoveryMs=380, victoryMs=5500, walkFov=60, aimFov=44, cueScreenRight=.27;
 
 // These points define a vertical plane through the exact cue ray. Put the
@@ -23,6 +25,32 @@ export function cueAimFrame(rig,pull=0,tilt=0){
   return {eye,look,butt,tip};
 }
 const labels={ready:'按住左键瞄准',aim:'右键蓄力 · WASD 调站位',charge:'松右键出杆 · Esc 取消',far:'靠近白球再出杆',air:'落地后再出杆'};
+
+export function poolSoundBetween(previous,next,elapsedMs){
+  if(!previous?.moving||previous.paused||next.paused||elapsedMs>180||
+    previous.floorId!==next.floorId||previous.roundId!==next.roundId||
+    previous.config.mode!==next.config.mode||previous.shots!==next.shots||previous.revision>next.revision)return null;
+  // Use the shot's record too: a scratched cue ball may already be back on the table.
+  if(next.potted?.some(id=>!previous.potted?.includes(id)))return {event:'pocket',level:1};
+  let impulse=0;
+  for(const ball of next.balls){
+    const old=previous.balls.find(other=>other.id===ball.id);
+    if(!old||old.pocketed)continue;
+    if(ball.pocketed)return {event:'pocket',level:1};
+    const delta=Math.hypot(ball.vx-old.vx,ball.vz-old.vz);
+    // A delayed frame can include several ticks of drag but no physical contact.
+    const drag=(.225+.12*Math.hypot(old.vx,old.vz))*Math.max(34,elapsedMs)/1000;
+    if(delta>Math.max(.14,drag+.035))impulse=Math.max(impulse,delta);
+  }
+  if(!next.moving)return null; // The server zeroes residual velocity when settling a shot.
+  const cue=next.balls[0];
+  if(Math.hypot(cue.vx,cue.vz)>0&&previous.balls.every(ball=>!ball.vx&&!ball.vz)){
+    return {event:'cue',level:.42+.58*(next.shot?.power??.5)};
+  }
+  if(!impulse)return null;
+  const level=.17+.83*Math.sqrt(clamp((impulse-.14)/2.4,0,1));
+  return {event:'clack',level};
+}
 
 // This controller is mounted over the existing shared club renderer. The app
 // routes input; the scene owns the frame, camera, table root, actor and canvas.
@@ -50,6 +78,7 @@ export function mount(send,{stage=document.getElementById('pool-stage'),mouseSen
   let victoryTimer=null,lastResult=null;
   let controlledCamera=null,lastFov=null,lastTilt=0,lastPull=0,baseFilmOffset=0,lastFilmOffset=null;
   let projectedCue=null,controlledActor=null;
+  let placement=null,placementNear=false,placementTilt=0,sharedPlacement=null,remotePlacementAt=-Infinity;
   const aim=createAimAdjuster(AIM_ARC);
   const foot=new T.Vector3(),eye=new T.Vector3(),look=new T.Vector3(),project=new T.Vector3();
   const baseRotation=new T.Quaternion(),aimRotation=new T.Quaternion();
@@ -59,7 +88,14 @@ export function mount(send,{stage=document.getElementById('pool-stage'),mouseSen
   const second=new T.Line(points(),new T.LineDashedMaterial({color:0xffcc74,dashSize:.024,gapSize:.018,transparent:true,opacity:.72}));
   const ring=new T.Mesh(new T.RingGeometry(radius*.83,radius,36),new T.MeshBasicMaterial({color:0xe9ffde,transparent:true,opacity:.77,side:T.DoubleSide,depthWrite:false}));
   path.frustumCulled=second.frustumCulled=false;ring.rotation.x=-Math.PI/2;worldGuide.add(path,second,ring);
+  const placementGuide=new T.Group();placementGuide.name='Pool cue placement guide';placementGuide.visible=false;
+  const ghost=new T.Mesh(new T.SphereGeometry(radius,24,16),new T.MeshBasicMaterial({color:0xf5fff7,opacity:.88,transparent:true,depthWrite:false}));
+  const placementRing=new T.Mesh(new T.RingGeometry(radius*1.13,radius*1.25,36),new T.MeshBasicMaterial({color:0x9afac6,side:T.DoubleSide}));
+  ghost.position.y=radius;placementRing.position.y=.004;placementRing.rotation.x=-Math.PI/2;placementGuide.add(ghost,placementRing);
+  const guides=new T.Group();guides.add(worldGuide,placementGuide);
+  const raycaster=new T.Raycaster(),center=new T.Vector2(),rayOrigin=new T.Vector3(),rayDirection=new T.Vector3(),localStand=new T.Vector3();
 
+  const freeCue=()=>Boolean(s?.ballInHand&&(s.localDuel||s.selfSeat===s.ballInHand.seat));
   const ready=()=>!closed&&!blocked&&stand!=null&&s?.canShoot&&!s.paused&&!s.moving&&pending==null;
   const powerAt=now=>chargeAt==null?0:clamp((now-chargeAt)/1450,0,1);
   const canReach=r=>!!r&&r.reachable!==false&&stand?.y<.13;
@@ -71,13 +107,88 @@ export function mount(send,{stage=document.getElementById('pool-stage'),mouseSen
     setFlag('aiming',String(left));setFlag('charging',String(charging));
     setFlag('reach',left?(canReach(rig)?'reachable':'unreachable'):'idle');
     const available=canAimNow();setFlag('canAim',String(available));
-    const text=left?(stand?.y>=.13?labels.air:!canReach(rig)?labels.far:charging?labels.charge:labels.aim):
-      ready()?(stand?.y>=.13?labels.air:available?labels.ready:labels.far):'';
+    const free=s?.ballInHand,own=freeCue();
+    setFlag('ballInHand',!free?'none':!own?'opponent':free.holding?'holding':'available');
+    setFlag('placement',own&&free.holding&&s.canPlaceCue?(placement?.valid?'valid':'invalid'):'idle');
+    const freeHelp=!free?'':!own?'对手获得自由球':!s.canPlaceCue?'自由球已保留，等待继续':
+      !placementNear?'靠近球桌摆放自由球':!free.holding?'自由球 · 按 E 拿起白球':
+        placement?.valid?'按 E 放置白球':placement?'此处不能放置 · 移动准星':'看向台呢 · 移动白球';
+    const text=freeHelp||(left?(stand?.y>=.13?labels.air:!canReach(rig)?labels.far:charging?labels.charge:labels.aim):
+      ready()?(stand?.y>=.13?labels.air:available?labels.ready:labels.far):'');
     if(help.textContent!==text){help.textContent=text;help.hidden=!text;}
+  }
+  let preview=null;
+  function shareAim(current,power,now){
+    if(!current){
+      if(preview&&preview.roundId===s?.roundId&&preview.revision===s.revision){
+        send({action:'aim',roundId:preview.roundId,revision:preview.revision,cancel:true});
+      }
+      preview=null;return;
+    }
+    const {dx,dz}=current;
+    if(preview){
+      const age=now-preview.at;
+      if(age<66||age<350&&Math.hypot(dx-preview.dx,dz-preview.dz)<.0005&&Math.abs(power-preview.power)<.01)return;
+    }
+    const msg={action:'aim',roundId:s.roundId,revision:s.revision,dx,dz,power};
+    if(send(msg)!==false)preview={...msg,at:now};
+  }
+  function sharePlacement(point,now){
+    if(!point){
+      if(sharedPlacement&&s?.roundId===sharedPlacement.roundId&&s.revision===sharedPlacement.revision){
+        send({action:'cue_preview',roundId:s.roundId,revision:s.revision,cancel:true});
+      }
+      sharedPlacement=null;return;
+    }
+    if(sharedPlacement){
+      const age=now-sharedPlacement.at;
+      if(age<66||age<330&&Math.hypot(point.x-sharedPlacement.x,point.z-sharedPlacement.z)<.002)return;
+    }
+    const msg={action:'cue_preview',roundId:s.roundId,revision:s.revision,x:point.x,z:point.z};
+    if(send(msg)!==false)sharedPlacement={...msg,at:now};
+  }
+  function interact(){
+    if(closed||blocked||!s?.canPlaceCue||!placementNear)return false;
+    if(pending!=null)return true;
+    const version={roundId:s.roundId,revision:s.revision};
+    if(!s.ballInHand.holding){
+      if(send({action:'cue_pickup',...version})!==false)pending=performance.now();
+    }else if(placement?.valid){
+      if(send({action:'cue_place',...version,x:placement.x,z:placement.z})!==false)pending=performance.now();
+    }
+    return true;
+  }
+  function updatePlacement(table,camera,now){
+    placement=null;placementNear=false;
+    const free=s.ballInHand,own=freeCue();
+    if(own&&stand){
+      table.root.worldToLocal(localStand.set(stand.x,stand.y,stand.z));
+      placementNear=stand.y<.13&&Math.hypot(Math.max(0,Math.abs(localStand.x)-width),Math.max(0,Math.abs(localStand.z)-depth))<.56;
+      if(free.holding&&placementNear&&s.canPlaceCue&&!blocked&&camera){
+        if(placementTilt){camera.rotateX(placementTilt);camera.updateMatrixWorld();}
+        raycaster.setFromCamera(center,camera);
+        const {origin,direction}=raycaster.ray;
+        table.root.worldToLocal(rayOrigin.copy(origin));
+        table.root.worldToLocal(rayDirection.copy(origin).add(direction)).sub(rayOrigin);
+        const point=cuePlacementPoint(rayOrigin,rayDirection);
+        if(point&&Math.abs(point.x)<=width&&Math.abs(point.z)<=depth){
+          placement={...point,valid:cuePlacementLegal(point,s.balls,rules)};
+        }
+      }
+    }
+    sharePlacement(placement?.valid?placement:null,now);
+    const shown=own?placement:now-remotePlacementAt<1200?s.cuePreview:null;
+    placementGuide.visible=Boolean(free?.holding&&shown);
+    if(placementGuide.visible){
+      placementGuide.position.set(shown.x,0,shown.z);
+      const valid=!own||placement.valid;
+      ghost.material.color.setHex(valid?0xf5fff7:0xff857a);
+      placementRing.material.color.setHex(valid?0x9afac6:0xff6656);
+    }
   }
   function clearCharge(){chargeAt=null;token=null;}
   function cancel(){
-    left=false;clearCharge();aim.reset();offset={turn:0,tilt:0};rig=null;
+    shareAim(null);left=false;clearCharge();aim.reset();offset={turn:0,tilt:0};rig=null;
     worldGuide.visible=false;setFlag('target','');inputHud();
   }
   const focusRig=()=>{
@@ -92,7 +203,7 @@ export function mount(send,{stage=document.getElementById('pool-stage'),mouseSen
     if(button===0){
       if(left)return true;
       if(!canAimNow())return false;
-      left=true;rig=focusRig();inputHud();return true;
+      left=true;rig=focusRig();shareAim(rig,0,performance.now());inputHud();return true;
     }
     if(button===2&&left){
       if(ready()&&chargeAt==null){
@@ -114,15 +225,19 @@ export function mount(send,{stage=document.getElementById('pool-stage'),mouseSen
       const strength=Math.max(.065,power);
       pending=now;stroke={at:now,pull:pullFor(rig,strength),rig,tilt:offset.tilt};
       if(send({action:'shoot',...token,dx:rig.dx,dz:rig.dz,power:strength})===false){pending=null;stroke=null;}
+      else preview=null; // Accepted shots clear the server preview in the same snapshot.
     }
     cancel();return true;
   }
   function mouseMove(dx,dy,fine=false){
-    if(closed||blocked||!left)return false;
-    if(chargeAt==null){
-      const sense=typeof mouseSensitivity==='function'?mouseSensitivity():mouseSensitivity;
-      aim.add(dx,dy,sense,fine);
+    if(closed||blocked)return false;
+    const sense=()=>typeof mouseSensitivity==='function'?mouseSensitivity():mouseSensitivity;
+    if(s?.canPlaceCue&&s.ballInHand?.holding&&placementNear){
+      placementTilt=adjustCuePlacementTilt(placementTilt,dy,sense(),fine);
+      return false; // Preserve the clubhouse's normal mouse yaw while redirecting pitch.
     }
+    if(!left)return false;
+    if(chargeAt==null)aim.add(dx,dy,sense(),fine);
     return true;
   }
   function ballGuide(r){
@@ -185,7 +300,7 @@ export function mount(send,{stage=document.getElementById('pool-stage'),mouseSen
     if(closed||!s||!table?.root)return null;
     if(!Number.isFinite(now))now=performance.now();
     dt=Number.isFinite(dt)?clamp(dt,0,.065):0;
-    if(attached!==table.root){worldGuide.removeFromParent();table.root.add(worldGuide);attached=table.root;}
+    if(attached!==table.root){guides.removeFromParent();table.root.add(guides);attached=table.root;}
     const shown=actor?.root?.getWorldPosition?.(foot)??actor?.root?.position;
     controlledActor=actor??null;
     const projections=(walk??worldFrame)?.players;
@@ -204,7 +319,10 @@ export function mount(send,{stage=document.getElementById('pool-stage'),mouseSen
       previousPower=percent;fill.style.transform='scaleX('+percent/100+')';powerText.textContent=percent+'%';charge.setAttribute('aria-valuenow',percent);
     }
     const since=Math.max(0,(now-stamp)/1000);
-    table.update(s,true,dt,s.moving&&!s.paused?Math.min(.035,since):0);setFlag('poolRevision',String(s.revision));
+    updatePlacement(table,camera,now);
+    // Removing the held white ball from the render snapshot hides it without a pocket animation.
+    const visibleState=s.ballInHand?.holding?{...s,balls:s.balls.filter(b=>b.id!==0)}:s;
+    table.update(visibleState,true,dt,s.moving&&!s.paused?Math.min(.035,since):0);setFlag('poolRevision',String(s.revision));
     ballGuide(rig);inputHud();
     if(stroke){
       const elapsed=Math.max(0,now-stroke.at);
@@ -215,13 +333,14 @@ export function mount(send,{stage=document.getElementById('pool-stage'),mouseSen
       stroke=null;
     }
     const current=left&&canReach(rig)?rig:null, pull=current?pullFor(current,power):0;
+    shareAim(current,power,now);
     aimCamera(camera,current,dt,pull);
     if(current)return {rig:current,pull,aim:true,stroke:false};
     return null;
   }
 
   const winnerName=state=>state.winner==null?null:state.seats[state.winner]?.name||
-    (state.config.mode==='duel'?'玩家 '+(state.winner+1):'你');
+    (state.config.mode!=='solo'?'玩家 '+(state.winner+1):'你');
   function hideVictory(){
     if(victoryTimer!=null)clearTimeout(victoryTimer);
     victoryTimer=null;
@@ -233,21 +352,22 @@ export function mount(send,{stage=document.getElementById('pool-stage'),mouseSen
     const result=JSON.stringify([next.floorId,next.config.mode,next.roundId]);
     if(result===lastResult)return;
     lastResult=result;
-    // Joining/reloading a finished table only restores its result. In a local
-    // duel both players share this window; otherwise celebrate only its winner.
-    if(newRound||s?.phase!=='playing'||(!next.localDuel&&next.winner!==next.selfSeat))return;
-    const duel=next.config.mode==='duel';
-    victoryKind.textContent=duel?'黑八对战 · 胜利':'单人练习 · 清台成功';
+    // Joining/reloading a finished table restores its result without replaying the announcement.
+    // Both holders see the same winner after a live duel, including when the other holder won.
+    if(newRound||s?.phase!=='playing'||next.selfSeat<0)return;
+    const duel=next.config.mode!=='solo';
+    victoryKind.textContent=duel?'黑八对战 · 本局结果':'单人练习 · 清台成功';
     victoryTitle.textContent=`恭喜 ${winnerName(next)} ${duel?'获得胜利':'成功清台'}！`;
     victory.hidden=false;
     victoryTimer=setTimeout(hideVictory,victoryMs);
   }
   function hudUpdate(){
     const pockets=s.balls.filter(ball=>ball.id&&ball.pocketed).map(ball=>ball.id);
-    const key=JSON.stringify([s.phase,s.paused,s.turn,s.moving,s.canShoot,s.canStart,s.notice,s.potted,s.foul,s.winner,s.groups,s.localDuel,s.config.mode,s.seats,pockets]);
+    const key=JSON.stringify([s.phase,s.paused,s.turn,s.moving,s.canShoot,s.canStart,s.notice,s.potted,s.foul,s.winner,s.groups,s.localDuel,s.config.mode,s.config.difficulty,s.seats,pockets,s.ballInHand,s.canPlaceCue,s.selfSeat]);
     if(key===hudKey)return;
-    hudKey=key;const dual=s.config.mode==='duel',playing=s.phase==='playing';
-    modes.textContent=dual?(s.localDuel?'本机双人 · 黑八':'双人对战 · 黑八'):'单人练习 · 黑八';
+    hudKey=key;const dual=s.config.mode!=='solo',playing=s.phase==='playing';
+    modes.textContent=s.config.mode==='ai'?`AI 对战 · ${difficultyName[s.config.difficulty]||'普通'}`:
+      dual?(s.localDuel?'本机双人 · 黑八':'双人对战 · 黑八'):'单人练习 · 黑八';
     const slots=dual?s.seats.slice(0,2):[s.seats.find(slot=>slot?.uid)||s.seats[s.turn]||s.seats[0]];
     members.replaceChildren(...slots.map((slot,i)=>{
       const panel=el('div','pool-member'+(playing&&(!dual||s.turn===i)?' current':''));
@@ -256,15 +376,22 @@ export function mount(send,{stage=document.getElementById('pool-stage'),mouseSen
     }));
     const winner=winnerName(s);
     status.textContent=s.paused?'已暂停':s.phase==='finished'?(winner?winner+(dual?' 获胜':'已清台'):'本局结束'):
-      s.moving?'球在滚动':playing?(s.canShoot?(s.localDuel?'当前玩家出杆':'轮到你出杆'):'等待对方出杆'):
+      s.moving?'球在滚动':playing?(s.ballInHand?(freeCue()?'轮到你摆放自由球':'对手的自由球'):
+        s.canShoot?(s.localDuel?'当前玩家出杆':'轮到你出杆'):s.seats[s.turn]?.isAI?'AI 瞄准中':'等待对方出杆'):
       s.canStart?'到终端开球':'等待取杆';
-    rack.replaceChildren(...s.balls.filter(b=>b.id&&!b.pocketed).map(b=>{
-      const dot=el('span','pool-dot'+(b.id>8?' stripe':''),b.id);dot.style.setProperty('--ball',ballColor(b.id));return dot;
+    const remaining=new Set(s.balls.filter(b=>!b.pocketed).map(b=>b.id));
+    rack.replaceChildren(...rackOrder.filter(id=>remaining.has(id)).map(id=>{
+      const dot=el('span','pool-dot'+(id===8?' eight':id>8?' stripe':' solid'),id);
+      dot.style.setProperty('--ball',ballColor(id));
+      dot.style.gridColumn=String(id===8?1:id>8?id-7:id+1);
+      dot.style.gridRow=id===8?'1 / 3':id>8?'2':'1';
+      dot.setAttribute('aria-label',id===8?'黑八':`${id} 号${groupName(id>8?'stripe':'solid')}`);
+      return dot;
     }));
     note.textContent=[s.foul?'犯规':'',s.notice||'',s.potted?.length?'入袋 '+s.potted.join('、'):''].filter(Boolean).join('　·　');
   }
   return {
-    frame,mouseDown,mouseUp,mouseMove,canAimNow,
+    frame,mouseDown,mouseUp,mouseMove,canAimNow,interact,
     getAimPresentation(){
       if(!projectedCue)return null;
       // The walker updates its actual shaft and torso after the camera frame.
@@ -278,32 +405,30 @@ export function mount(send,{stage=document.getElementById('pool-stage'),mouseSen
     update(next){
       if(closed||!next?.balls?.length)return;
       const now=performance.now();
-      if(s?.roundId===next.roundId&&s?.moving&&next.shots===s.shots&&!next.paused){
-        const newPot=next.balls.some(b=>b.pocketed&&s.balls.some(old=>old.id===b.id&&!old.pocketed));
-        const impact=next.balls.some(b=>!b.pocketed&&s.balls.some(old=>old.id===b.id&&!old.pocketed&&Math.hypot(b.vx-old.vx,b.vz-old.vz)>.28));
-        const strike=next.balls[0].vx**2+next.balls[0].vz**2>0&&s.balls.every(b=>!b.vx&&!b.vz);
-        if(newPot)window.HoldLabAudio?.playPool?.('pocket');
-        else if(strike)window.HoldLabAudio?.playPool?.('cue',.42+.58*(next.shot?.power??.5));
-        else if(impact&&now-lastImpact>65){window.HoldLabAudio?.playPool?.('clack');lastImpact=now;}
+      const sound=poolSoundBetween(s,next,now-stamp);
+      if(sound&&(sound.event!=='clack'||now-lastImpact>65)){
+        if(sound.event==='clack')lastImpact=now;
+        window.HoldLabAudio?.playPool?.(sound.event,sound.level);
       }
       const newRound=!s||s.floorId!==next.floorId||s.roundId!==next.roundId||s.config.mode!==next.config.mode;
       updateVictory(next,newRound);
       const changed=newRound||s?.phase!==next.phase||s?.paused!==next.paused||s?.revision!==next.revision;
-      if(changed)pending=null;
+      if(changed){pending=null;placement=null;sharedPlacement=null;placementTilt=0;}
       if(newRound||next.paused)stroke=null;
-      s=next;stamp=now;
+      s=next;stamp=now;remotePlacementAt=next.cuePreview?now:-Infinity;
       if(changed||!ready())cancel();
       hudUpdate();inputHud();
     },
     updateWalk(next){worldFrame=next;},
-    setUiBlocked(next){blocked=Boolean(next);if(blocked)cancel();else inputHud();},
-    dismiss:cancel,
+    setUiBlocked(next){blocked=Boolean(next);if(blocked){sharePlacement(null);placement=null;cancel();}else inputHud();},
+    dismiss(){sharePlacement(null);placement=null;cancel();},
     get movementYaw(){return left&&rig?Math.atan2(rig.dx,rig.dz):null;},
     close(){
       if(closed)return;
-      closed=true;hideVictory();cancel();releaseCamera();worldGuide.removeFromParent();
-      for(const object of worldGuide.children){object.geometry.dispose();object.material.dispose();}
-      for(const key of ['renderer','aiming','charging','reach','target','poolRevision','cameraFov','canAim'])delete flags[key];
+      closed=true;hideVictory();sharePlacement(null);cancel();releaseCamera();
+      guides.removeFromParent();
+      for(const guide of guides.children)for(const object of guide.children){object.geometry.dispose();object.material.dispose();}
+      for(const key of ['renderer','aiming','charging','reach','target','poolRevision','cameraFov','canAim','ballInHand','placement'])delete flags[key];
       wrap.remove();
     }
   };

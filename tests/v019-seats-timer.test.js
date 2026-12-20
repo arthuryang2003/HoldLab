@@ -154,8 +154,8 @@ test('v0.19 reconnects by client UID, updates the name and retains the ledger an
   assert.equal(retried.pot, raised.pot);
 });
 
-test('v0.19 host manages an AI seat and a guest chooses seat 4 before playing', async (t) => {
-  const { host, join } = await startRoom(t, { maxSeats: 5 });
+test('the host can add AI and a spectator can sit without disturbing the current deal', async (t) => {
+  const { host, join } = await startRoom(t, { maxSeats: 5, handOverCooldownMs: 300, turnTimeLimitSec: 30 });
   host.send({ type: 'add_ai', seatIndex: 3, difficulty: 'advanced', avatar: 'bear' });
   const withAi = await host.state((v) => v.seats[3]?.isAI);
   assert.equal(withAi.seats[3].seatIndex, 3);
@@ -189,7 +189,7 @@ test('v0.19 host manages an AI seat and a guest chooses seat 4 before playing', 
   assert.deepEqual(turn.seats[4].holeCards, ['Kc', 'Kd']);
   assert.equal(turn.seats[0].holeCards, null);
   assert.equal(turn.legalActions.callAmount, 20);
-  const observer = await join({ nickname: 'Observer', chooseSeat: true });
+  const observer = await join({ nickname: 'Observer', clientUid: 'HL-OBSERVER', chooseSeat: true });
   assert.equal(observer.initial.phase, 'preflop');
   assert.equal(observer.initial.viewerSeat, null);
   assert.equal(observer.initial.legalActions, null);
@@ -203,18 +203,70 @@ test('v0.19 host manages an AI seat and a guest chooses seat 4 before playing', 
   const joined = await observer.state(v => v.viewerSeat === 3);
   assert.equal(joined.actingSeat, 4);
   assert.equal(joined.handId, preflop.handId);
+  assert.equal(joined.seats[3].waitingForNextHand, true);
   assert.equal(joined.seats[3].inHand, false);
-  assert.equal(joined.seats[3].holeCards, null);
-  assert.equal(joined.seats[4].holeCards, null);
   assert.equal(joined.legalActions, null);
+  assert.equal(joined.myHandStrength, null);
+  assert.equal(joined.coach.available, false);
+  assert.ok(joined.seats.every(seat => seat === null || seat.holeCards === null));
+  const hostJoined = await host.state(v => v.seats[3]?.waitingForNextHand);
+  const friendJoined = await friend.state(v => v.seats[3]?.waitingForNextHand);
+  assert.equal(hostJoined.pot, turn.pot);
+  assert.deepEqual(friendJoined.legalActions, turn.legalActions);
+  assert.ok(Number.isFinite(turn.turnDeadlineMs));
+  assert.equal(friendJoined.turnDeadlineMs, turn.turnDeadlineMs);
+
+  observer.send({ type: 'add_ai', seatIndex: 2 });
+  assert.equal((await observer.receive(m => m.type === 'error')).code, 'NOT_HOST');
   host.send({ type: 'add_ai', seatIndex: 2, difficulty: 'advanced' });
-  const pendingAi = await host.receive((m) => m.type === 'error');
-  assert.equal(pendingAi.code, 'HAND_IN_PROGRESS');
-  act(friend, preflop.handId, 'fold', 'fold');
-  const ended = await friend.state((v) => v.phase === 'hand_over');
+  const aiJoined = await friend.state((v) => v.seats[2]?.waitingForNextHand);
+  assert.equal(aiJoined.seats[2].isAI, true);
+  assert.equal(aiJoined.seats[2].holeCards, null);
+  assert.deepEqual(aiJoined.legalActions, turn.legalActions);
+  assert.equal(aiJoined.turnDeadlineMs, turn.turnDeadlineMs);
+  assert.equal(aiJoined.pot, turn.pot);
+  host.send({ type: 'add_ai', seatIndex: 3 });
+  assert.equal((await host.receive(m => m.type === 'error')).code, 'SEAT_TAKEN');
+  host.send({ type: 'remove_ai', seatIndex: 2 });
+  assert.equal((await host.receive(m => m.type === 'error')).code, 'HAND_IN_PROGRESS');
+
+  act(observer, preflop.handId, 'waiter-cannot-fold', 'fold');
+  assert.equal((await observer.receive(m => m.type === 'error')).code, 'NOT_YOUR_TURN');
+  assert.equal(aiJoined.legalActions.myStreetBet, 20);
+  act(friend, preflop.handId, 'raise-from-20-to-80', 'raise', 80);
+  const raised = await friend.state(v => v.actingSeat === 0 && v.pot === 120);
+  assert.equal(aiJoined.seats[4].stack - raised.seats[4].stack, 60);
+  assert.equal(raised.seats[4].streetBet, 80);
+  await observer.state(v => v.pot === 120);
+  observer.ws.terminate();
+  await host.state(v => v.seats[3]?.connected === false);
+  const rejoined = await join({ clientUid: 'HL-OBSERVER', playerToken: welcome.playerToken });
+  assert.equal(rejoined.welcome.reconnected, true);
+  assert.equal(rejoined.initial.viewerSeat, 3);
+  assert.equal(rejoined.initial.seats[3].waitingForNextHand, true);
+  assert.equal(rejoined.initial.pot, 120);
+  assert.ok(rejoined.initial.seats.every(seat => seat === null || seat.holeCards === null));
+
+  act(host, preflop.handId, 'host-folds', 'fold');
+  const ended = await rejoined.state((v) => v.phase === 'hand_over');
   assert.equal(ended.settlement.reason, 'fold');
+  assert.deepEqual(ended.settlement.netChange, { 0: -40, 4: 40 });
+  assert.deepEqual(ended.settlement.payouts, { 4: 80 });
   assert.equal(ended.seats[3].nickname, 'Observer');
   assert.equal(ended.seats[3].stack, joined.seats[3].stack);
+  assert.equal(ended.seats[3].waitingForNextHand, true);
+  assert.equal(ended.seats[2].waitingForNextHand, true);
+  const next = await rejoined.state(v => v.handId === preflop.handId + 1);
+  const nextHost = await host.state(v => v.handId === next.handId);
+  assert.deepEqual([next.buttonSeat, next.sbSeat, next.bbSeat, next.actingSeat], [2, 3, 4, 0]);
+  assert.deepEqual(next.seats[3].holeCards, ['As', 'Ad']);
+  assert.equal(next.seats[3].streetBet, 10);
+  assert.equal(nextHost.seats[3].holeCards, null);
+  assert.equal(next.seats[3].waitingForNextHand, false);
+  assert.equal(next.seats[2].waitingForNextHand, false);
+  assert.equal(next.seats[2].inHand, true);
+  assert.equal(next.seats[2].streetBet, 0);
+  assert.equal(next.seats[2].holeCards, null);
 });
 
 test('v0.19 a turn expires into a fold when a call is owed', async (t) => {

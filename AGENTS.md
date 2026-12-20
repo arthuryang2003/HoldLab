@@ -4,6 +4,10 @@
 
 本机项目根目录为 `D:\德州程序`，GitHub 仓库为 [arthuryang2003/HoldLab](https://github.com/arthuryang2003/HoldLab)。
 
+## 版本编号
+
+- 每次发版先递增最后一位，逢 10 向前进位。例如 `0.58.1 → 0.58.2`，`0.58.9 → 0.59.0`。版本号在程序、锁文件和发布产物中保持一致。
+
 ## 开工与派工
 
 1. Astra 开工时先读 [PROJECT.md](./PROJECT.md)、[ARCHITECTURE.md](./ARCHITECTURE.md) 和 [PROGRESS.md](./PROGRESS.md)，结合现有代码确定本轮范围。讨论和文档任务按用户要求交付；进入开发时才启动实现工作。

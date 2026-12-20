@@ -8,7 +8,7 @@ module.exports = async function fogbellSmoke({ js, until, shot, getRoom, argv, w
     for(const type of ['keydown','keyup']) window.dispatchEvent(new KeyboardEvent(type,{key:'e',code:'KeyE',bubbles:true,cancelable:true}));
     return true;
   })()`);
-  const root = '#fogbell-floor';
+  const root = ':is(#fogbell-floor,#fogbell-sidebar)';
   async function click(pattern, scope = root) {
     const result = await js(`(() => {
       const list=[...document.querySelectorAll(${JSON.stringify(scope+' button')})].filter(b=>b.checkVisibility()&&!b.disabled);
@@ -35,9 +35,19 @@ module.exports = async function fogbellSmoke({ js, until, shot, getRoom, argv, w
     mouse({x:result.x,y:result.y});
   }
   async function panel(open){
-    const settled=()=>js(`document.querySelector('.fogbell-hud').hidden===${!open}`);
-    if(!await settled())await realClick('[data-action=toggle-panel]');
-    await until(settled,'panel did not toggle');
+    const settled=()=>js(`(()=>{
+      const btn=document.querySelector('#conn-bar #btn-fog-panel');
+      const aside=document.getElementById('fogbell-sidebar');
+      const canvas=document.querySelector('#scene3d-mount canvas').getBoundingClientRect();
+      const r=aside.getBoundingClientRect(),box=aside.querySelector('.fogbell-hud');
+      return btn?.checkVisibility()&&btn.getAttribute('aria-expanded')==='${open}'&&
+        aside.hidden===${!open}&&box?.hidden===${!open}&&document.getElementById('sidebar').checkVisibility()===false&&
+        (${open}?r.width>=280&&r.height>=innerHeight-2&&box.checkVisibility()&&canvas.right<=r.left+1&&box.scrollWidth<=box.clientWidth+1:
+          canvas.right>=innerWidth-3);
+    })()`);
+    if(await js(`document.getElementById('fogbell-sidebar').hidden===${open}`))await realClick('#conn-bar #btn-fog-panel');
+    await until(settled,'fogbell sidebar or canvas bounds incorrect');
+    await js('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))');
   }
   const friends=argv.includes('--whisper');
   if(friends)await js(`(()=>{
@@ -77,12 +87,13 @@ module.exports = async function fogbellSmoke({ js, until, shot, getRoom, argv, w
   await pressE();
   const table=floor.table, view=()=>table.view(actor.clientUid);
   await until(()=>view().selfSeat===mySeat,'not seated');
-  await until(()=>js(`document.querySelector('#fogbell-floor [data-action="toggle-panel"]')?.checkVisibility() && HoldLab3D.getClubPresentation()?.fogSeats?.includes(${mySeat})`),'HUD missing');
+  await until(()=>js(`document.querySelector('#conn-bar #btn-fog-panel')?.checkVisibility() && HoldLab3D.getClubPresentation()?.fogSeats?.includes(${mySeat})`),'HUD missing');
   await until(()=>js(`(()=>{const pos=HoldLab3D.getSeatCharacterScreenPos(${mySeat}),canvas=document.querySelector('#scene3d-mount canvas');return pos&&Math.abs(pos.x-canvas.clientWidth*.5)<2&&pos.y>canvas.clientHeight*.55;})()`),'seated camera not behind local model');
   await until(()=>js("HoldLab3D.getClubPresentation()?.nameplates.some(p=>p.seat==="+mySeat+")"),'own nameplate missing');
   assert.ok(await js("document.querySelector('#btn-fog-stand').checkVisibility()"));
   await shot('fogbell-seated');
-  if(await js("document.querySelector('.fogbell-hud').hidden"))await click(/剧本与操作/);
+  assert.ok(await js(`document.getElementById('fogbell-sidebar').hidden&&!document.querySelector('#fogbell-floor [data-action=toggle-panel]')`));
+  await panel(false);await panel(true);
   assert.ok(await js("!document.querySelector('.fogbell-hud').innerText.match(/封庭夜|内置玩法|编辑剧本|离座/)"));
   await shot('fogbell-waiting');
   if(argv.includes('--brewing-local')){
@@ -123,6 +134,7 @@ module.exports = async function fogbellSmoke({ js, until, shot, getRoom, argv, w
     await click(/^关闭$/,publicSheet);
     await click(/^AI 测试$/);
     await until(()=>view().brewing?.role&&view().phase==='night','no private brewing identity');
+    await until(()=>js(`HoldLab3D.getClubPresentation()?.roomTheme==='fogbell-night'`),'night lighting missing');
     assert.equal(view().narration.seats,9);assert.equal(view().seats.filter(p=>p.uid).length,9);
     assert.ok(await js("!document.querySelector('.fogbell-identity [data-action=read-ability]')"));
     await until(()=>js(`document.querySelector('.fogbell-identity .fogbell-ability')?.textContent.length`),'no role summary');
@@ -141,27 +153,27 @@ module.exports = async function fogbellSmoke({ js, until, shot, getRoom, argv, w
     })()`);
     await panel(false);
     await until(allCards,'nine real poker-style seat cards must be clickable and not overlap');
-    const positions=()=>js(`new Promise(resolve=>setTimeout(()=>resolve([...document.querySelectorAll('.fogbell-table-card:not([hidden])')].map(b=>{
-      const r=b.getBoundingClientRect();return [r.x,r.y,r.width,r.height];
-    })),100))`);
-    const closed=await positions();
+    assert.equal(await js('HoldLab3D.getClubPresentation().roomTheme'),'fogbell-day');
+    {
+      const pos=await js(`(()=>{const r=document.querySelector('${aiCard}').getBoundingClientRect();return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}})()`);
+      for(const type of ['mouseDown','mouseUp'])wc.sendInputEvent({type,button:'right',clickCount:1,...pos});
+      await realClick('.fog-seat-note-menu:not([hidden]) button:nth-of-type(2)');
+      await until(()=>js(`document.querySelector('${aiCard} .fog-seat-note')?.innerText==='疑恶'`),'seat note missing');
+      assert.ok(await allCards());
+      process.stdout.write('FOGBELL_LOCAL_NOTE_AND_LIGHT_OK\n');
+    }
     await panel(true);
-    const opened=await positions();
-    assert.equal(opened.length,9);
-    assert.ok(opened.every((rect,i)=>rect.every((v,k)=>Math.abs(v-closed[i][k])<=4)),
-      `panel displaced cards: ${JSON.stringify({closed,opened})}`);
-    assert.ok(await js(`(()=>{
-      const hud=document.querySelector('.fogbell-hud'),p=hud.getBoundingClientRect();
-      return [...document.querySelectorAll('.fogbell-table-card:not([hidden])')].some(card=>{
-        const r=card.getBoundingClientRect(),x=Math.max(r.left,p.left),y=Math.max(r.top,p.top);
-        return Math.min(r.right,p.right)-x>2&&Math.min(r.bottom,p.bottom)-y>2&&hud.contains(document.elementFromPoint(x+1,y+1));
-      });
-    })()`),'panel must cover at least one intersecting card');
+    await until(allCards,'opening sidebar obscured one of the nine seat cards');
+    await until(()=>js(`(()=>{
+      const left=document.getElementById('fogbell-sidebar').getBoundingClientRect().left;
+      return [...document.querySelectorAll('.fogbell-table-card:not([hidden])')].every(card=>card.getBoundingClientRect().right<=left);
+    })()`),'seat cards did not reflow beside sidebar');
+    process.stdout.write('FOGBELL_SIDEBAR_OK nine seats beside sidebar\n');
     assert.ok(await js(`(()=>{
       const h=document.querySelector('.fogbell-hud'),history=h.querySelector(':scope > details:has(.fogbell-history)');
       return history&&!history.hidden&&!history.open&&history.firstElementChild.textContent==='说书人公告记录'&&!h.textContent.includes('桌上座位');
     })()`));
-    await shot('fogbell-panel-overlay');
+    await shot('fogbell-sidebar');
     await panel(false);
     await until(allCards,'seat cards not clickable again after closing the panel');
     await shot('fogbell-nine-seat-cards');
@@ -376,7 +388,7 @@ module.exports = async function fogbellSmoke({ js, until, shot, getRoom, argv, w
     return;
   }
   if(friends){
-    await click(/收起面板/);
+    await panel(false);
     const WebSocket=require('ws'),info=getRoom().info;
     const peer=new WebSocket(info.localUrl),packets=[];
     peer.on('message',data=>packets.push(JSON.parse(data)));
@@ -451,9 +463,12 @@ module.exports = async function fogbellSmoke({ js, until, shot, getRoom, argv, w
     await realClick('.fog-brewing-controls [data-action=nominate]');
     await until(()=>js("!!document.querySelector('.fog-action-picker select')"),'no target picker');
     await js(`(()=>{const s=document.querySelector('.fog-action-picker select');s.value='8';s.dispatchEvent(new Event('change'));s.dataset.preserved='1';return true;})()`);
+    await panel(false);
     peer.send(JSON.stringify({type:'fog_action',floorId:1,roundId:table.roundId,revision:table.revision,kind:'whisper',target:mySeat,text:'收到，九号回复'}));
     await until(()=>view().messages.some(m=>m.text==='收到，九号回复'),'seat nine could not reply');
     await until(()=>js("document.querySelector('.fogbell-whisper summary').textContent.includes('新消息')"),'no private unread receipt');
+    assert.ok(await js("document.getElementById('fogbell-sidebar').hidden && document.getElementById('btn-fog-panel').textContent.includes('新私聊')"));
+    await panel(true);
     assert.ok(await js("document.querySelector('.fog-action-picker select[data-preserved]')?.value==='8'"));
     await realClick('.fog-action-picker .fogbell-primary');
     await until(()=>packets.some(p=>p.brewing?.ballot?.nominee===8),'nomination did not reach seat nine');

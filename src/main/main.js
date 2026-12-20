@@ -28,6 +28,11 @@ let activeGtoWorker = null;
 let gtoSeq = 0;
 let deepSeekService = null;
 let updateService = null;
+const { EosTunnel, loadEos } = require('./eosTunnel');
+const eos = new EosTunnel({
+  load: () => loadEos(path.join(app.isPackaged ? process.resourcesPath : path.join(__dirname, '../../vendor'), 'eos'), app.getPath('userData')),
+  onStatus: status => sendToRenderer('holdlab:p2p-status', status)
+});
 const easyTierManager = new EasyTierManager({
   onStatus(status) {
     sendToRenderer('holdlab:p2p-status', status);
@@ -125,6 +130,7 @@ async function stopRoom({ preserveTunnel = false } = {}) {
   ++connectionAttempt;
   const r = room;
   room = null;
+  if (!preserveTunnel) eos.stop();
   if (!preserveTunnel || easyTierManager.getStatus().state === 'error') {
     await easyTierManager.stop();
   }
@@ -160,12 +166,14 @@ async function startRoom(config, { startP2pLater = false } = {}) {
     const info = await r.start();
     if (quitting) throw new Error('程序正在退出');
     if (!startP2pLater && r.enableP2p) {
-      info.p2p = await easyTierManager.startHost({
+      const useEos = r.eosOnly;
+      info.p2p = useEos ? await eos.start('host', { roomCode: info.roomCode, roomPort: info.port }) : await easyTierManager.startHost({
         roomCode: info.roomCode,
         roomPort: info.port,
         customPeers: config.p2pPeers
       });
-      info.shareCode = formatRoomShareCode(info.roomCode, info.port);
+      if (useEos && !info.p2p.ok) throw Error(info.p2p.error);
+      info.shareCode = formatRoomShareCode(info.roomCode, info.port, useEos ? 'eos' : 'easytier');
     }
     return info;
   } catch (err) {
@@ -215,11 +223,12 @@ async function loadSavedRoom(data, checkCurrent) {
     room=candidate;
     if(candidate.enableP2p){
       try {
-        info.p2p=await easyTierManager.startHost({roomCode:info.roomCode,roomPort:info.port,customPeers:candidate.p2pPeers});
+        const options={roomCode:info.roomCode,roomPort:info.port,customPeers:candidate.p2pPeers};
+        info.p2p=candidate.eosOnly ? await eos.start('host',options) : await easyTierManager.startHost(options);
       } catch(error) {
         info.p2p={ok:false,state:'error',error:error.message}; // Keep the restored LAN room usable.
       }
-      info.shareCode=formatRoomShareCode(info.roomCode,info.port);
+      info.shareCode=formatRoomShareCode(info.roomCode,info.port,candidate.eosOnly?'eos':'easytier');
     }
     return {...info,enableP2p:candidate.enableP2p,walkEnabled:candidate.walkEnabled,
       practiceMahjong:!!snapshot.practiceGame,clubPractice:!!snapshot.clubPractice,flatTable:!!snapshot.flatTable,
@@ -268,7 +277,8 @@ function registerIpc() {
   ipcMain.handle('holdlab:create-room', (_e, opts) => queueRoomOperation(async () => {
     const o = opts || {};
     const config = {
-      port: Number.isFinite(Number(o.port)) ? Number(o.port) : DEFAULT_PORT,
+      // Isolate offline smoke rooms from a running copy of the desktop client.
+      port: Number.isFinite(Number(o.port)) ? Number(o.port) : SMOKE && !o.enableP2p ? 0 : DEFAULT_PORT,
       ...normalizeBlinds({ bigBlind: o.bigBlind, smallBlind: o.smallBlind }),
       turnTimeLimitSec: normalizeTurnTimeLimit(o.turnTimeLimitSec),
       startingStack: Number(o.startingStack) || 2000,
@@ -279,6 +289,7 @@ function registerIpc() {
       clubPractice: o.clubPractice === true && o.startGame === 'empty' && o.walkEnabled === true && !o.enableP2p && Number(o.port) === 0,
       walkEnabled: require('../shared/protocol').clubGame(o.startGame)?.supports2D===false || o.walkEnabled === true,
       enableP2p: Boolean(o.enableP2p),
+      transport: o.transport === 'eos' ? 'eos' : 'easytier',
       p2pPeers: o.p2pPeers
     };
     if (o.mode === 'sng') Object.assign(config, { mode: 'sng', sng: o.sng });
@@ -310,7 +321,7 @@ function registerIpc() {
     return {
       ok: true,
       ...info,
-      shareCode: formatRoomShareCode(info.roomCode, info.port),
+      shareCode: formatRoomShareCode(info.roomCode, info.port, snapshot.transport === 'eos' ? 'eos' : 'easytier'),
       lanUrl: info.localUrl,
       lanInviteUrl: lanAddress ? `ws://${formatInviteAddress(lanAddress, info.port)}` : info.localUrl
     };
@@ -323,6 +334,11 @@ function registerIpc() {
       return { ok: false, error: '待启动跨网直连的房间已变更' };
     }
     ++connectionAttempt;
+    if (current.eosOnly) {
+      await easyTierManager.stop();
+      return eos.start('host', { roomCode, roomPort });
+    }
+    eos.stop();
     return easyTierManager.startHost({
       roomCode,
       roomPort,
@@ -340,6 +356,13 @@ function registerIpc() {
     const { roomCode } = options;
     const isCancelled = () => quitting || attempt !== connectionAttempt;
     const cancelled = { ok: false, error: '跨网直连操作已取消' };
+    eos.stop();
+    if (options.transport === 'eos') {
+      await easyTierManager.stop();
+      if (isCancelled()) return cancelled;
+      const result = await eos.start('client', { roomCode });
+      return isCancelled() ? cancelled : result;
+    }
     sendToRenderer('holdlab:p2p-status', { role: 'client', state: 'lan_search', roomCode });
     const lan = await discoverRoomOnLan({ roomCode, timeoutMs: 800 });
     if (isCancelled()) return cancelled;
@@ -354,10 +377,12 @@ function registerIpc() {
   });
   ipcMain.handle('holdlab:p2p-stop', async () => {
     ++connectionAttempt;
+    eos.stop();
     await easyTierManager.stop();
     return true;
   });
-  ipcMain.handle('holdlab:p2p-status', () => easyTierManager.getStatus());
+  ipcMain.handle('holdlab:eos-available', () => Boolean(eos.load()));
+  ipcMain.handle('holdlab:p2p-status', () => eos.session ? eos.status : easyTierManager.getStatus());
   const MODEL_ALLOWLIST = new Set([
     'dealer-miku.glb', 'dealer-sakura.glb', 'dealer-yuki.glb', 'exterior-bund.glb',
     'avatar-bear.glb', 'avatar-shark.glb', 'avatar-lion.glb', 'avatar-shiba.glb', 'avatar-fox.glb', 'avatar-rabbit.glb'
@@ -458,7 +483,7 @@ function runSmoke(win) {
   wc.on('render-process-gone', (_e, d) => finish(false, `render-process-gone ${d && d.reason}`));
   wc.on('preload-error', (_e, p, err) => errors.push(`preload ${err && err.message}`));
   wc.on('did-fail-load', (_e, code, desc) => finish(false, `did-fail-load ${code} ${desc}`));
-  const timer = setTimeout(() => finish(false, 'timeout'), argv.some(a=>['--smoke-lift','--smoke-pool','--smoke-saves','--smoke-characters'].includes(a))?120000:60000);
+  const timer = setTimeout(() => finish(false, 'timeout'), argv.some(a=>['--smoke-lift','--smoke-pool','--smoke-saves','--smoke-characters','--smoke-eos-host'].includes(a))?120000:60000);
   wc.once('did-finish-load', () => {
     setTimeout(async () => {
       try {
@@ -501,7 +526,7 @@ function runSmoke(win) {
             for(const e of controls){
               if(scroll)e.scrollIntoView({block:'nearest'});
               const r=e.getBoundingClientRect(), name=e.id||e.getAttribute('aria-label')||e.textContent.trim();
-              if(r.left<-1||r.top<-1||r.right>innerWidth+1||r.bottom>innerHeight+1||r.width<14||r.height<14){problems.push(name+': outside viewport');continue;}
+              if(r.left<-1||r.top<-1||r.right>innerWidth+1||r.bottom>innerHeight+1||r.width<14||r.height<14){problems.push(name+': outside viewport '+JSON.stringify([r.x,r.y,r.width,r.height,innerWidth,innerHeight,scrollX,scrollY,root.parentElement.scrollTop]));continue;}
               if(e.tagName==='BUTTON'&&(e.scrollWidth>e.clientWidth+3||e.scrollHeight>e.clientHeight+3)){problems.push(name+': clipped label');continue;}
               const hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);
               if(!e.disabled&&!(hit===e||e.contains(hit)))problems.push(name+': covered by '+(hit?.id||hit?.className||hit?.tagName||'none'));
@@ -564,6 +589,29 @@ function runSmoke(win) {
           await shot('lobby');
         };
         if (shotPath || argv.some(a=>a==='--smoke-lift'||a==='--smoke-mahjong')) await verifyLobby();
+        if(argv.includes('--smoke-eos-host')){
+          await until(()=>js(`document.querySelector('#form-create .room-transport option[value=eos]')?.disabled===false`),'EOS components or local configuration unavailable');
+          await js(`(()=>{
+            const route=document.querySelector('#form-create .room-transport');
+            if(route.value!=='eos') throw Error('EOS should be the default host transport');
+            document.getElementById('create-enable-p2p').checked=true;
+            document.getElementById('btn-create').click();
+          })()`);
+          await js(`new Promise(resolve=>{
+            const btn=document.getElementById('btn-create');
+            const check=()=>{if(!btn.disabled){observer.disconnect(); resolve(true);}};
+            const observer=new MutationObserver(check);observer.observe(btn,{attributes:true});check();
+          })`);
+          if(!room?.eosOnly || eos.status?.state!=='ready') throw Error(eos.status?.error || 'EOS host was not ready');
+          await until(()=>room?._currentHost()?.ws?.readyState===1 && js(`document.getElementById('conn-ping').title.includes('平均')`),'EOS local host failed to join');
+          process.stdout.write('EOS_HOST_READY_OK\n');
+          await stopRoom();
+          return complete();
+        }
+        if(argv.includes('--smoke-network')){
+          await require('./networkSmoke')({js,until});
+          return complete();
+        }
         if(argv.includes('--smoke-saves')){
           if(!userDataArg)throw Error('save smoke requires isolated user data');
           await require('./saveSmoke')({argv,js,until,verifyControls,shot,getRoom:()=>room,wc});
@@ -828,7 +876,7 @@ function runSmoke(win) {
             Object.assign(after,{x:center,z:L.doorZ+L.keypadDepth-2.3,dx:0,dz:0,expires:0});room.social.world(1).send();
             await until(async()=> (await frame())?.keys.some(k=>k.id===later.id),'renumbered floor lost its stable physical key');
             await tune(later.id);
-            await until(()=>js(`document.getElementById('lift-hint').textContent.includes('前往 2F · 上海麻将')`),'elevator did not use the new visible floor number');
+            await until(()=>js(`document.getElementById('lift-hint').textContent.includes('前往 2F · 上海麻将 · 0/4 入座 · 等待中')`),'elevator floor, available seats or phase missing');
             await shot('lift-renumbered-key');
             await interact();
             await until(()=>room.social.world(later.id).actors.size===1,'renumbered key took passenger to the wrong floor');
@@ -1057,7 +1105,10 @@ function runSmoke(win) {
         const res = await wc.executeJavaScript(`(async () => {
           const btn = document.getElementById('btn-ai-start');
           if (!btn) return { ok: false, detail: 'no #btn-ai-start button' };
-          const classic = !${argv.includes('--smoke-walk')};
+          const midJoin = ${argv.includes('--smoke-midjoin')};
+          const sngLate = ${argv.includes('--smoke-sng-late')};
+          const denyLate = ${argv.includes('--deny-late')};
+          const classic = !midJoin && !${argv.includes('--smoke-walk')};
           const tournament = ${argv.includes('--smoke-sng')};
           const friend = !classic || ${argv.includes('--smoke-friend')};
           const byId = id => document.getElementById(id);
@@ -1106,7 +1157,7 @@ function runSmoke(win) {
           const walking = () => !!document.querySelector('#walk-hud:not([hidden])');
           const seatActionsHidden = () => ['waiting-cta', 'rebuy-cta', 'btn-sng-withdraw'].every(id => byId(id).hidden);
           if (!classic) {
-            if (!await waitFor(walking)) return { ok: false, detail: 'missing walk HUD' };
+            if (!await waitFor(walking)) return { ok: false, detail: ['missing walk HUD',byId('lobby-error').textContent,window.__holdlabErrors,document.body.innerText.slice(0,160)] };
             if(!await waitFor(()=>window.HoldLab3D?.getClubPresentation()?.game==='empty'&&window.HoldLab3D.getClubPresentation().pokerVisible===false))return {ok:false,detail:'poker visible in empty club'};
             if (!seatActionsHidden()) return { ok: false, detail: 'seat controls visible while walking' };
             byId('btn-table-options').click();
@@ -1131,8 +1182,9 @@ function runSmoke(win) {
             const steps=[...options.querySelectorAll('.settlement-step')].map(b=>b.getBoundingClientRect());
             if(steps.length!==4||steps.some(r=>Math.abs(r.width-32)>1||Math.abs(r.height-32)>1))return {ok:false,detail:'settlement control geometry '+JSON.stringify(steps)};
             if(!byId('btn-pause-toggle').hidden)return {ok:false,detail:'pause visible before opening hand'};
-            byId('desk-capacity').value='2';byId('apply-desk').click();
-            if(!await waitFor(()=>byId('opponents').children.length===1))return {ok:false,detail:'desk capacity not applied'};
+            const capacity=midJoin?3:2;
+            byId('desk-capacity').value=String(capacity);byId('apply-desk').click();
+            if(!await waitFor(()=>byId('opponents').children.length===capacity-1))return {ok:false,detail:'desk capacity not applied'};
             if(!classic){
               byId('btn-table-options').click();
               const add=[...document.querySelectorAll('#poker-terminal-seats button')].find(b=>b.textContent==='添加 AI');
@@ -1146,6 +1198,12 @@ function runSmoke(win) {
               if(!await waitFor(()=>options.open&&[...document.querySelectorAll('#poker-terminal-seats button')].some(b=>b.textContent==='移除 AI')))return {ok:false,detail:'AI did not return to table settings'};
               if(byId('create-stack').value!==String(Number(initialStack)+100))return {ok:false,detail:'adding AI reset table settings'};
               byId('create-stack').value=initialStack;
+              if(sngLate){
+                byId('create-mode').value='sng';byId('create-mode').dispatchEvent(new Event('change'));
+                const control=byId('create-sng-late-join');
+                if(!control.checkVisibility()||control.value!=='allow')return {ok:false,detail:'late entry not available by default'};
+                if(denyLate)control.value='deny';
+              }
               if(!options.open||byId('save-start').disabled)return {ok:false,detail:'no club start control'};
               byId('save-start').click();
             }else {
@@ -1170,6 +1228,57 @@ function runSmoke(win) {
           const hasCards = () => !walking() &&
             document.querySelectorAll('#my-seat .playing-card:not(.back)').length === 2;
           if (!await waitFor(hasCards)) return { ok: false, detail: 'missing private cards after seating ' + document.body.innerText.slice(0, 320) };
+          if (midJoin) {
+            const hand = byId('hud-hand-badge').textContent;
+            byId('btn-table-options').click();
+            const seatButton = text => [...document.querySelectorAll('#poker-terminal-seats button')].find(b=>b.textContent===text);
+            const add = seatButton('添加 AI');
+            if(sngLate){
+              const summary=byId('active-game-summary').textContent;
+              if(!summary.includes(denyLate?'禁止中途入座':'允许中途入座'))return {ok:false,detail:'wrong SNG option: '+summary};
+              const remove = seatButton('移除 AI');
+              if(!remove?.checkVisibility() || remove.disabled || !add || add.disabled!==denyLate) return {ok:false,detail:'SNG removal must be independent of late registration'};
+              const dialog = byId('remove-ai-confirm');
+              remove.click();
+              if(!dialog.open || document.activeElement?.value!=='cancel')return {ok:false,detail:'missing removal confirmation'};
+              dialog.querySelector('[value=cancel]').click();
+              await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+              if(!seatButton('移除 AI') || dialog.open || seatButton('本手后移除'))return {ok:false,detail:'cancel removed AI'};
+              if(denyLate){
+                seatButton('移除 AI').click();
+                dialog.querySelector('[value=remove]').click();
+                if(!await waitFor(()=>seatButton('本手后移除')?.disabled))return {ok:false,detail:'AI removal did not queue: '+byId('poker-terminal-seats').innerText};
+                byId('table-options-close').click();
+                if(!hasCards()||hand!==byId('hud-hand-badge').textContent)return {ok:false,detail:'removal changed the current hand'};
+                const fold=byId('btn-fold');
+                if(!await waitFor(()=>fold.checkVisibility()&&!fold.disabled))return {ok:false,detail:'no fold after removal'};
+                fold.click();
+                if(!await waitFor(()=>byId('hud-sng-badge').textContent.startsWith('冠军 · ')))return {ok:false,detail:'no champion after last AI left'};
+                byId('btn-table-options').click();
+                const freed=await waitFor(()=>byId('table-options').open && !seatButton('移除 AI') && !seatButton('本手后移除'));
+                byId('table-options-close').click();
+                return {ok:freed,hasBridge:!!window.holdlab,detail:'removed AI still occupies a seat'};
+              }
+            }
+            if (!add?.checkVisibility() || add.disabled || seatButton('移除 AI')?.disabled !== !sngLate) return {ok:false,detail:'wrong mid-hand permissions'};
+            add.click();
+            byId('add-ai-confirm').click();
+            if (!await waitFor(()=>byId('poker-terminal-seats').textContent.includes('下手参赛'))) return {ok:false,detail:'new AI did not queue'};
+            byId('table-options-close').click();
+            return {ok:hasCards() && hand===byId('hud-hand-badge').textContent,hasBridge:!!window.holdlab,detail:'mid-hand AI changed the hand'};
+          }
+          if (tournament && !friend && ${argv.includes('--smoke-remove-ai')}) {
+            const remove = document.querySelector('#opponents .seat-remove-ai');
+            if (!remove?.checkVisibility() || remove.disabled) return {ok:false,detail:'no 2D remove control'};
+            remove.click();
+            const dialog = byId('remove-ai-confirm');
+            if (!dialog.open) return {ok:false,detail:'missing 2D confirm'};
+            dialog.querySelector('[value=remove]').click();
+            byId('btn-table-options').click();
+            const pending = await waitFor(()=>byId('table-options').open && byId('poker-terminal-seats').textContent.includes('本手后移除'));
+            byId('table-options-close').click();
+            return {ok:pending && hasCards(),hasBridge:!!window.holdlab,detail:'2D SNG did not keep hand during removal'};
+          }
           if (byId('hud-sng-badge').hidden === tournament) return { ok: false, detail: 'incorrect game mode' };
           if (tournament && byId('sng-next-blinds').textContent !== '32 / 64') {
             return { ok: false, detail: 'custom blind schedule missing' };
@@ -1378,7 +1487,9 @@ function runSmoke(win) {
         if (!res.ok) return finish(false, `dom check failed: ${JSON.stringify(res.detail)}`);
         if (!res.hasBridge) return finish(false, 'preload bridge missing');
         if(argv.includes('--smoke-characters') && (argv.includes('--smoke-friend') || argv.includes('--smoke-walk'))) process.stdout.write('DEALER_APPLAUSE_OK\n');
-        if(argv.includes('--smoke-walk'))process.stdout.write('CLUB_POKER_SETTINGS_AUTO_SNG_OK\n');
+        if(argv.includes('--smoke-sng-late'))process.stdout.write(argv.includes('--deny-late')?'SNG_CLOSED_OK SNG_AI_REMOVAL_OK\n':'SNG_LATE_JOIN_OK\n');
+        else if(argv.includes('--smoke-midjoin'))process.stdout.write('POKER_MIDJOIN_OK\n');
+        else if(argv.includes('--smoke-walk'))process.stdout.write('CLUB_POKER_SETTINGS_AUTO_SNG_OK\n');
         await verifyControls('#conn-bar');
         if (allErrors.length) return finish(false, `renderer errors: ${allErrors.join(' | ')}`);
         finish(true);
@@ -1477,6 +1588,7 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', () => {
   quitting = true;
+  eos.stop();
   easyTierManager.stopSync();
   stopActiveGtoWorker();
   if (room) {

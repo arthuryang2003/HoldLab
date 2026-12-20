@@ -5,8 +5,7 @@ const { applyDeskSettings } = require('../games/poker/deskSettings');
 const { WalkRoom } = require('./walk');
 const { validateClubSave } = require('./socialSave');
 const { CLIENT_MSG: C, SERVER_MSG: S, CLUB_LAYOUT: L, clubGame, AVATARS } = require('../shared/protocol');
-
-const FRAME_PATTERN = /^[A-Za-z0-9+/]{854}==$/;
+const { MAX_VOICE_BACKLOG, validVoiceFrame } = require('./voicePacket');
 const RESUME_MS = 60_000, FLOOR_LIMIT = 8;
 const MAHJONG_GAMES = new Set(['riichi','shanghai']);
 const reconnectSeat = game => game==='poker'||game==='fogbell';
@@ -167,7 +166,7 @@ class SocialFloors {
     const {table,game}=floor;
     if(!table||this.hasPoolCue(uid))return false;
     if(game==='pool')return table.phase!=='playing'&&table.seats[seat]===null&&
-      !((table.config.mode==='solo'||table.localDuel)&&table.occupied);
+      !((table.config.mode!=='duel'||table.localDuel)&&table.occupied);
     const reserved=table.seats.indexOf(uid);
     if(game==='poker')return table.available(uid,seat);
     if(reserved>=0)return seat===reserved;
@@ -411,7 +410,9 @@ class SocialFloors {
     for(const floor of this.floors.values())this.disposeFloor(floor);
   }
   disposeFloor(floor){
-    floor.walk?.stop();floor.walkers?.clear();floor.table?.members.clear();floor.table?.reset();
+    floor.walk?.stop();floor.walkers?.clear();floor.table?.members.clear();
+    if(floor.game==='pool'&&floor.table?.destroy)floor.table.destroy();
+    else floor.table?.reset();
   }
   deleteBlock(floor, now=Date.now()){
     if(floor.id===this.startFloor)return '首层不能删除';
@@ -451,6 +452,10 @@ class SocialFloors {
       occupied:f.table?this.tableOccupancy(f):this.isBasePoker(f.id)?[...this.room.players.values()].filter(p=>!p.leftTable).length:0,
       phase:f.table?.phase??(this.isBasePoker(f.id)?this.room.engine.phase:'waiting'),paused:f.table?.paused??(this.isBasePoker(f.id)&&this.room.paused),ownerUid:f.owner??null}));
   }
+  voiceOpus(floor, crossFloor = this.crossFloor) {
+    for (const e of this.members.values()) if ((crossFloor || e.floor === floor) && e.voiceOpus !== true) return false;
+    return true;
+  }
   publishFloors() {
     if(!this.members.size)return;
     const members=[...this.members.values()].map(e=>({uid:e.player.clientUid,nickname:e.player.nickname,floor:e.floor,
@@ -459,7 +464,7 @@ class SocialFloors {
     for(const [ws,e] of this.members)this.send(ws,{type:S.FLOOR_STATE,floor:e.floor,game:this.floors.get(e.floor).game,floors,counts:floors.map(f=>f.people),walkRules:{...this.room.walkRules},canManageTable:this.owner(ws,e,this.floors.get(e.floor)),members:members.map(p=>({...p,micOn:p.micOn&&(this.crossFloor||p.floor===e.floor)})),
       seated:this.isBasePoker(e.floor)?e.player.seatIndex!=null:e.seated,practice:this.practice&&this.host(ws),
       basePoker:this.isBasePoker(e.floor),clubPractice:this.clubPractice,flatTable:this.flatTable,holdingCue:!!e.poolCue,cueFloor:e.poolCue?.floor??null,
-      waitingForSavedPlayers:this.missingSaved(this.floors.get(e.floor)),crossFloor:this.crossFloor,isHost:this.host(ws),canManageFloors:!this.practice&&!this.flatTable&&this.host(ws)});
+      waitingForSavedPlayers:this.missingSaved(this.floors.get(e.floor)),crossFloor:this.crossFloor,voiceOpus:this.voiceOpus(e.floor),isHost:this.host(ws),canManageFloors:!this.practice&&!this.flatTable&&this.host(ws)});
   }
   publishOne(ws,e){
     const f=this.floors.get(e.floor);if(e.joining||!f.table)return;
@@ -486,7 +491,7 @@ class SocialFloors {
       view.waitReason=view.notice='等待持杆者回到所属球桌';
     }
     const seated=new Set([...this.members.values()].filter(p=>p.floor===f.id&&p.seated&&!p.ride).map(p=>p.player.clientUid));
-    view.seats=view.seats.map(s=>({...s,away:!!s.uid&&!seated.has(s.uid)}));
+    view.seats=view.seats.map(s=>({...s,away:!!s.uid&&!s.isAI&&!seated.has(s.uid)}));
     const actor=e.poolCue&&f.walk.actors.get(ws);
     this.send(ws,{...view,floorId:f.id,
       ...(actor?{walkOrigin:e.poolCue.origin,walk:walkPoint(actor)}:{}),...(missing?{waitReason}:{}),
@@ -578,17 +583,19 @@ class SocialFloors {
   configureAndStartPool(ws,e,f,msg){
     if(!e||e.ride||msg.floorId!==e.floor||!this.authorizePoolTerminal(ws,e,f))return;
     const t=f.table,mode=msg.config?.mode;
-    if(!['solo','duel'].includes(mode)||Object.hasOwn(msg,'end')||Object.hasOwn(msg,'paused')||
-       msg.roundId!==t.roundId||msg.revision!==t.revision||t.phase!=='waiting'){
+    if(!['solo','duel','ai'].includes(mode)||Object.hasOwn(msg,'end')||Object.hasOwn(msg,'paused')||
+       msg.roundId!==t.roundId||msg.revision!==t.revision||!['waiting','finished'].includes(t.phase)){
       this.notice(ws,'牌桌已变化，请重新打开终端确认。');return;
     }
     if(e.poolCue?(this.cueHome(e)!==f||msg.heldPool!==true||msg.confirmRestart!==false):msg.heldPool!==undefined){
       this.notice(ws,'请使用本层终端确认桌球设置。');return;
     }
-    if(this.missingSaved(f)||!t.canResume()||t.occupied!==(mode==='solo'||t.practice?1:2)){
+    if(this.missingSaved(f)||!t.canResume()||t.occupied!==(mode!=='duel'||t.practice?1:2)){
       this.notice(ws,'请等所需持杆者回到此层后再开始。');return;
     }
-    if(mode!==t.config.mode&&!(e.poolCue?t.configureHeld({mode},msg):t.configure({mode})))return;
+    const config=mode==='ai'?{mode,difficulty:msg.config.difficulty??'normal'}:{mode};
+    const changed=mode!==t.config.mode||(mode==='ai'&&config.difficulty!==t.config.difficulty);
+    if(changed&&!(e.poolCue?t.configureHeld(config,msg):t.configure(config)))return;
     t.start();f.walk.send();
   }
   configureHeldPool(ws,e,f,msg){
@@ -601,8 +608,8 @@ class SocialFloors {
     }
     if(this.missingSaved(f)){this.waitingSaved(ws);return;}
     const {config,roundId,revision,confirmRestart}=msg;
-    if(!f.table.configureHeld({mode:config?.mode},{roundId,revision,confirmRestart})){
-      this.notice(ws,f.table.phase==='waiting'?'未更改玩法：请核对当前设置，单人仅允许一位持杆者。':'未更改玩法：请先在终端结束本局，再切换玩法。');
+    if(!f.table.configureHeld({mode:config?.mode,difficulty:config?.difficulty},{roundId,revision,confirmRestart})){
+      this.notice(ws,f.table.phase==='waiting'?'未更改玩法：请核对当前设置，单人清台和 AI 对战只需一位持杆者。':'未更改玩法：请先在终端结束本局，再切换玩法。');
     }else f.walk.send();
   }
   interact(ws,e){
@@ -889,7 +896,7 @@ class SocialFloors {
           else if(f.game==='pool'&&e.poolCue&&msg.config!==undefined){
             this.notice(ws,'持杆时切换玩法，请先确认当前桌球局面。');
           }else if(msg.config!==undefined&&(!msg.config||!f.table.configure(this.practice&&MAHJONG_GAMES.has(f.game)?{...msg.config,ai:3}:msg.config))){
-            this.notice(ws,f.game==='pool'?'请先结束对局，且仅留一位持杆者后再切换到单人。':'当前无法应用牌桌设置。规则和时间只能在开局前修改。');
+            this.notice(ws,f.game==='pool'?'请先结束对局，且仅留一位持杆者后再切换到单人清台或 AI 对战。':'当前无法应用牌桌设置。规则和时间只能在开局前修改。');
           }
         }else if(msg.end===true)this.notice(ws,'只有房主或本桌桌主可以结束牌局。');
       }
@@ -899,7 +906,22 @@ class SocialFloors {
       if((msg.type===C.POOL_ACTION)!==(floor?.game==='pool'))return true;
       if(floor?.table&&floor.game!=='poker'&&floor.game!=='fogbell'&&!e.ride&&msg.floorId===e.floor){
         const canManage=this.owner(ws,e,floor);
-        if(floor.game==='pool'&&msg.action==='start')this.startPool(ws,e,floor,msg);
+        if(floor.game==='pool'&&['aim','cue_preview'].includes(msg.action)){
+          // A transient cue preview is not a move or a save-worthy table change.
+          // Only the current holder can produce one; avoid echoing it to its source.
+          if(!e.seated||this.cueHome(e)!==floor)return true;
+          const now=Date.now();
+          // Allow a quick cancel/re-aim, but don't let alternating packets
+          // evade the rate limit for full-table broadcasts.
+          const credits=Math.min(3,(e.poolAimCredits??3)+Math.max(0,now-(e.poolAimAt??now))/40);
+          if(msg.cancel!==true&&credits<1)return true;
+          if(floor.table.act(e.player.clientUid,msg)){
+            e.poolAimAt=now;e.poolAimCredits=credits-(msg.cancel===true?0:1);
+            for(const [peer,entry] of this.members){
+              if(peer!==ws&&entry.floor===floor.id&&!entry.ride)this.publishOne(peer,entry);
+            }
+          }
+        }else if(floor.game==='pool'&&msg.action==='start')this.startPool(ws,e,floor,msg);
         else if(msg.action==='pause'||msg.action==='resume'){
           if(canManage&&(e.seated||this.flatTable||floor.game==='pool'))this.setPause(ws,floor,msg.action==='pause');
         }else if(e.seated&&(msg.action!=='start'||canManage)){
@@ -917,17 +939,32 @@ class SocialFloors {
       return true;
     }
     if(msg.type===C.VOICE_PRESENCE){
-      if(e&&msg.floorId===e.floor&&!e.ride&&typeof msg.enabled==='boolean'&&!!e.micOn!==msg.enabled){e.micOn=msg.enabled;this.publishFloors();}
+      if(e&&msg.floorId===e.floor){
+        let changed=false;
+        // A connection may announce support once, and downgrade once if its encoder fails.
+        if((msg.opus===true&&e.voiceOpus===undefined)||(msg.opus===false&&e.voiceOpus===true)){
+          e.voiceOpus=msg.opus;changed=true;
+        }
+        if(!e.ride&&typeof msg.enabled==='boolean'&&!!e.micOn!==msg.enabled){e.micOn=msg.enabled;changed=true;}
+        if(changed)this.publishFloors();
+      }
       return true;
     }
     if(msg.type===C.SET_VOICE_SCOPE){
       if(e&&this.host(ws)&&typeof msg.crossFloor==='boolean'&&msg.crossFloor!==this.crossFloor){this.crossFloor=msg.crossFloor;if(this.crossFloor)for(const peer of this.members.values())peer.micOn=false;this.publishFloors();}return true;
     }
     if(msg.type===C.VOICE_FRAME){
-      const audio=msg.audio;if(!e||e.ride||(msg.floorId!==undefined&&msg.floorId!==e.floor)||typeof audio!=='string'||audio.length!==856||!FRAME_PATTERN.test(audio))return true;
+      const { audio, codec }=msg;
+      if(!e?.micOn||e.ride||e.joining||(msg.floorId!==undefined&&msg.floorId!==e.floor))return true;
+      // Charge invalid packets too; do not repeatedly decode hostile base64.
       const now=Date.now();e.tokens=Math.min(12,e.tokens+Math.max(0,now-e.last)*.055);e.last=now;if(e.tokens<1)return true;e.tokens--;
-      const packet={type:S.VOICE_FRAME,speaker:e.player.clientUid,floor:e.floor,audio};
-      for(const [other,peer] of this.members)if(other!==ws&&(peer.floor===e.floor||(this.crossFloor&&msg.crossFloor===true))&&other.bufferedAmount<16384)this.send(other,packet);
+      const crossFloor=this.crossFloor&&msg.crossFloor===true;
+      if(codec==='opus'&&(msg.floorId!==e.floor||!this.voiceOpus(e.floor,crossFloor)))return true;
+      if(!validVoiceFrame(audio,codec))return true;
+      const packet={type:S.VOICE_FRAME,speaker:e.player.clientUid,floor:e.floor,audio,...(codec?{codec}:{})};
+      for(const [other,peer] of this.members){
+        if(other!==ws&&!peer.joining&&(crossFloor||peer.floor===e.floor)&&other.bufferedAmount<MAX_VOICE_BACKLOG)this.send(other,packet);
+      }
       return true;
     }
     return false;

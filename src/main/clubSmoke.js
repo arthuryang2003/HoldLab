@@ -3,7 +3,7 @@
 module.exports=async function clubSmoke({argv,js,until,verifyControls,shot,getRoom,wc}){
   const pool=argv.includes('--smoke-pool');
   const friends=pool&&(argv.includes('--friend-pool')||argv.includes('--duel'));
-  const choice=pool?(argv.includes('--duel')||argv.includes('--local-duel')?'duel':'solo'):(argv.includes('--qing')?'qing':'qiao');
+  const choice=pool?(argv.includes('--pool-ai')?'ai':argv.includes('--duel')||argv.includes('--local-duel')?'duel':'solo'):(argv.includes('--qing')?'qing':'qiao');
   const wait=ms=>new Promise(r=>setTimeout(r,ms));
   const key=(type,code)=>js(`window.dispatchEvent(new KeyboardEvent('${type}',{code:'${code}',bubbles:true,cancelable:true}));true`);
   const mouse=(type,button,buttons)=>js(`document.querySelector('#scene3d-mount').dispatchEvent(new MouseEvent('${type}',{bubbles:true,clientX:innerWidth*.72,clientY:innerHeight*.48,button:${button},buttons:${buttons}}));true`);
@@ -109,7 +109,16 @@ module.exports=async function clubSmoke({argv,js,until,verifyControls,shot,getRo
         const actors=[...walk.actors.values()].map(({x,z,yaw})=>({x,z,yaw}));
         throw new Error(error.message+' '+JSON.stringify({direction,before,actors}));
       }finally{await key('keyup',direction);}
-      const rackFits=await js(`(()=>{const dots=[...document.querySelectorAll('.pool-rack .pool-dot')];return dots.length===15&&dots.every(el=>{const b=el.getBoundingClientRect(),r=el.parentElement.getBoundingClientRect();return b.width>0&&b.left>=Math.max(r.left,0)&&b.right<=Math.min(r.right,innerWidth)&&b.bottom<=Math.min(r.bottom,innerHeight)})})()`);
+      const rackFits=await js(`(()=>{
+        const rack=document.querySelector('.pool-rack'),r=rack.getBoundingClientRect();
+        const hud=document.getElementById('walk-hud').getBoundingClientRect();
+        const dots=[...rack.querySelectorAll('.pool-dot')];
+        const balls=dots.map(dot=>dot.getBoundingClientRect());
+        return (r.left>hud.right||r.bottom<hud.top)&&dots.map(d=>d.textContent).join(',')==='8,1,2,3,4,5,6,7,9,10,11,12,13,14,15'&&
+          balls[0].right<balls[1].left&&balls[0].top>balls[1].top&&balls[0].bottom<balls[8].bottom&&
+          balls.slice(1,8).every((b,i)=>b.top===balls[1].top&&b.bottom<balls[i+8].top&&b.left===balls[i+8].left)&&
+          balls.every(b=>b.width>=22&&b.left>=Math.max(r.left,0)&&b.right<=Math.min(r.right,innerWidth)&&b.bottom<=Math.min(r.bottom,innerHeight));
+      })()`);
       if(!rackFits)throw Error('pool rack clipped or incomplete');
       console.log('POOL_RACK_BOUNDS_OK');
       await shot('pool-walking');
@@ -123,6 +132,35 @@ module.exports=async function clubSmoke({argv,js,until,verifyControls,shot,getRo
         console.log('POOL_GESTURE_OK');
       }
       await openTerminal();await verifyControls('#world-panel',true);await shot('pool-held-terminal');
+      if(choice==='ai'){
+        const difficulty=async level=>js(`(()=>{
+          const [mode,skill]=document.querySelectorAll('#world-panel-body select');
+          if(mode.value!=='ai'||!skill.checkVisibility()||skill.disabled||skill.options.length!==3)throw Error('AI difficulty unavailable');
+          skill.value='${level}';skill.dispatchEvent(new Event('change'));return true;
+        })()`);
+        if(desk().config.difficulty!=='normal')throw Error('AI default not normal');
+        await difficulty('easy');await clickText('保存设置');
+        await until(()=>desk().config.difficulty==='easy'&&js(`document.querySelector('#world-panel [role=status]').textContent.includes('模式已保存')`),'difficulty not saved');
+        await difficulty('hard');await clickText('保存并开始比赛');
+        await until(()=>desk().config.difficulty==='hard'&&desk().canShoot(walker.clientUid)&&locked(),'AI did not start with human break');
+        await place(-4.9,0);
+        await until(()=>js(`document.querySelector('#pool-stage').dataset.canAim==='true'&&document.querySelector('.pool-mode').textContent.includes('困难')`),'missing AI HUD');
+        await mouse('mousedown',0,1);await until(()=>js(`document.querySelector('#pool-stage').dataset.reach==='reachable'`),'break unreachable');
+        await mouse('mousedown',2,3);await mouse('mouseup',2,1);await mouse('mouseup',0,0);
+        await until(()=>desk().shots===1,'human break failed');
+        await until(()=>js(`HoldLab3D.getClubPresentation().remotePool?.players.some(p=>p.uid==='@pool-ai'&&p.visible&&p.arms&&Math.abs(p.headRoll)>.12&&p.tableGap>=-.001)`),'AI not visible behind cue');
+        const actorId=await js(`HoldLab3D.getClubPresentation().remotePool.ai.uuid`);
+        await until(()=>desk().shots>=2&&desk().shot?.uid==='@pool-ai','AI did not take a shot');
+        if(!actorId||actorId!==await js(`HoldLab3D.getClubPresentation().remotePool.ai.uuid`))throw Error('AI actor replaced during shot');
+        await sameRoom();await openTerminal();await clickText('结束比赛');
+        await js(`document.getElementById('mj-confirm-apply').click();true`);
+        await until(()=>desk().phase==='waiting'&&!desk().moving,'AI match failed to stop');
+        await openTerminal();
+        await js(`(()=>{const m=document.querySelector('#world-panel-body select');m.value='solo';m.dispatchEvent(new Event('change'));return true;})()`);
+        await clickText('保存设置');
+        await until(()=>desk().config.mode==='solo'&&js(`!HoldLab3D.getClubPresentation().remotePool?.ai`),'AI stayed after leaving AI mode');
+        process.stdout.write('POOL_AI_MATCH_OK\n');return;
+      }
       if(!friends&&choice==='solo'){
         const change=async mode=>{
           await js(`(()=>{const el=document.querySelector('#world-panel-body select');if(el.disabled)throw Error('mode unavailable');el.value='${mode}';el.dispatchEvent(new Event('change'));return true;})()`);
@@ -181,7 +219,7 @@ module.exports=async function clubSmoke({argv,js,until,verifyControls,shot,getRo
       const origin={x:walker.x,z:walker.z};
       await js(`for(let i=0;i<3;i++) document.dispatchEvent(new MouseEvent('mousemove',{movementX:3,movementY:-6,bubbles:true}));true`);
       await move('KeyA',()=>Math.hypot(walker.x-origin.x,walker.z-origin.z)>.2);
-      if(!await js("document.getElementById('pool-stage').dataset.aiming==='true'"))throw Error('aim lost on movement');
+      if(!await js("document.getElementById('pool-stage').dataset.aiming==='true'"))throw Error('aim lost on movement '+JSON.stringify(await js(`({flags:{...document.getElementById('pool-stage').dataset},focus:document.hasFocus(),lock:document.pointerLockElement?.id,errors:window.__holdlabErrors?.slice(-3)})`)));
       await sameRoom();await shot('pool-strafe');
       await mouse('mousedown',2,3);await wait(80);
       await mouse('mouseup',0,2);await mouse('mouseup',2,0);
@@ -204,6 +242,68 @@ module.exports=async function clubSmoke({argv,js,until,verifyControls,shot,getRo
       const deadline=performance.now()+22000;
       while(desk().moving&&performance.now()<deadline)await wait(75);
       if(desk().paused||desk().moving)throw Error(`pool never stopped: paused=${desk().paused}, elapsed=${desk().stroke?.elapsed}`);
+      if(partner&&argv.includes('--smoke-remote-cue')){
+        // Set up an ordinary straight break for the second holder. All subsequent
+        // input goes through their socket and the desktop observes its own scene.
+        const d=desk(),id=partner.clientUid;
+        d.balls=require('../games/pool/table').rack();d.turn=d.seats.indexOf(id);d.ballInHand=null;
+        d.revision++;d.changed();
+        Object.assign(partner,{x:-4.9,y:0,z:0,yaw:Math.PI/2,dx:0,dz:0,expires:0});
+        await place(0,3.6);
+        const action=(action,power)=>peer.send(JSON.stringify({type:'pool_action',action,floorId:1,
+          roundId:d.roundId,revision:d.revision,dx:1,dz:0,power}));
+        const read=()=>js('HoldLab3D.getClubPresentation().remotePool');
+        const pose=async power=>{
+          action('aim',power);
+          let result;
+          await until(async()=>{
+            const info=await read();
+            const actor=info?.players.find(p=>p.uid===id);
+            if(!info?.aiming||!actor?.arms)return false;
+            const expected=-.64*3.15-.09-.047-.32*power;
+            if(Math.abs(actor.tip[0]-expected)>.015)return false;
+            // The cue appears before the head has finished turning toward it.
+            if(!actor.gazeTarget || !actor.eyes || !actor.gaze)return false;
+            const delta=actor.gazeTarget.map((n,i)=>n-actor.eyes[i]);
+            const alignment=delta.reduce((sum,n,i)=>sum+n*actor.gaze[i],0)/Math.hypot(...delta);
+            if(!(actor.visible&&actor.tableGap>=-.001&&alignment>.999&&Math.abs(actor.headRoll)>.12))return false;
+            result=actor;return true;
+          },'missing remote cue or guide '+power+' '+JSON.stringify(await read()));
+          return result;
+        };
+        const ready=await pose(0);await wait(110);const charged=await pose(.6);
+        if(ready.tip[0]-charged.tip[0]<.15)throw Error('other cue did not draw back');
+        await sameRoom();
+        action('shoot',.6);
+        let contacted=false,trail=false;
+        await until(async()=>{
+          const info=await read(),p=info?.players.find(p=>p.uid===id);
+          if(!info||info.aiming)return false;
+          if(p&&p.tip[0]>charged.tip[0]+.12)contacted=true;
+          if(info.trail>0&&info.cueX>-.63)trail=true;
+          return contacted&&trail;
+        },'other cue did not strike or move the white ball with a trail');
+        await until(()=>!d.moving,'remote break did not settle');
+        await until(async()=>{const v=await read();return v&&!v.players.length&&!v.aiming&&!v.trail;},'remote pose did not clear');
+        await sameRoom();console.log('POOL_REMOTE_CUE_AND_TRAIL_OK');
+        // A weak stroke cannot reach the rack. Resolve it normally and place the
+        // white through the same keyboard handler used by the desktop player.
+        d.balls=require('../games/pool/table').rack();d.turn=d.seats.indexOf(id);d.ballInHand=null;
+        d.revision++;d.changed();await place(-1,3.05);
+        action('shoot',.01);
+        await until(()=>d.canPlaceCue(walker.clientUid)&&js(`document.querySelector('#pool-stage').dataset.ballInHand==='available'`),'miss did not award ball in hand');
+        await interact();
+        await until(()=>d.ballInHand?.holding&&js(`document.querySelector('#pool-stage').dataset.ballInHand==='holding'`),'E failed to pick up white');
+        const valid=()=>js(`document.querySelector('#pool-stage').dataset.placement==='valid'`);
+        for(let i=0;i<16&&!await valid();i++){
+          await js(`document.dispatchEvent(new MouseEvent('mousemove',{movementX:0,movementY:20,bubbles:true}));true`);
+          await js('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))');
+        }
+        if(!await valid())throw Error('no valid placement '+JSON.stringify(await js(`({...document.querySelector('#pool-stage').dataset})`)));
+        await interact();
+        await until(()=>d.canShoot(walker.clientUid)&&!d.ballInHand,'E failed to place white');
+        process.stdout.write('POOL_BALL_IN_HAND_OK\n');
+      }
       if(argv.includes('--edges')&&choice==='solo'){
         for(const [name,x,z,sx,sz] of [['rail',-1.235,0,-4.94,0],['reach',1.17,0,4.94,0],
           ...[-1,1].flatMap(i=>[-1,1].map(j=>['corner-'+i+'-'+j,i*1.202,j*.578,i*5.04,j*2.92]))]){

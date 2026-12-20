@@ -1,5 +1,89 @@
 # 德州扑克好友教学桌 · 开发进度
 
+## v0.60.2 · 2026-12-20 · 统一房间和电梯点标记
+
+- 房间主题与电梯布局定向测试 11/11 通过。1–8 层使用不连续 ID，逐层核对 204 个楼层键文本，仅当前楼层带「 ·」，无人数和「当前」字样。普通游戏共享德扑主题，不重复绘制同款地毯。
+
+- Windows x64 好友双包已构建，EOS_PACKAGE_OK 0.60.2，主题、电梯、入口三文件与包内一致。目录版 --smoke-lift 和 --smoke-fogbell --brewing-local 均 SMOKE_OK，含钟楼入夜和天亮。电梯退出后有 Chromium GPU 日志。未测安装向导、便携启动器及异地双机；未发布。
+
+## v0.60.1 · 2026-12-20 · 电梯当前楼层与 SNG 合并版
+
+- 电梯两份定向测试 10/10。1–8 层使用不连续 ID 逐层切换，204 个楼层键文字符合预期，仅当前楼层有「 · 当前」，无人数。小窗口 `--smoke-lift` 从大厅进入、呼梯、选层、重排楼号与瞄准后查看占座进度通过。打包目录版内 130 个 JS、MJS、HTML 与 CSS 文件和源码一致。
+- `node --test --test-concurrency=1 "tests/*.test.js"` 580/580 通过；`node tests/eos-package.js --friend-client` 通过。合并版目录程序实跑 `--smoke-lift`、`--smoke-sng --smoke-remove-ai` 成功。双机跨网与实际安装向导未测。
+- Windows x64 安装包 144185470 字节，便携版 129789395 字节，版本均为 0.60.1，未签名、未发布。目录版 `--smoke-midjoin --smoke-sng-late --deny-late --smoke-small` 返回 SNG_AI_REMOVAL_OK / SMOKE_OK。
+- v0.60.0 构建期间收到电梯调整，旧版包后检查按已更新的版本号寻找尚未生成的 v0.60.1 归档而中断；不交付该中间版，以 v0.60.1 合并版独立验收为准。
+
+## v0.60.0 · 2026-12-20 · SNG 移除 AI
+
+- Windows 本机 `node --test --test-concurrency=1 "tests/*.test.js"` 580/580 通过。新增 6 项覆盖手中预约、20→80 只扣 60、底牌隔离、非管理员/真人/过期目标拒绝、手间释放、3D 存档恢复、不自动重买、旧档兼容和末位冠军。`git diff --check` 与客户端脚本语法通过。
+- Electron 2D 九人练习点名牌 ×、3D 允许/禁止中途入座、取消确认、确认后本手不变和弃牌后产生冠军、空座均实测。常规桌中途添加 AI 后曾出现页面纵向滚动 95px；移除确认框关闭时显式隐藏，常规桌及小窗禁止迟到的 SNG 均复验通过。本机双实例已测（本机 WebSocket 多端），物理双机待测。
+
+## v0.59.9 · 2026-12-20 · 简洁大厅与电梯
+
+- 对照本地 v0.59.7 打包源，页面仅版本号不同，共用样式和楼层服务一致。Windows 小窗口 `--smoke-test --smoke-lift --smoke-small` 通过大厅、昵称、鼠标扫键、原生指针锁、名牌避让和换层。重排楼层后瞄准上海麻将，断言「前往 2F · 上海麻将 · 0/4 入座 · 等待中」。电梯几何和主题定向 10/10 通过。
+
+- 打包目录版 130 个 JS、MJS、CSS 和 HTML 文件与源码逐字节一致。目录版实测大厅和电梯通过，导出大厅、楼层按键及瞄准上海麻将的截图。
+- `node --test --test-concurrency=1 "tests/*.test.js"` 574/574 通过，移除了随首层预设撤下的 6 项测试。原版加入表单经本机 LAN 连接、自动重连和 Opus 重新协商通过。本机双实例已测，双机实测待做。`git diff --check` 和脚本语法检查通过。
+
+- Windows x64 `build:friend` 生成 v0.59.9 安装包和便携版，未签名、未发布。EOS_PACKAGE_OK；目录版钟楼昼夜、右键标记、九人侧栏和 AI 对局通过。未运行安装向导或单文件启动器。
+
+## v0.59.8 · 2026-12-20 · 大厅、会所主题和个人推理标记
+
+- Windows 本机首轮 Node 并发 2 跑 580 项，两个本地更新下载用例 fetch failed。更新模块单独重跑 10/10；未修改更新器或相关用例，`node --test --test-concurrency=1 "tests/*.test.js"` 580/580 通过。新增五种首层及空房回退、主题资源复用、音量/力度与标记隔离检查。`git -c core.safecrlf=false diff --check` 通过。
+- 小窗 Electron 从大厅练习与好友创建分别使用 `--smoke-fogbell --first-floor` 配 `--brewing-local` 和 `--whisper`。两次都核对自定义名片、实景首层和入座；九人 AI 局核对夜→昼灯光、真实鼠标右键标记 9 号疑恶、侧栏开合与左键私聊，双端完成私聊与提名。另测经典好友桌、小窗大厅、局域网加入与自动重连、黑八 AI 对局和 3D 日麻入座。
+- 本机双实例已测（Electron 与本机 WebSocket 对端），双机实测待做。下一步请两台 Windows 跨网确认 EOS 重连、异层人数、不同设备上的灯光与实际音效听感。
+
+- `build:friend` 已生成 Windows x64 安装版（144102437 字节）与便携版（129655804 字节），版本均为 0.59.8，未签名、未发布。`node tests/eos-package.js --friend-client` 通过。打包目录版 `--smoke-test --smoke-fogbell --first-floor --brewing-local --smoke-small` 通过名片、灯光、标记、九座侧栏和完整对局。未运行安装向导或单文件启动器。
+
+## v0.59.7 · 2026-12-20 · 血染钟楼顶栏与独立右栏
+
+- Windows 本机 `node --test --test-concurrency=2 "tests/*.test.js"` 563/563 通过。Electron 1024 × 700 走大厅、指定游戏、入座、开关侧栏、离座；本地剧本保存、加载、九人 AI 对局与提名通过。右栏展开后九张座位卡均在画布侧、互不重叠且可点击。
+- 本机 WebSocket 双端验证私聊、占卜师双目标、私有线索和提名；侧位收到私聊后侧栏保持收起、未读提示和原提名目标均保留。大窗口 235 条离线百科、剧本导入入口及德州好友房冒烟通过。物理双机实测待做。
+- `build:friend` 生成 Windows x64 安装版和便携版，版本均为 0.59.7。`EOS_PACKAGE_OK`，侧栏源码与打包内容一致；安装包内嵌归档 95 个文件校验通过（容器尾部提示），未执行安装向导。便携版小窗口九人剧本冒烟退出码 0；目录版联机私聊与提名返回 `FOGBELL_WHISPER_OK`、`SMOKE_OK`。
+
+## v0.59.6 · 2026-12-20 · SNG 晚报名与桌球电脑对战
+
+- Windows x64、Node 22.22.1，`node --test --test-concurrency=2 "tests/*.test.js"` 562/562 通过；`git -c core.safecrlf=false diff --check` 通过。初次桌面开房遇到房间码不正确，离线冒烟改用系统临时端口隔离，不改变正式开房端口。会所新测试修正为等待桌主权限下发再断言。
+- Electron `--smoke-test --smoke-midjoin --smoke-sng-late` 和加 `--deny-late` 各通过；WebSocket 验证新真人/AI 次手参赛、关闭时拒绝新报名但原玩家能回座、已淘汰者不能重复报名。存档和牌局私密信息回归通过。
+- `--smoke-test --smoke-pool --pool-ai --smoke-small` 从终端选 AI，普通改简单后保存，再改困难并开球，真人空杆后电脑瞄准出杆，结束后换回单人，虚拟角色移除。`--smoke-pool --duel --smoke-remote-cue` 复核真人侧头、视线、桌沿、自由球和重开；两次均检查两排球号和体力条不重叠。另覆盖入袋后球号位置不变和三档难度差异。
+- Windows x64 `npm run build:friend-setup -- --config.directories.output=dist/v0.59.6` 已同时生成 `HoldLab-Setup-v0.59.6.exe`（144094853 字节）和 `HoldLab-v0.59.6.exe`（129651299 字节），产品版本均为 0.59.6，未签名。`node tests/eos-package.js --friend-client` 通过；目录版中 129 个 JS / MJS / CSS / HTML 文件均与源码一致，目录版通过 SNG 中途补位与好友房 AI 对战。便携版执行 `--smoke-test --smoke-pool --pool-ai --smoke-small` 返回 0（启动器未传出 stdout）。7-Zip 校验 Setup 内嵌 95 个文件正常，有 NSIS 尾部数据提示；未运行安装向导。
+- 本机双实例已测（桌面客户端与本机 WebSocket 对端），双机实测待做。请在两台 Windows 设备分别运行安装版和便携版，复核 EOS 中途参赛及观战效果。
+
+## v0.59.5 · 2026-12-20 · 联机默认值、德州补位与黑八
+
+- Windows x64 / Node 22.22.1：`node --test --test-concurrency=2 "tests/*.test.js"` 本轮全量 546/546 通过。Electron `--smoke-test --smoke-network` 在有、无 EOS 本地配置时通过自动选线、LAN 加入和断线重连；`--smoke-test --smoke-midjoin` 从会所进入常规桌，发牌后打开设置添加 AI，保留两张底牌和手号。WebSocket 用例验证真人等待、重连、盲注和 20→80 只扣 60。
+- 桌球初次桌面联调发现视线比球杆晚到位、20 px 鼠标移动跨过可放区域。实测稳态目线点积曾停在 0.989；改在头部父级坐标求解，并在写入手动姿态后显式设置 `matrixWorldNeedsUpdate`，解决 Three r187 沿用旧世界矩阵的问题。降低手持俯仰灵敏度，补入长边 20 px 落点回归。`--smoke-test --smoke-pool --duel --smoke-remote-cue --smoke-small` 从桌面入口通过，瞄准、蓄力时目线点积 > 0.999，桌沿间隙 ≥ −0.001；对手空杆后两次 E 完成拿放，随后可重新开局。六种头像长短库及斜角模型检查、同机双端犯规与放球同步、胜负双方横幅回归通过。`tests/pool.electron.js --small` 覆盖败方横幅及重进不重播。
+- Windows x64 好友版 `dist/v0.59.5/HoldLab-Setup-v0.59.5.exe`（144082920 字节，未签名，未执行安装向导）。`node tests/eos-package.js --friend-client` 核对配置范围、运行库与关键源码一致；最终目录版双人桌球回归返回 `POOL_REMOTE_CUE_AND_TRAIL_OK`、`POOL_BALL_IN_HAND_OK`、`POOL_RESTART_OK`、`POOL_CONTINUITY_OK`、`SMOKE_OK`。经典桌 `--smoke-friend` 通过。
+- 首轮打包目录版用独立用户目录运行 `--smoke-test --smoke-eos-host`，未切换网络下拉框直接开房，返回 `EOS_HOST_READY_OK` 和 `SMOKE_OK`。这是 Epic 实际登录、发布和房主本机入场，不等于两台设备互联。
+- 本机双实例已测（Electron + 本机 WebSocket 对端），双机实测待做：两台电脑通过 EOS 分别确认房间加入、摆球预览、人物瞄准、双方获胜公告及重连。
+
+## v0.59.4 · 2026-12-20 · EOS 好友 Setup
+
+- 用户确认受限客户端权限并授权内置。Windows x64 NSIS 未签名安装包 `dist/v0.59.4/HoldLab-Setup-v0.59.4.exe` 144111446 字节，版本 0.59.4。7-Zip 校验内嵌压缩数据 97 个文件正常（附加 NSIS 尾部数据警告），已核对 EOS 配置、桥接进程、官方 DLL 和 EasyTier 都在载荷内；未执行实际安装向导。
+- 双线路测试 10/10，`node tests/eos-package.js --friend-client` 通过。打包目录版使用随机空白用户目录 `--smoke-test --smoke-eos-host` 成功入场，未创建本地配置；`node tests/eos-live.js --live --friend-client` 真实 Epic 登录、发布、第二进程按码查房及拒绝同身份自加通过。`git diff --check` 通过。本机双实例已测，双机实测待做，尚未确认两位好友的 P2P/中继数据、语音和掉线恢复。
+
+## v0.59.3 · 2026-12-20 · 官方 EOS 首次在线验证
+
+- Windows x64，VS 2022 Community，CMake 3.29.2。官方 PC C SDK 1.20.1.3 只提取头文件、Win64 导入库和运行库。Epic Games Inc. DLL 签名有效。补齐 C++ 枚举作用域后，Release 编译、安装成功，`ctest --test-dir dist/eos-native-build -C Release --output-on-failure` 2/2 通过。
+- `node tests/eos-live.js --live` 初次创建 Device ID 在 12 秒超时；将设备创建和首次登录各自的等待上限调至 40 秒、主进程总启动上限 65 秒，增加仅显式启用的分类诊断。复测返回 `EOS_LOGIN_AND_PUBLISH_OK` 和 `EOS_LOOKUP_AND_SELF_JOIN_GUARD_OK`：真实登录、发布临时大厅、第二进程按六位码检索、同一设备身份禁止自加通过。不据此推断首次超时原因，也不等于中继可用。
+- 源码及已打包目录版 `--smoke-test --smoke-eos-host` 均返回 `EOS_HOST_READY_OK` / `SMOKE_OK`。Windows x64 未签名便携包 `dist/v0.59.3/HoldLab-v0.59.3.exe` 已构建，`node tests/eos-package.js` 通过：组件与安装源逐字节一致，保留 EasyTier，未包含本机配置和完整 SDK。
+- Node 全量 527/527，调整等待上限后双线路定向 9/9；源码默认桌面冒烟和独立用户目录 `--smoke-network` 均通过。本机双实例已测，双机实测待做。下一步：两台 Windows 独立身份及不同运营商验证 EOS 加入、真实直连和中继、加注只扣一次、底牌隔离、语音与断线恢复；分发前确认客户端权限和凭据轮换方案。
+
+## v0.59.2 · 2026-12-19 · 好友联机测试版
+
+- Windows x64 / Node 22.22.1 / Electron 45.6.2。`electron . --smoke-test --smoke-network --user-data=Network0592` 从桌面加入表单经局域网发现到达本机另一 WebSocket 房主；强制断开后自动恢复原玩家 ID，重新声明 Opus，`NETWORK_REJOIN_OK` / `SMOKE_OK`。本机双实例已测（桌面客户端 + 独立 WebSocket 客户端），双机实测待做。
+- `node --test tests/eos-tunnel.test.js tests/voice*.test.js` 9/9；`g++ -std=c++17 -Wall -Wextra -Werror -pedantic native/eos/wire_test.cpp` 编译并执行通过。模拟辅助进程与真实房间三席测试覆盖分片、旧流丢弃及独立回执；真实语音 WebSocket 测试覆盖跨楼权限、兼容与拥塞。**模拟桥接不等于 EOS 公网已可用**。本地缺官方 SDK 与产品配置，EOS 主程序尚未编译。
+- `electron tests/voice-codec.electron.js` 使用合成音，不访问实体麦克风。复测发现偏好残留及固定等待导致帧数断言不稳定，改独立会话、按回调等待后通过。51 帧原始 Opus 共 2251 B，对照 PCM 32640 B，不含 JSON、Base64 与网络头。覆盖静音、拥堵、尾音、PTT、PCM 回退和播放。
+- `node --test --test-concurrency=1 "tests/*.test.js"` 全量 527/527，`git -c core.safecrlf=false diff --check` 通过。首次便携打包下载 Electron 遇到 TLS 中断，改用已安装的本地 Electron。最终目录版 `dist/v0.59.2-local/win-unpacked/HoldLab.exe` 未签名，实跑 `--smoke-test --smoke-network` 收到 `NETWORK_REJOIN_OK` 和 `SMOKE_OK`；包内应用版本 0.59.2、主进程、EOS 桥、客户端、语音及楼层服务与源码逐字节一致，已包含 EasyTier 组件。另从打包目录版运行默认 `--smoke-test` 房主开桌流程，返回 `SMOKE_OK`。
+- 后续：按 [EOS 构建说明](native/eos/README.md) 在两个独立设备实测跨网直连和中继、房主迁移、掉线与重复动作；核对真实麦克风、多人语音和异地运营商体验。未购买或部署任何云资源。
+
+## v0.59.1 · 2026-12-19 · 桌球远端击球和球路
+
+- 修复远端持杆角色每帧都按普通站姿处理、无杆旁观者只在网络消息到达时刷新球桌的问题。瞄准时同步方向和抽杆力度，出杆后按服务器球位为白球和首碰球绘制约 380 ms 的短轨迹。观察端不会接管本地镜头或出杆输入。
+- Windows 本机回环 WebSocket 双持杆客户端及一名同层旁观者实测，A、B 轮流出杆，验证双方和旁观的球位一致、取消不出杆、无权者不能接管。单个 Electron 窗口配合另一条真实好友连接，`--smoke-test --smoke-pool --duel --smoke-remote-cue --smoke-small` 检测对方球杆和双臂、蓄力前后杆尖位置、触球、白球位移、轨迹及收杆清理。首次运行在本地横移时中断，增加失败诊断后两次复测通过。`tests/pool.electron.js --small` 通过本机瞄准、取消、边角及胜利提示。非物理双机，跨网络时延与外观仍待双机体验。
+- [HoldLab-v0.59.1.exe](file:///D:/德州程序/dist/v0.59.1/HoldLab-v0.59.1.exe) 124266086 字节，未签名，SHA-256 `0A54342A4FF502E79C7479B5FA575392D3970B324098BE3B6E9E50474153F708`。包内 141 个文件与工作区一致。包内桌球首次通过远端击球检测，结束比赛后未恢复指针锁定；同一构建换独立用户目录复测全流程通过，偶发锁定问题原因未定。全量测试 519/519。
+- 43 项桌球测试通过。标准开球用实际动物掌部网格核对抽杆和触球时的握杆位置；极端角度优先保持杆尖和球路准确，限制短臂过度拉伸。
+
 ## v0.59.0 · 2026-12-19 · 美式球桌袋口
 
 - 用斜切包布库头和与木框相接的 U 形护口替代独立半圈及整圆孔。参考美式球桌的开口比例：角袋口宽 116 mm、中袋口宽 129 mm；库鼻连线到落口的水平台呢分别保留 34 mm 和 4 mm。以实际袋沿作为动画下落点，避免球沉进台呢。与 v0.58.9 包内源码逐文件比对，只有桌球客户端美术、落袋动画和入口显示版本变化。

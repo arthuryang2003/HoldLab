@@ -1,6 +1,6 @@
 {
   "name": "holdlab",
-  "version": "0.59.0",
+  "version": "0.60.2",
   "description": "HoldLab - 德州扑克好友教学桌首版联机原型",
   "author": "arthuryang2003",
   "license": "UNLICENSED",
@@ -12,6 +12,8 @@
     "fetch:easytier": "node scripts/ensure-easytier.js",
     "generate:icon": "node scripts/generate-icon.js",
     "build:installer": "electron-builder --win nsis",
+    "build:friend-setup": "npm run build:friend --",
+    "build:friend": "electron-builder --win nsis portable --x64 --config.afterPack=./scripts/pack-friend-eos.js --publish never",
     "build:portable": "electron-builder --win portable",
     "build:win": "electron-builder --win nsis portable"
   },
@@ -35,6 +37,11 @@
       "package.json"
     ],
     "extraResources": [
+      {
+        "from": "vendor",
+        "to": ".",
+        "filter": ["eos/HoldLabEOS.exe", "eos/EOSSDK-Win64-Shipping.dll"]
+      },
       {
         "from": "vendor/easytier/easytier-core.exe",
         "to": "easytier/easytier-core.exe"

@@ -351,7 +351,7 @@ class EasyTierManager {
     if (!setup.ok) return setup;
     const { peers, signal } = setup;
     if (signal.aborted) return { ok: false, error: CANCELLED };
-    this.updateStatus({ shareCode: formatRoomShareCode(code, roomPort) });
+    this.updateStatus({ shareCode: formatRoomShareCode(code, roomPort, 'easytier') });
     if (signal.aborted) return { ok: false, error: CANCELLED };
     const args = [
       ...commonArgs(code, Array.isArray(listeners) ? listeners : [DEFAULT_LISTENER], peers),

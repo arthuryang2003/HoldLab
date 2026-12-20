@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('holdlab', {
   stopRoom: () => ipcRenderer.invoke('holdlab:stop-room'),
   p2pConnectRoom: (opts) => ipcRenderer.invoke('holdlab:p2p-connect-room', opts),
   p2pStop: () => ipcRenderer.invoke('holdlab:p2p-stop'),
+  eosAvailable: () => ipcRenderer.invoke('holdlab:eos-available'),
   getP2pStatus: () => ipcRenderer.invoke('holdlab:p2p-status'),
   onP2pStatus: (callback) => {
     const listener = (_event, status) => callback(status);

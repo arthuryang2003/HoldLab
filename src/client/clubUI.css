@@ -142,6 +142,9 @@
   color-scheme: dark;
 }
 dialog.club-panel { padding: clamp(14px, 2.8vw, 22px); }
+#remove-ai-confirm:not([open]) { display: none; }
+#remove-ai-confirm { width: min(420px, calc(100vw - 32px)); overflow-wrap: anywhere; }
+#remove-ai-detail { color: var(--club-muted); line-height: 1.6; margin-block: 12px 18px; }
 #game-settings-modal { padding: clamp(14px, 2.7vw, 22px); }
 :is(dialog.club-panel, #game-settings-modal, #table-options, #update-modal, #stand-up-modal, #hand-ranks-modal)::backdrop {
   background: rgb(3 7 14 / 72%);
@@ -366,6 +369,27 @@ dialog.club-panel { padding: clamp(14px, 2.8vw, 22px); }
 
 /* Keep poker-only controls out of the first paint until the floor is known. */
 #table-screen.club-pending{visibility:hidden;pointer-events:none}
+
+/* Keep poker's own collapsed state intact across elevator trips. */
+#table-screen.fogbell-room {
+  grid-template-columns: minmax(0, 1fr) 0px;
+  grid-template-rows: minmax(0, 1fr);
+  transition: none;
+}
+#table-screen.fogbell-room.fog-panel-open {
+  grid-template-columns: minmax(0, 1fr) clamp(292px, 26vw, 374px);
+}
+#table-screen.fogbell-room > #sidebar,
+#fogbell-sidebar[hidden], #btn-fog-panel[hidden] { display: none !important; }
+#fogbell-sidebar {
+  grid-area: 1 / 2;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border-inline-start: 1px solid var(--club-line, #c4b08055);
+  background: #0c1828;
+}
+#btn-fog-panel { white-space: nowrap; }
 #lobby :is(#form-create,#form-ai)>.lobby-more{margin-block-start:auto}
 #lobby .lobby-restore{min-height:42px;text-align:left}
 :is(#room-settings,#world-panel,#table-options) .btn{border-radius:8px;line-height:1.35;white-space:normal}

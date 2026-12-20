@@ -123,6 +123,31 @@ test('an AI floor-poker turn retains its remaining delay and does not act before
   assert.ok(next.engine.handActions.length>actions);
 });
 
+test('SNG floor saves restore late entrants without dealing them into the saved hand', t => {
+  const profiles = identities('host', 'friend', 'late');
+  const source = new PokerFloorTable(()=>{}, room()), restored = new PokerFloorTable(()=>{}, room());
+  t.after(() => { source.reset(); restored.reset(); });
+  assert.equal(source.enter(profiles.get('host'), 0), true);
+  assert.equal(source.enter(profiles.get('friend'), 1), true);
+  assert.equal(command(source,C.CONFIGURE_GAME,{config:{mode:'sng',bigBlind:20,startingStack:1000,sng:{allowLateJoin:true}}}),true);
+  assert.equal(command(source,C.START_HAND),true);
+  assert.equal(source.enter(profiles.get('late'), 2), true);
+  assert.equal(command(source,C.ADD_AI,{seatIndex:3}),true);
+  const save = copy(source.exportSave());
+  assert.equal(restored.restoreSave(save,profiles),true);
+  for (const uid of profiles.keys()) assert.equal(restored.setConnected(uid,true),true);
+  const view = restored.view('late', false).view;
+  assert.equal(view.paused,true);
+  assert.equal(view.config.sng.allowLateJoin, true);
+  assert.deepEqual(view.sng.rows.map(row => row.entriesUsed),[1,1,1,1]);
+  assert.deepEqual(view.seats.slice(2,4).map(seat=>seat.waitingForNextHand),[true,true]);
+  assert.ok(view.seats.every(seat=>seat?.holeCards==null));
+  assert.equal(view.pot,30);
+  assert.equal(view.legalActions,null);
+  assert.equal(restored.view('host',true).view.canAddAI,true);
+  assert.equal(view.canAddAI,false);
+});
+
 const shoot = (table,uid,patch={}) => table.act(uid,{action:'shoot',dx:1,dz:0,power:.45,revision:table.revision,roundId:table.roundId,...patch});
 
 test('settled pool break saves metre positions and member identity, but no moving or paused-moving table can be saved',t=>{
