@@ -186,7 +186,7 @@ test('cue placement client hint matches the server on felt, pocket and collision
   }
 });
 
-test('free cue pickup requires proximity and facing; walking preview preserves the third-person camera',async t=>{
+test('free cue placement switches only on authoritative pickup and restores walking after accepted placement',async t=>{
   const {controller,stage,moves,calls,table,actor,root,camera}=await fixture(t);
   const {createTable}=require('../src/games/pool/server');
   const engine=createTable(()=>{},{practice:false,clubPractice:true});
@@ -200,16 +200,21 @@ test('free cue pickup requires proximity and facing; walking preview preserves t
   Object.assign(engine.balls[0],{x:0,z:0});
   Object.assign(engine.balls[1],{x:0,z:0}); // Exercise an invalid point on a numbered ball.
   root.scale.setScalar(3.15);root.position.y=1.03;
-  camera.filmOffset=0;camera.updateProjectionMatrix();
   const now=performance.now();
+  let walkingEye,walkingLook;
   const frame=ms=>{
     const p=actor.root.position,yaw=actor.root.rotation.y,dx=Math.sin(yaw),dz=Math.cos(yaw);
     camera.position.set(p.x-dx*4.6,2.55,p.z-dz*4.6);
-    camera.lookAt(p.x+dx*p.z,1.03,p.z+dz*p.z);camera.updateMatrixWorld();
-    const before=camera.position.clone();
+    camera.lookAt(p.x+dx*1.7,1.35,p.z+dz*1.7);camera.updateMatrixWorld();
+    walkingEye=camera.position.clone();walkingLook=camera.quaternion.clone();
     const result=controller.frame({table,actor,camera,dt:.042,now:now+ms});
-    if(engine.ballInHand){
-      assert.equal(camera.fov,60);assert.ok(camera.position.equals(before));assert.equal(actor.root.visible,true);
+    if(!result){
+      assert.equal(camera.fov,60);assert.equal(actor.root.visible,true);
+      if(controller.placementFirstPerson){
+        assert.deepEqual(camera.position.toArray(),[p.x,p.y+1.64,p.z]);assert.equal(camera.filmOffset,0);
+      }else{
+        assert.ok(camera.position.equals(walkingEye)&&camera.quaternion.equals(walkingLook));assert.equal(camera.filmOffset,1.75);
+      }
     }
     return result;
   };
@@ -220,30 +225,42 @@ test('free cue pickup requires proximity and facing; walking preview preserves t
   actor.root.position.z=2.8;actor.root.rotation.y=0;frame(2);
   assert.equal(stage.dataset.cuePickup,'turn');controller.interact();assert.deepEqual(moves,[]);
   actor.root.rotation.y=Math.PI;frame(3);
-  assert.equal(stage.dataset.cuePickup,'ready');assert.equal(controller.occlusionTargets().length,1);
+  assert.equal(stage.dataset.cuePickup,'ready');
   assert.equal(controller.mouseDown(0),false);
   assert.equal(controller.interact(),true);assert.equal(controller.interact(),true);
-  assert.equal(moves.length,1);assert.equal(moves[0].action,'cue_pickup');accept(moves[0]);
+  assert.equal(moves.length,1);assert.equal(moves[0].action,'cue_pickup');
+  frame(10);assert.equal(controller.placementFirstPerson,false);
+  accept(moves[0]);frame(20);assert.equal(controller.placementFirstPerson,false);
   controller.update(view());frame(75);
-  const bad=moves.at(-1);assert.equal(bad.action,'cue_preview');accept(bad);
+  assert.equal(controller.placementFirstPerson,true);
+  const bad=moves.at(-1);assert.equal(bad.action,'cue_preview');assert.ok(Math.hypot(bad.x,bad.z)<1e-12);accept(bad);
   assert.equal(stage.dataset.placement,'invalid');assert.equal(engine.view('a').cuePreview.valid,false);
   assert.equal(calls.at(-1)[0].balls.some(ball=>ball.id===0),false);
   const guide=root.getObjectByName('Pool cue placement guide');
   assert.equal(guide.visible,true);assert.equal(guide.children[0].material.color.getHex(),0xff857a);
   const invalidCount=moves.length;assert.equal(controller.interact(),true);assert.equal(moves.length,invalidCount);
+  assert.equal(controller.placementFirstPerson,true);
   actor.root.position.x=.9;
-  assert.equal(controller.mouseMove(12,10),false); // Horizontal look and walking remain with the club.
+  assert.equal(controller.mouseMove(12,25),false); // Horizontal look and walking remain with the club.
   frame(160);
   const legal=moves.at(-1);assert.equal(legal.action,'cue_preview');accept(legal);
   assert.ok(legal.x>bad.x+.25&&legal.z>bad.z+.15);assert.equal(stage.dataset.placement,'valid');
-  assert.equal(controller.occlusionTargets().length,1);
   assert.equal(controller.interact(),true);assert.deepEqual(moves.at(-1),{...legal,action:'cue_place'});
   assert.equal(controller.interact(),true);assert.equal(moves.filter(msg=>msg.action==='cue_place').length,1);
-  accept(moves.at(-1));controller.update(view());frame(290);
-  assert.equal(stage.dataset.ballInHand,'none');assert.equal(guide.visible,false);assert.deepEqual(controller.occlusionTargets(),[]);
+  frame(235);assert.equal(controller.placementFirstPerson,true);
+  const numbered=engine.balls[1];Object.assign(numbered,{x:legal.x,z:legal.z});
+  assert.equal(engine.act('a',moves.find(msg=>msg.action==='cue_place')),false);
+  controller.update(view());frame(290);assert.equal(controller.placementFirstPerson,true);
+  Object.assign(numbered,{x:0,z:0});controller.update(view());
+  frame(2300);assert.equal(controller.interact(),true);
+  assert.equal(moves.filter(msg=>msg.action==='cue_place').length,2);
+  accept(moves.at(-1));controller.update(view());
+  assert.equal(controller.placementFirstPerson,false);
+  assert.ok(camera.position.equals(walkingEye)&&camera.quaternion.equals(walkingLook));
+  frame(2370);
+  assert.equal(stage.dataset.ballInHand,'none');assert.equal(guide.visible,false);
   assert.equal(controller.interact(),false);assert.equal(calls.at(-1)[0].balls[0].x,legal.x);
-  assert.equal(controller.canAimNow(),true);assert.equal(controller.mouseDown(0),true);assert.equal(frame(430).aim,true);
-  assert.equal(controller.occlusionTargets().length,2);
+  assert.equal(controller.canAimNow(),true);assert.equal(controller.mouseDown(0),true);assert.equal(frame(2450).aim,true);
 });
 for(const viewer of [0,1])test(`live duel shows the public winner to holder ${viewer+1}`,async t=>{
   const {controller,stage,state}=await fixture(t);
@@ -267,6 +284,7 @@ test('the other holder sees the placement guide without being able to move the c
   controller.update({...held,cuePreview:{x:-.4,z:.2}});draw();
   const guide=root.getObjectByName('Pool cue placement guide');
   assert.equal(stage.dataset.ballInHand,'opponent');assert.equal(stage.dataset.cueHeldBy,'b');assert.equal(stage.dataset.cuePreview,'visible');
+  assert.equal(controller.placementFirstPerson,false);
   assert.equal(camera.fov,60);assert.equal(camera.filmOffset,1.75);
   assert.ok(camera.position.equals(walkingPosition)&&camera.quaternion.equals(walkingRotation));
   assert.equal(actor.root.visible,true);assert.equal(controller.mouseMove(30,30),false);
@@ -277,29 +295,52 @@ test('the other holder sees the placement guide without being able to move the c
 });
 
 
-test('third-person placement stops advertising a point when the holder looks away or opens a menu',async t=>{
+test('eye-level placement covers both rails and clears its preview on looking away, walking off, or cancelling',async t=>{
   const {controller,stage,moves,root,table,actor,camera,state}=await fixture(t);
   t.after(()=>controller.close());
   root.scale.setScalar(3.15);root.position.y=1.03;
   actor.root.position.set(-1,0,3.05);actor.root.rotation.y=Math.PI;
-  camera.filmOffset=0;camera.updateProjectionMatrix();
-  controller.update({...state,canShoot:false,canPlaceCue:true,ballInHand:{seat:0,holding:true}});
+  const held={...state,balls:state.balls.map(ball=>ball.id?ball:{...ball,x:-1/3.15,z:0}),canShoot:false,canPlaceCue:true,ballInHand:{seat:0,holding:true}};
+  controller.update(held);
   const now=performance.now();
   const frame=ms=>{
-    const y=actor.root.rotation.y,dx=Math.sin(y),dz=Math.cos(y);
-    camera.position.set(-1-dx*4.6,2.55,3.05-dz*4.6);camera.lookAt(-1+dx*1.7,1.35,3.05+dz*1.7);camera.updateMatrixWorld();
+    const p=actor.root.position,y=actor.root.rotation.y,dx=Math.sin(y),dz=Math.cos(y);
+    camera.position.set(p.x-dx*4.6,2.55,p.z-dz*4.6);camera.lookAt(p.x+dx*1.7,1.35,p.z+dz*1.7);camera.updateMatrixWorld();
     controller.frame({table,actor,camera,dt:.016,now:now+ms});
   };
-  frame(1);const before=moves.at(-1);
-  assert.equal(controller.mouseMove(0,20),false);frame(80);const after=moves.at(-1);
-  assert.equal(stage.dataset.placement,'valid');
-  assert.equal(after.action,'cue_preview');assert.ok(after.z>before.z+.25&&Math.abs(after.x-before.x)<1e-12);
-  actor.root.rotation.y=0;frame(150);
+  frame(1);assert.equal(controller.placementFirstPerson,true);
+  const before=moves.at(-1),pitch=z=>Math.atan2(1.64-1.03,3.05-z*3.15);
+  assert.ok(Math.abs(before.z)<1e-12);
+  const adjust=(from,to)=>{for(let i=0;i<3;i++)assert.equal(controller.mouseMove(0,(pitch(to)-pitch(from))/.006),false);};
+  adjust(0,.59);frame(80);
+  const near=moves.at(-1);
+  assert.equal(stage.dataset.placement,'valid');assert.ok(Math.abs(near.z-.59)<1e-12);
+  adjust(.59,-.59);frame(150);
+  const far=moves.at(-1);
+  assert.equal(stage.dataset.placement,'valid');assert.ok(Math.abs(far.z+.59)<1e-12&&Math.abs(far.x-near.x)<1e-12);
+  actor.root.rotation.y=0;frame(230);
+  assert.equal(controller.placementFirstPerson,true);
   assert.equal(stage.dataset.placement,'idle');assert.equal(moves.at(-1).cancel,true);
-  actor.root.rotation.y=Math.PI;frame(230);
-  assert.equal(stage.dataset.placement,'valid');assert.equal(moves.at(-1).z,after.z);
-  controller.setUiBlocked(true);frame(300);
-  assert.equal(camera.fov,60);assert.equal(actor.root.visible,true);assert.equal(stage.dataset.placement,'idle');
-  assert.equal(controller.mouseMove(20,20),false);assert.equal(controller.interact(),false);
-  assert.equal(moves.at(-1).cancel,true);
+  actor.root.rotation.y=Math.PI;frame(300);
+  assert.equal(stage.dataset.placement,'valid');assert.equal(moves.at(-1).z,far.z);
+  actor.root.position.z=6;frame(380);
+  assert.equal(controller.placementFirstPerson,true);assert.deepEqual(camera.position.toArray(),[-1,1.64,6]);
+  assert.equal(stage.dataset.placement,'idle');assert.equal(moves.at(-1).cancel,true);assert.equal(controller.interact(),false);
+  actor.root.position.z=3.05;frame(450);
+  assert.equal(stage.dataset.placement,'valid');
+  controller.dismiss();assert.equal(controller.placementFirstPerson,false);assert.equal(moves.at(-1).cancel,true);
+  frame(530);assert.equal(controller.placementFirstPerson,false);assert.equal(stage.dataset.placement,'idle');
+  controller.resumePlacement();frame(600);assert.equal(controller.placementFirstPerson,true);
+  controller.setUiBlocked(true);frame(680);
+  assert.equal(controller.placementFirstPerson,false);assert.equal(camera.filmOffset,1.75);
+  assert.equal(actor.root.visible,true);assert.equal(stage.dataset.placement,'idle');
+  assert.equal(controller.mouseMove(20,20),false);assert.equal(controller.interact(),false);assert.equal(moves.at(-1).cancel,true);
+  controller.setUiBlocked(false);frame(750);assert.equal(controller.placementFirstPerson,true);
+  controller.update({...held,paused:true,revision:held.revision+1});
+  assert.equal(controller.placementFirstPerson,false);frame(830);assert.equal(stage.dataset.placement,'idle');
+  controller.update(held);frame(900);assert.equal(controller.placementFirstPerson,true);
+  controller.update({...held,ballInHand:{seat:1,holding:true},canPlaceCue:false,localDuel:false});
+  assert.equal(controller.placementFirstPerson,false);frame(980);assert.equal(stage.dataset.ballInHand,'opponent');
+  controller.update(held);frame(1050);assert.equal(controller.placementFirstPerson,true);
+  controller.close();assert.equal(controller.placementFirstPerson,false);assert.equal(camera.filmOffset,1.75);
 });

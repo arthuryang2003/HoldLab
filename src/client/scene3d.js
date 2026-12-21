@@ -1,7 +1,6 @@
 import {createPoolArt} from '../games/pool/client/art.js';
 import {WORLD_R} from '../games/pool/client/geometry.mjs';
 import {createCuePlacementGuide, poolVisibleState} from '../games/pool/client/index.js';
-import {createPoolSight} from './poolSight.mjs';
 import {createRemoteCue,idlePoolAI,poolAISeat} from '../games/pool/client/remoteCue.mjs';
 import {createRemotePaths} from '../games/pool/client/remotePaths.mjs';
 import { createMahjongTable } from '../games/mahjong/client/mahjongTable3d.js';
@@ -1875,7 +1874,6 @@ function createAnimalAvatar(type, assets) {
   loadAvatarModel(type).then(rig => {
     if (!rig || !root.parent) return;
     // A late avatar load replaces the meshes underneath the live cue stance.
-    if (avatar.poolSight) { avatar.poolSight.close(); avatar.poolSight = null; }
     const replacements = [rig.chest, rig.head, rig.tail, ...rig.arms];
     if (avatar.legs) {
       pivots.push(...avatar.legs);
@@ -4104,7 +4102,6 @@ function createSceneController() {
   }
 
   function removeWalker(uid, rec) {
-    rec.poolSight?.close();
     scene.remove(rec.root);
     if (rec.wind) {
       scene.remove(rec.wind.mesh);
@@ -4444,6 +4441,10 @@ function createSceneController() {
       camera.updateMatrixWorld();
     }
     const poolPose=clubGame==='pool'&&poolController?.frame({scene,camera,table:clubTable,actor:activeWalker,dt,now,walk:clubWalk});
+    // Walking restores visibility each frame. Hide only the local body while the
+    // camera is at eye level; its carried cue and hand-held white follow the root.
+    const placingFirstPerson = clubGame==='pool' && poolController?.placementFirstPerson;
+    if (placingFirstPerson && activeWalker) activeWalker.root.visible=false;
     if(remoteCue&&clubView?.balls){
       // Walkers have no local input controller but see the same rolling and sinking balls.
       if(!poolController){
@@ -4487,18 +4488,6 @@ function createSceneController() {
     }
     animatePoolOpponent(dt,time,now,obscuresSelf,poolPose);
     updateHeldWhite();
-    if (activeWalker && poolController) {
-      const targets = poolController.occlusionTargets();
-      // Keep the sightline clear through the follow-through after the guide disappears.
-      if (poolPose?.stroke && !targets.length) {
-        const {x,z,centerY,dx,dz} = poolPose.rig;
-        targets.push(new THREE.Vector3(x,centerY,z),new THREE.Vector3(x+dx*3,centerY,z+dz*3));
-      }
-      if (targets?.length) activeWalker.poolSight ??= createPoolSight(activeWalker.bodyPivot);
-      activeWalker.poolSight?.update(targets,camera,renderer);
-    } else if (activeWalker?.poolSight) {
-      activeWalker.poolSight.close(); activeWalker.poolSight = null;
-    }
     clubAnimals?.animateHits(seatHitEnds,now);
     if (fogActors) for (const actor of fogActors.records.values()) updateAvatarBlink(actor, now / 1000);
     for (const actor of clubAnimals?.visibleActors() ?? []) {
@@ -4545,7 +4534,7 @@ function createSceneController() {
     ownNameRect=null;
     if(localNameLabel)localNameLabel.sprite.visible=false;
     const actor=selfModel(), text=actor?.label?.text;
-    if(poolAiming||classicView||clubGame==='fogbell'&&fogSelfSeat>=0||!actor||!text)return;
+    if(poolAiming||poolController?.placementFirstPerson||classicView||clubGame==='fogbell'&&fogSelfSeat>=0||!actor||!text)return;
     const {width:w,height:h}=nameplateSize();
     if(w<40||h<40)return;
     localNameLabel??=createWalkLabel(scene,0);
@@ -4660,7 +4649,10 @@ function createSceneController() {
       cameraUuid:camera.uuid,selfActorUuid:actor?.root.uuid??null,selfVisible:actor?.root.visible===true,
       selfHasCue:Boolean(actor?.cueRig),selfName:selfNickname(),
       remotePool:remoteCue?{
-        heldBy, sightActive:activeWalker?.poolSight?.active===true,
+        heldBy,
+        placementFirstPerson:poolController?.placementFirstPerson===true,
+        handBallVisible:heldWhite?.visible===true,
+        cameraOffset:activeWalker ? Math.hypot(camera.position.x-activeWalker.root.position.x,camera.position.z-activeWalker.root.position.z) : null,
         cueVisible:clubTable.ballVisible(0),
         placementVisible:railPreview.root.visible || clubTable.root.getObjectByName('Pool cue placement guide')?.visible===true,
         aiming:clubTable.root.getObjectByName('Pool remote aiming guide')?.visible===true,
@@ -5479,7 +5471,6 @@ function createSceneController() {
     remotePaths?.close();remotePaths=remoteCue=null;
     railPreview?.close();railPreview=null;
     if(heldWhite){heldWhite.removeFromParent();disposeObjects(heldWhite);heldWhite=heldBy=null;}
-    if(activeWalker?.poolSight){activeWalker.poolSight.close();activeWalker.poolSight=null;}
     clubTable?.close();clubTable=null;clubAnimals?.close();clubAnimals=null;
     poolController=null;seatedClubUids.clear();
     if(mahjongSeatPrompt)mahjongSeatPrompt.sprite.visible=false;

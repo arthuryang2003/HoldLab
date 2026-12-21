@@ -1,5 +1,19 @@
 # 德州扑克好友教学桌 · 开发进度
 
+## v0.60.7 · 2026-12-22 · 删除桌球人物虚化
+
+- Windows x64，桌球操作专项 13/13，全量 599/599（移除虚化专用测试）。便携版、安装版已生成，`EOS_PACKAGE_OK 0.60.7`，目录版资源扫描确认无遮挡着色器及相关接口，服务端未改动。
+- 目录版 EXE 首次联机测试通过出杆、远端球杆及轨迹，摆球前鼠标锁定丢失。独立小窗复测 `POOL_PICKUP_FIRST_PERSON_OK`、`POOL_BALL_IN_HAND_OK`、`POOL_RESTART_OK`、`POOL_CONTINUITY_OK`、`SMOKE_OK`。本机双实例已测（Electron + 独立 WebSocket 玩家），双机实测待做。
+
+## v0.60.6 · 2026-12-22 · 持球第一人称
+
+- Windows x64 便携版与安装版已生成，`EOS_PACKAGE_OK 0.60.6`。目录版 EXE 联机桌球验收通过 `POOL_PICKUP_FIRST_PERSON_OK`、`POOL_BALL_IN_HAND_OK`、`POOL_RESTART_OK`、`POOL_CONTINUITY_OK` 和 `SMOKE_OK`。
+
+- Windows x64，Node 22.22.1。客户端改动，无需更新云端。源码 `--smoke-test --smoke-pool --duel --smoke-remote-cue --smoke-small` 首次在摆球前窗口失焦，独立前台重跑通过 `POOL_PICKUP_FIRST_PERSON_OK`、`POOL_BALL_IN_HAND_OK` 与 `SMOKE_OK`。
+- `node --test --test-concurrency=2 "tests/*.test.js"` 600/600，桌球专项 70/70，含迟到确认、落点非法、服务器拒绝、鼠标解锁恢复、暂停和离桌。四边正对球心的 1446 组位置验证了初始视线与原球位相交。目录版 `--smoke-cloud` 和 `--cloud-guest` 均 SMOKE_OK，客端退出有 Chromium GPU 日志。
+- 已对比目录版 v0.60.5、v0.60.6 的 136 份源码资源和本地文件，只有客户端及桌球验收代码有变化。附加的单人 `--edges` 测试在首杆暂停再恢复后未取得鼠标锁定，`not ready rail`，小窗及默认窗口复测均复现。此时无自由球，`canAim=true`，贴库与角袋出杆未验证；下一步检查暂停恢复后是否需要点击场景重新锁定鼠标。
+- 本机双实例已测（Electron + 独立 WebSocket 玩家）：远处/背对不能拾球，走近仍是第三人称，拾取确认后镜头到人物眼位，横移和鼠标调整时保持，成功放置后恢复第三人称和正常瞄准。交换球权后本机不切镜头，能看到队友手中球和落点。双机实测待做。
+
 ## v0.60.5 · 2026-12-22 · 云端部署
 
 - 线上原版为 0.60.3，Docker Compose 管理游戏服务与 Caddy。服务器保留了升级前的应用、配置和 Docker 镜像，用于回滚。新旧生产依赖锁定版本一致，复用原镜像的 Node 22.24.0 与依赖，替换应用代码和清单。0.60.5 隔离启动与健康检查通过。

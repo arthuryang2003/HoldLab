@@ -1,7 +1,7 @@
 import * as T from '../../../client/vendor/three.module.js';
 import {radius,width,depth,colors,pocketRadius} from './art.js';
 import {AIM_ARC,aimFromStand,clearEye,CUE_LENGTH,shotRig,tipAt} from './geometry.mjs';
-import {createAimAdjuster,predictContact,cuePlacementPoint,adjustCuePlacementTilt} from './pointer.mjs';
+import {createAimAdjuster,predictContact,cuePlacementPoint,initialCuePlacementTilt,adjustCuePlacementTilt} from './pointer.mjs';
 import {cuePlacementLegal,cuePlacementNear,cuePickupStatus,onPoolFelt} from '../placement.mjs';
 export {createPoolArt} from './art.js';
 
@@ -101,9 +101,10 @@ export function mount(send,{stage=document.getElementById('pool-stage'),mouseSen
   let victoryTimer=null,lastResult=null;
   let controlledCamera=null,lastFov=null,lastTilt=0,lastPull=0,baseFilmOffset=0,lastFilmOffset=null;
   let projectedCue=null,controlledActor=null;
-  let placement=null,placementNear=false,pickupStatus='far',placementTilt=0,placementCamera=null;
-  let sharedPlacement=null,remotePlacementAt=-Infinity;
+  let placement=null,placementNear=false,pickupStatus='far',placementTilt=null,placementCamera=null,placementDismissed=false;
+  let sharedPlacement=null,remotePlacementAt=-Infinity,placementFilmOffset=0;
   const prePlacementLook=new T.Quaternion(),appliedPlacementLook=new T.Quaternion();
+  const prePlacementEye=new T.Vector3(),appliedPlacementEye=new T.Vector3(),placementTarget=new T.Vector3();
   const aim=createAimAdjuster(AIM_ARC);
   const foot=new T.Vector3(),eye=new T.Vector3(),look=new T.Vector3(),project=new T.Vector3();
   const baseRotation=new T.Quaternion(),aimRotation=new T.Quaternion();
@@ -119,7 +120,7 @@ export function mount(send,{stage=document.getElementById('pool-stage'),mouseSen
 
   const freeCue=()=>Boolean(s?.ballInHand&&(s.localDuel||s.selfSeat===s.ballInHand.seat));
   const canPlace=()=>!closed&&!blocked&&freeCue()&&s.canPlaceCue&&!s.paused&&!s.moving;
-  const ready=()=>!closed&&!blocked&&stand!=null&&s?.canShoot&&!s.paused&&!s.moving&&pending==null;
+  const ready=()=>!closed&&!blocked&&stand!=null&&s?.canShoot&&!s.ballInHand&&!s.paused&&!s.moving&&pending==null;
   const powerAt=now=>chargeAt==null?0:clamp((now-chargeAt)/1450,0,1);
   const canReach=r=>!!r&&r.reachable!==false&&stand?.y<.13;
   const pullFor=(r,power)=>Math.min(r?.maxPull??Infinity,.047+power*.32);
@@ -176,6 +177,7 @@ export function mount(send,{stage=document.getElementById('pool-stage'),mouseSen
   }
   function interact(){
     if(!canPlace())return false;
+    placementDismissed=false;
     if(pending!=null)return true;
     const version={roundId:s.roundId,revision:s.revision};
     if(!s.ballInHand.holding){
@@ -187,28 +189,49 @@ export function mount(send,{stage=document.getElementById('pool-stage'),mouseSen
     }
     return true;
   }
-  function restorePlacementLook(){
-    if(placementCamera?.quaternion.equals(appliedPlacementLook)){
-      placementCamera.quaternion.copy(prePlacementLook);placementCamera.updateMatrixWorld();
+  function restorePlacementCamera(){
+    if(!placementCamera)return;
+    const camera=placementCamera;
+    // The scene writes the walking pose first each frame. Only restore any
+    // component that no other camera owner has already replaced.
+    if(camera.position.equals(appliedPlacementEye))camera.position.copy(prePlacementEye);
+    if(camera.quaternion.equals(appliedPlacementLook))camera.quaternion.copy(prePlacementLook);
+    if(camera.filmOffset===0&&placementFilmOffset!==0){
+      camera.filmOffset=placementFilmOffset;camera.updateProjectionMatrix();
     }
-    placementCamera=null;
+    camera.updateMatrixWorld();placementCamera=null;
+  }
+  function clearPlacement(){
+    sharePlacement(null);placement=null;placementNear=false;pickupStatus='far';placementTilt=null;
+    placementGuide.update(null);restorePlacementCamera();
+  }
+  function placeCamera(table,camera){
+    placementCamera=camera;prePlacementEye.copy(camera.position);prePlacementLook.copy(camera.quaternion);
+    placementFilmOffset=camera.filmOffset;
+    if(placementFilmOffset!==0){camera.filmOffset=0;camera.updateProjectionMatrix();}
+    camera.position.set(stand.x,stand.y+1.64,stand.z);
+    if(placementTilt==null){
+      const cue=s.balls[0];
+      table.root.localToWorld(placementTarget.set(cue.x,0,cue.z));
+      placementTilt=initialCuePlacementTilt(camera.position.y-placementTarget.y,
+        Math.hypot(stand.x-placementTarget.x,stand.z-placementTarget.z));
+    }
+    const forward=Math.cos(placementTilt);
+    look.set(Math.sin(stand.yaw)*forward,-Math.sin(placementTilt),Math.cos(stand.yaw)*forward);
+    camera.lookAt(look.add(camera.position));camera.updateMatrixWorld();
+    appliedPlacementEye.copy(camera.position);appliedPlacementLook.copy(camera.quaternion);
   }
   function updatePlacement(table,camera,now){
-    restorePlacementLook();
+    restorePlacementCamera();
     placement=null;placementNear=false;pickupStatus='far';
     const free=s.ballInHand,own=freeCue();
-    if(canPlace()&&stand){
+    if(canPlace()&&!placementDismissed&&stand){
       table.root.worldToLocal(localStand.set(stand.x,stand.y,stand.z));
       const pose={x:localStand.x,y:stand.y,z:localStand.z,yaw:stand.yaw};
       placementNear=cuePlacementNear(pose,rules);
       if(!free.holding)pickupStatus=cuePickupStatus(pose,s.balls[0],rules);
       else if(camera){
-        // Use the ordinary following camera and mouse yaw. Only its pitch
-        // changes so the centre crosshair can cover the full cloth.
-        if(placementTilt){
-          placementCamera=camera;prePlacementLook.copy(camera.quaternion);
-          camera.rotateX(placementTilt);camera.updateMatrixWorld();appliedPlacementLook.copy(camera.quaternion);
-        }
+        placeCamera(table,camera);
         if(placementNear){
           raycaster.setFromCamera(center,camera);
           const {origin,direction}=raycaster.ray;
@@ -220,7 +243,7 @@ export function mount(send,{stage=document.getElementById('pool-stage'),mouseSen
       }
     }
     sharePlacement(placement,now);
-    const shown=own?placement:now-remotePlacementAt<1200?s.cuePreview:null;
+    const shown=own?placement:!s.paused&&now-remotePlacementAt<1200?s.cuePreview:null;
     placementGuide.update(free?.holding?shown:null);
   }
   function clearCharge(){chargeAt=null;token=null;}
@@ -269,8 +292,9 @@ export function mount(send,{stage=document.getElementById('pool-stage'),mouseSen
   function mouseMove(dx,dy,fine=false){
     if(closed||blocked)return false;
     const sense=()=>typeof mouseSensitivity==='function'?mouseSensitivity():mouseSensitivity;
-    if(canPlace()&&s.ballInHand.holding){
-      placementTilt=adjustCuePlacementTilt(placementTilt,dy,sense(),fine);
+    if(canPlace()){
+      placementDismissed=false;
+      if(s.ballInHand.holding&&placementTilt!=null)placementTilt=adjustCuePlacementTilt(placementTilt,dy,sense(),fine);
       return false; // The app still turns the walking character with mouse X.
     }
     if(!left)return false;
@@ -334,7 +358,7 @@ export function mount(send,{stage=document.getElementById('pool-stage'),mouseSen
       ball:screen({x:current.x,y:current.centerY,z:current.z})}:null;
   }
   function frame({camera,table,actor,dt,now,walk}){
-    if(closed||!s||!table?.root)return null;
+    if(closed||!s||!table?.root){clearPlacement();return null;}
     if(!Number.isFinite(now))now=performance.now();
     dt=Number.isFinite(dt)?clamp(dt,0,.065):0;
     if(attached!==table.root){guides.removeFromParent();table.root.add(guides);attached=table.root;}
@@ -356,7 +380,7 @@ export function mount(send,{stage=document.getElementById('pool-stage'),mouseSen
       previousPower=percent;fill.style.transform='scaleX('+percent/100+')';powerText.textContent=percent+'%';charge.setAttribute('aria-valuenow',percent);
     }
     const since=Math.max(0,(now-stamp)/1000);
-    updatePlacement(table,camera,now);
+    updatePlacement(table,shown?camera:null,now);
     table.update(poolVisibleState(s),true,dt,s.moving&&!s.paused?Math.min(.035,since):0);setFlag('poolRevision',String(s.revision));
     ballGuide(rig);inputHud();
     if(s.ballInHand)return null;
@@ -428,15 +452,7 @@ export function mount(send,{stage=document.getElementById('pool-stage'),mouseSen
   }
   return {
     frame,mouseDown,mouseUp,mouseMove,canAimNow,interact,
-    occlusionTargets(){
-      if(!attached||!s||blocked||closed)return [];
-      const ball=s.balls[0];
-      const world=(x,z)=>attached.localToWorld(new T.Vector3(x,radius,z));
-      if(worldGuide.visible)return [world(ball.x,ball.z),world(ring.position.x,ring.position.z)];
-      if(placementGuide.root.visible){const p=placementGuide.root.position;return [world(p.x,p.z)];}
-      if(canPlace()&&placementNear&&!s.ballInHand.holding)return [world(ball.x,ball.z)];
-      return [];
-    },
+    get placementFirstPerson(){return placementCamera!==null;},
     getAimPresentation(){
       if(!projectedCue)return null;
       // The walker updates its actual shaft and torso after the camera frame.
@@ -459,21 +475,22 @@ export function mount(send,{stage=document.getElementById('pool-stage'),mouseSen
       updateVictory(next,newRound);
       const changed=newRound||s?.phase!==next.phase||s?.paused!==next.paused||s?.revision!==next.revision;
       if(changed){pending=null;placement=null;sharedPlacement=null;}
-      if(newRound||!next.ballInHand?.holding||s?.ballInHand?.seat!==next.ballInHand.seat)placementTilt=0;
+      if(newRound||s?.ballInHand?.seat!==next.ballInHand?.seat){placementDismissed=false;clearPlacement();}
       if(newRound||next.paused||next.ballInHand)stroke=null;
       if(next.ballInHand){cameraBlend=0;lastRig=null;releaseCamera();setFlag('cameraFov',String(walkFov));}
       s=next;stamp=now;remotePlacementAt=next.cuePreview?now:-Infinity;
-      if(!canPlace()||!s.ballInHand.holding)restorePlacementLook();
+      if(!canPlace()||(!s.ballInHand.holding&&placementCamera))clearPlacement();
       if(changed||!ready())cancel();
       hudUpdate();inputHud();
     },
     updateWalk(next){worldFrame=next;},
-    setUiBlocked(next){blocked=Boolean(next);if(blocked){sharePlacement(null);placement=null;restorePlacementLook();cancel();}else inputHud();},
-    dismiss(){sharePlacement(null);placement=null;restorePlacementLook();cancel();},
+    setUiBlocked(next){blocked=Boolean(next);if(blocked){clearPlacement();cancel();}else inputHud();},
+    dismiss(){placementDismissed=freeCue();clearPlacement();cancel();},
+    resumePlacement(){placementDismissed=false;},
     get movementYaw(){return left&&rig?Math.atan2(rig.dx,rig.dz):null;},
     close(){
       if(closed)return;
-      closed=true;hideVictory();sharePlacement(null);restorePlacementLook();cancel();releaseCamera();
+      closed=true;hideVictory();clearPlacement();cancel();releaseCamera();
       placementGuide.close();guides.removeFromParent();
       for(const object of worldGuide.children){object.geometry.dispose();object.material.dispose();}
       for(const key of ['renderer','aiming','charging','reach','target','poolRevision','cameraFov','canAim','ballInHand','placement','cuePickup','cueHeldBy','cuePreview'])delete flags[key];

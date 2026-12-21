@@ -317,7 +317,8 @@ module.exports=async function clubSmoke({argv,js,until,verifyControls,shot,getRo
           }
           if(Math.abs(delta())>.045)throw Error('native mouse did not turn walker: '+JSON.stringify({want:yaw,got:walker.yaw,moves:await js('window.poolNativeMoves')}));
         };
-        const walkingPresentation=()=>js(`(()=>{const p=HoldLab3D.getClubPresentation();return p.selfVisible&&Number(document.querySelector('#pool-stage').dataset.cameraFov)===60;})()`);
+        const walkingPresentation=()=>js(`(()=>{const p=HoldLab3D.getClubPresentation();return p.selfVisible&&!p.remotePool.placementFirstPerson&&p.remotePool.cameraOffset>1&&Number(document.querySelector('#pool-stage').dataset.cameraFov)===60;})()`);
+        const firstPerson=()=>js(`(()=>{const p=HoldLab3D.getClubPresentation(),r=p.remotePool;return r.placementFirstPerson&&!p.selfVisible&&!r.handBallVisible&&r.cameraOffset<.6;})()`);
         await face(Math.PI);
         press('E');await wait(240);
         if(d.ballInHand.holding||await flag('cuePickup')!=='far')throw Error('picked up white from a distance');
@@ -331,7 +332,7 @@ module.exports=async function clubSmoke({argv,js,until,verifyControls,shot,getRo
         await until(async()=>await flag('cuePickup')==='ready'&&await walkingPresentation(),'not in the ordinary third-person walking view before pickup');
         press('E');
         await until(async()=>d.ballInHand?.holding&&peerPool?.ballInHand?.holding&&await flag('ballInHand')==='holding','E failed to pick up white and synchronize holding');
-        await until(async()=>await walkingPresentation()&&(await read())?.heldBy===walker.clientUid,'pickup hid the walker or failed to show the held ball');
+        await until(async()=>await firstPerson()&&(await read())?.heldBy===walker.clientUid,'pickup did not switch to the local eye-level camera');
         const valid=()=>js(`document.querySelector('#pool-stage').dataset.placement==='valid'`);
         for(let i=0;i<6&&!await valid();i++){rawMouse(0,8);await wait(110);}
         await until(()=>d.cuePreview?.valid===true&&peerPool?.cuePreview,'the other player did not receive the aimed placement point');
@@ -339,14 +340,15 @@ module.exports=async function clubSmoke({argv,js,until,verifyControls,shot,getRo
         const originalX=walker.x;await nativeWalk('A',()=>walker.x<originalX-.32);
         await until(()=>d.cuePreview?.valid===true&&d.cuePreview.x<before.x-.065,'walking did not move the placement point');
         const beforeMouse=d.cuePreview.z;
-        rawMouse(0,10);
+        rawMouse(0,18);
         await until(()=>d.cuePreview?.valid===true&&d.cuePreview.z>beforeMouse+.08,'mouse look did not move the placement point');
-        await until(async()=>await walkingPresentation()&&await valid()&&peerPool?.cuePreview?.z>beforeMouse+.08,'walking view or remote preview lost');
+        await until(async()=>await firstPerson()&&await valid()&&peerPool?.cuePreview?.z>beforeMouse+.08,'first-person view or remote preview lost');
         press('E');
         await until(()=>d.canShoot(walker.clientUid)&&!d.ballInHand&&peerPool?.ballInHand===null,'E failed to place white or synchronize the placed ball');
-        await until(async()=>await flag('ballInHand')==='none'&&await flag('canAim')==='true','normal aiming did not become available after placement');
+        await until(async()=>await flag('ballInHand')==='none'&&await flag('canAim')==='true'&&await walkingPresentation(),'third-person camera or normal aiming did not restore after placement');
+        process.stdout.write('POOL_PICKUP_FIRST_PERSON_OK\n');
         await mouse('mousedown',0,1);
-        await until(async()=>await flag('aiming')==='true'&&(await read())?.sightActive,'normal aiming or sight handling did not restore');
+        await until(async()=>await flag('aiming')==='true'&&!((await read())?.placementFirstPerson),'normal aiming did not restore after placement');
         await mouse('mouseup',0,0);
         // Switch placement to the network peer and observe its model and ghost
         // in the desktop renderer, not just the authoritative table snapshot.
@@ -357,7 +359,7 @@ module.exports=async function clubSmoke({argv,js,until,verifyControls,shot,getRo
         getRoom().social.world(1).send();
         action('cue_pickup');
         await until(async()=>{
-          const p=await read();return p?.heldBy===id&&p.cueVisible===false;
+          const p=await read();return p?.heldBy===id&&p.cueVisible===false&&p.handBallVisible&&await walkingPresentation();
         },'the other holder did not show a hand-held white with the table ball hidden');
         const position={x:-.4,z:.25};
         const sendPeerPlace=kind=>peer.send(JSON.stringify({type:'pool_action',floorId:1,action:kind,roundId:d.roundId,revision:d.revision,...position}));

@@ -25,13 +25,14 @@ export function createAimAdjuster(arc){
 
 export {cuePlacementLegal} from '../placement.mjs';
 
+export const initialCuePlacementTilt=(height,distance)=>clamp(Math.atan2(height,distance),4*Math.PI/180,82*Math.PI/180);
 export function adjustCuePlacementTilt(tilt,dy,sensitivity=1,fine=false){
   if(!Number.isFinite(dy))return tilt;
   const scale=Number.isFinite(sensitivity)?clamp(sensitivity,.2,3):1;
-  return clamp(tilt-clamp(dy,-105,105)*scale*(fine?.00065:.002),-.65,.35);
+  return clamp(tilt+clamp(dy,-105,105)*scale*(fine?.00065:.002),4*Math.PI/180,82*Math.PI/180);
 }
 
-// Intersect the walking camera's look ray with the table-local cloth plane.
+// Intersect the placement camera's centre ray with the table-local cloth plane.
 export function cuePlacementPoint(origin,direction){
   if(![origin.x,origin.y,origin.z,direction.x,direction.y,direction.z].every(Number.isFinite)||
     origin.y<=0||direction.y>=-1e-6)return null;

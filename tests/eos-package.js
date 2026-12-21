@@ -49,7 +49,7 @@ for(const name of ['main/main.js','main/eosTunnel.js','main/easytierManager.js',
   'client/clubUI.css','games/fogbell/client/index.js','games/fogbell/client/fogbell.css','games/fogbell/client/brewing.css',
   'games/poker/sng.js','games/poker/engine/game.js','games/poker/floorTable.js',
   'games/pool/table.js','games/pool/ai.js','games/pool/client/remoteCue.mjs',
-  'client/poolSight.mjs','games/pool/placement.mjs','games/pool/client/art.js','server/walk.js',
+  'games/pool/placement.mjs','games/pool/client/art.js','server/walk.js',
   'games/pool/client/index.js','games/pool/client/pool.css',
   'games/pool/client/pointer.mjs','games/pool/client/shooter.js']) {
   const item=path.join('src',name);

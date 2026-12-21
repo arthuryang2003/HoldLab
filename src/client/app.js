@@ -6035,7 +6035,10 @@
     clearLiftLook();
     if (locked) {
       firstLockedMove = true;
-      if (canControlWalker() && !walkLockNeedsClick) walkStage.focus({ preventScroll: true });
+      if (canControlWalker() && !walkLockNeedsClick) {
+        walkStage.focus({ preventScroll: true });
+        poolUi?.resumePlacement?.();
+      }
     } else {
       if (!releasing && isWalking()) walkLockNeedsClick = true;
       stopWalkingInput();
