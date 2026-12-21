@@ -4,6 +4,8 @@ const { contextBridge, ipcRenderer } = require('electron');
 const cloudPrefix = '--holdlab-cloud-url=';
 contextBridge.exposeInMainWorld('holdlab', {
   cloudUrl: process.argv.find(arg => arg.startsWith(cloudPrefix))?.slice(cloudPrefix.length) || '',
+  rememberCloudPlayer: request => ipcRenderer.invoke('holdlab:remember-cloud-player', request),
+  recallCloudPlayer: request => ipcRenderer.invoke('holdlab:recall-cloud-player', request),
   setFullscreen: (enabled) => ipcRenderer.invoke('holdlab:set-fullscreen', enabled),
   isFullscreen: () => ipcRenderer.invoke('holdlab:is-fullscreen'),
   createRoom: (opts) => ipcRenderer.invoke('holdlab:create-room', opts),

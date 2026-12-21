@@ -184,10 +184,16 @@ async function startRoom(config, { startP2pLater = false } = {}) {
   }
 }
 
+function isClientMainFrame(event) {
+  const wc = mainWindow?.webContents;
+  const url = pathToFileURL(path.join(__dirname, '..', 'client', 'index.html')).href;
+  const expected = url + (SMOKE && argv.includes('--smoke-lift') ? '?smoke-lift=1' : '');
+  return !!wc && !wc.isDestroyed() && event.sender === wc && !!event.senderFrame &&
+    event.senderFrame === wc.mainFrame && event.senderFrame.url === expected && wc.getURL() === expected;
+}
+
 function checkSaveRequest(event, request, operation) {
-  const wc=mainWindow?.webContents;
-  const url=pathToFileURL(path.join(__dirname,'..','client','index.html')).href;
-  if(!wc||event.sender!==wc||event.senderFrame!==wc.mainFrame||wc.getURL()!==url+(SMOKE&&argv.includes('--smoke-lift')?'?smoke-lift=1':''))throw Error('无效的存档窗口');
+  if (!isClientMainFrame(event)) throw Error('无效的存档窗口');
   if(!request||!/^HL-[A-Z0-9]{6}$/.test(request.ownerUid)||typeof request.ownerUid!=='string'||
     (operation!=='list'&&![1,2,3].includes(request.slot))||
     (operation==='write'&&typeof request.overwrite!=='boolean'))throw Error('无效的存档请求');
@@ -241,7 +247,21 @@ async function loadSavedRoom(data, checkCurrent) {
   }
 }
 
+function cloudGatewayAddress() {
+  return smokeCloud?.url ?? TENCENT_CLOUD_URL;
+}
+
 function registerIpc() {
+  const { createCloudResumeStore, normalizeGatewayAddress } = require('./cloudResume');
+  const resume = createCloudResumeStore(app.getPath('userData'), safeStorage);
+  const validGateway = request => normalizeGatewayAddress(request?.address) === normalizeGatewayAddress(cloudGatewayAddress());
+  ipcMain.handle('holdlab:remember-cloud-player', (event, request) =>
+    isClientMainFrame(event) && validGateway(request) ? resume.remember(request) : false);
+  ipcMain.handle('holdlab:recall-cloud-player', async (event, request) => {
+    if (!isClientMainFrame(event) || !validGateway(request)) return null;
+    const token = await resume.recall(request);
+    return isClientMainFrame(event) ? token : null;
+  });
   const saves=require('./saveStore').createSaveStore(app.getPath('userData'),safeStorage);
   for(const action of ['list','write','read','delete']){
     ipcMain.handle('holdlab:room-save-'+action,(event,request)=>queueRoomOperation(async()=>{
@@ -618,7 +638,7 @@ function runSmoke(win) {
         }
         if(argv.includes('--smoke-cloud')){
           if (!userDataArg) throw Error('cloud smoke requires isolated user data');
-          await require('./cloudSmoke')({...smokeCloud,js,until,join:argv.includes('--cloud-guest'),getRoom:()=>room});
+          await require('./cloudSmoke')({...smokeCloud,js,until,wc,join:argv.includes('--cloud-guest'),getRoom:()=>room});
           return complete();
         }
         if(argv.includes('--smoke-network')){
@@ -1552,7 +1572,7 @@ function createWindow() {
     show: !SMOKE || argv.some(a=>['--smoke-lift','--smoke-mahjong','--smoke-pool','--smoke-saves','--smoke-club-mahjong'].includes(a)),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
-      additionalArguments: [`--holdlab-cloud-url=${smokeCloud?.url ?? TENCENT_CLOUD_URL}`],
+      additionalArguments: [`--holdlab-cloud-url=${cloudGatewayAddress()}`],
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true

@@ -43,7 +43,7 @@ for(const name of expected) {
 }
 for(const name of ['main/main.js','main/eosTunnel.js','main/easytierManager.js','shared/protocol.js',
   'client/app.js','client/index.html','client/scene3d.js','server/roomServer.js','server/socialFloors.js',
-  'client/cloudRoom.js','client/styles.css','server/cloud.js','main/cloudSmoke.js',
+  'client/cloudRoom.js','client/styles.css','server/cloud.js','main/cloudSmoke.js','main/cloudResume.js',
   'main/preload.js','main/clubSmoke.js','games/poker/client/ledger.js',
   'client/clubTheme.mjs','client/roomArt.js','client/audio.js',
   'client/clubUI.css','games/fogbell/client/index.js','games/fogbell/client/fogbell.css','games/fogbell/client/brewing.css',

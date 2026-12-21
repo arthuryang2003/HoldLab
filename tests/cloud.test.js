@@ -111,3 +111,25 @@ test('cloud: 3D room can be created and joined via the same gateway', async t =>
     assert.equal(guest.floor.members.length, 2);
   }
 });
+
+for (const walkEnabled of [false, true]) {
+  test(`cloud: both clients return to lobby then rejoin the same ${walkEnabled ? '3D' : '2D'} room in reverse order`, async t => {
+    const connect = await setup(t, 1, true);
+    const host = await enter(connect, 'ABC123', null, null, { walkEnabled, startGame: 'poker' });
+    const code = host.ready.roomCode;
+    const guest = await enter(connect, 'DEF456', code);
+    for (const client of [host, guest]) {
+      const closed = once(client.ws, 'close');
+      client.ws.close(1000, 'client-leave');
+      await closed;
+    }
+    const guestBack = await enter(connect, 'DEF456', code, guest.welcome.playerToken);
+    const hostBack = await enter(connect, 'ABC123', code, host.welcome.playerToken);
+    for (const [before, after] of [[host, hostBack], [guest, guestBack]]) {
+      assert.equal(after.ready.roomId, host.ready.roomId);
+      assert.equal(after.welcome.reconnected, true);
+      assert.equal(after.welcome.playerToken, before.welcome.playerToken);
+      assert.equal(after.welcome.seatIndex, before.welcome.seatIndex);
+    }
+  });
+}

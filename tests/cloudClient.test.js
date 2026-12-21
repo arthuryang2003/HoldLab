@@ -237,10 +237,10 @@ test('cloud leave and reentry use same-session credentials scoped to the server 
   socket.message({ type: protocol.SERVER_MSG.HOST_HANDOFF, snapshot: {} });
   socket.message({ type: protocol.SERVER_MSG.HOST_MIGRATED, roomCode: 'AB12CD' });
   h.state.roomInfo = { port: 37890 }; // stale local metadata must never stop a local room
-  const leaving = h.leaveTable();
-  assert.equal(socket.frames.at(-1).type, protocol.CLIENT_MSG.LEAVE_ROOM);
-  [...h.timers].find(t => t.ms === 50).fn();
-  await leaving;
+  await h.leaveTable();
+  assert.equal(socket.readyState, 3);
+  assert.equal(socket.frames.some(frame => frame.type === protocol.CLIENT_MSG.LEAVE_ROOM), false);
+  assert.equal(h.el.joinInvite.value, ready.roomCode);
   assert.equal(h.state.mode, 'lobby');
   const rejoin = join(h);
   rejoin.message(ready);
@@ -253,4 +253,44 @@ test('cloud leave and reentry use same-session credentials scoped to the server 
   assert.ok(!('playerToken' in newServer.frames.at(-1)));
   assert.deepEqual(h.localCalls, []);
   assert.deepEqual([...h.disk], []);
+});
+
+test('cloud: restart recalls the original identity only after a matching ready handshake', async () => {
+  let saved;
+  const first = renderer();
+  first.window.holdlab.rememberCloudPlayer = async data => { saved = { ...data }; };
+  const socket = join(first, { ...identity, cloud: { createOptions: {} } });
+  socket.message({ ...ready, hostKey: 'bootstrap' });
+  socket.message({ ...welcome, isHost: true });
+  assert.deepEqual(saved, { address: wsUrl, roomId: ready.roomId, clientUid: first.clientUid, playerToken: welcome.playerToken });
+  await first.leaveTable();
+  const restarted = renderer();
+  let lookups = 0;
+  restarted.window.holdlab.recallCloudPlayer = async key => {
+    lookups++;
+    assert.deepEqual({ ...key }, { address: wsUrl, roomId: ready.roomId, clientUid: first.clientUid });
+    return saved.playerToken;
+  };
+  const next = join(restarted);
+  assert.equal(lookups, 0);
+  next.message(ready);
+  await new Promise(setImmediate);
+  assert.equal(lookups, 1);
+  assert.equal(next.frames.at(-1).playerToken, welcome.playerToken);
+  assert.ok(!('hostKey' in next.frames.at(-1)));
+  assert.deepEqual(next.frames.map(f => f.type), ['cloud_join', 'join']);
+});
+
+test('cloud: a delayed credential lookup cannot join a cancelled or replacement socket', async () => {
+  const h = renderer();
+  let resolve;
+  h.window.holdlab.recallCloudPlayer = () => new Promise(r => { resolve = r; });
+  const old = join(h);
+  old.message(ready);
+  const next = join(h);
+  resolve('old-token');
+  await new Promise(setImmediate);
+  assert.deepEqual(old.frames.map(f => f.type), ['cloud_join']);
+  assert.deepEqual(next.frames.map(f => f.type), ['cloud_join']);
+  assert.equal(h.state.conn.playerToken, undefined);
 });

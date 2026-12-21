@@ -476,7 +476,7 @@
 
   function displayVersion(value) {
     const version = typeof value === 'string' ? value.trim() : '';
-    return version ? `v${version.replace(/^v/i, '')}` : 'v0.60.3';
+    return version ? `v${version.replace(/^v/i, '')}` : 'v0.60.8';
   }
 
   function bindUpdateControls() {
@@ -1233,8 +1233,7 @@
     return `holdlab_token_${roomCode}_${uid}`;
   }
 
-  // Cloud admission tokens are scoped to the authenticated server and room,
-  // and only kept for this application session, including a return to lobby.
+  // Session cache; the desktop bridge also keeps an encrypted copy for restarts.
   const cloudPlayerTokens = new Map();
   function cloudTokenKey(address, roomId) {
     return JSON.stringify([address, roomId]);
@@ -4945,7 +4944,19 @@
             return;
           }
           Object.assign(state.conn, cloudReady, { cloud: {} });
-          state.conn.playerToken ||= cloudPlayerTokens.get(cloudTokenKey(conn.wsUrl, cloudReady.roomId));
+          if (!cloudReady.hostKey) {
+            state.conn.playerToken ||= cloudPlayerTokens.get(cloudTokenKey(conn.wsUrl, cloudReady.roomId));
+            if (!state.conn.playerToken && window.holdlab?.recallCloudPlayer) {
+              // Never look up by the six-character code: it can be reused by a new room.
+              const key = { address: conn.wsUrl, roomId: cloudReady.roomId, clientUid };
+              window.holdlab.recallCloudPlayer(key).catch(() => null).then(token => {
+                if (state.ws !== ws || !awaitingWelcome || ws.readyState !== WebSocket.OPEN) return;
+                if (token) state.conn.playerToken = token;
+                sendJoin();
+              });
+              return;
+            }
+          }
           sendJoin();
           return;
         }
@@ -4986,7 +4997,12 @@
           state.conn.roomCode = msg.roomCode;
           state.conn.choosingSeat = msg.seatIndex === null && msg.choosingSeat === true;
           if (cloud && msg.playerToken) {
-            cloudPlayerTokens.set(cloudTokenKey(conn.wsUrl, msg.roomId), msg.playerToken);
+            const key = cloudTokenKey(conn.wsUrl, msg.roomId);
+            if (cloudPlayerTokens.get(key) !== msg.playerToken) {
+              cloudPlayerTokens.set(key, msg.playerToken);
+              window.holdlab?.rememberCloudPlayer?.({ address: conn.wsUrl, roomId: msg.roomId,
+                clientUid, playerToken: msg.playerToken }).catch(() => {});
+            }
           } else if (!cloud && msg.roomCode && msg.playerToken && (msg.seatIndex != null || msg.walk)) {
             storeValue(tokenStorageKey(msg.roomCode), msg.playerToken);
           }
@@ -5632,6 +5648,9 @@
   }
 
   function setLeaveConfirmOpen(open, restoreFocus = false) {
+    if (open) $('leave-confirm-title').textContent = state.conn?.cloud
+      ? `确认返回大厅？可在 60 秒内用房间号 ${state.conn.roomCode} 重进。对局不会暂停。`
+      : '确定要返回大厅吗？当前牌局连接将关闭。';
     setOverlayOpen(el.leaveConfirmModal, open);
     const mahjong=!$('mahjong-floor').hidden;
     $('mahjong-floor').inert = open && mahjong;
@@ -5688,7 +5707,10 @@
       view?.seats?.some((seat) => seat && !seat.isAI && seat.connected && seat.seatIndex !== view.viewerSeat));
     const cloud = Boolean(state.conn?.cloud);
     const localRoom = !cloud && Boolean(state.roomInfo);
-    const sent = sendWs({ type: protocol.CLIENT_MSG.LEAVE_ROOM });
+    // Cloud LEAVE_ROOM forfeits the identity and destroys an empty room. Closing
+    // normally instead keeps the same recovery window as an interrupted socket.
+    const sent = !cloud && sendWs({ type: protocol.CLIENT_MSG.LEAVE_ROOM });
+    if (cloud && state.conn.roomCode) el.joinInvite.value = state.conn.roomCode;
     state.leaving = true;
     state.closingIntentionally = true;
 
@@ -5748,7 +5770,7 @@
   });
   if (unsubscribeP2pStatus) window.addEventListener('unload', unsubscribeP2pStatus, { once: true });
   window.addEventListener('beforeunload', () => {
-    if (state.mode === 'online') sendWs({ type: protocol.CLIENT_MSG.LEAVE_ROOM });
+    if (state.mode === 'online' && !state.conn?.cloud) sendWs({ type: protocol.CLIENT_MSG.LEAVE_ROOM });
   });
   bindRaiseControls();
   bindAiSettings();

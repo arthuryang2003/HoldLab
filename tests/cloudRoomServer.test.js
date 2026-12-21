@@ -162,6 +162,37 @@ test('cloud raise to 80 debits only 60, isolates cards, and deduplicates after t
   assert.equal(JSON.stringify(a.inbox).includes(c.welcome.playerToken), false);
 });
 
+test('cloud 3D poker: both seated players return to lobby and recover the same hand privately', async t => {
+  const { room, info, join } = await fixture(t, { walkEnabled: true, startGame: 'poker', offlineLeaveMs: 60000 });
+  const ids = ['Host', 'Peer'];
+  const players = [await join(ids[0], { walk: true, hostKey: info.hostKey }), await join(ids[1], { walk: true })];
+  const world = room.social.world(1);
+  for (const [seatIndex, c] of players.entries()) {
+    const { x, z } = world.seats[seatIndex];
+    const scale = 1 + 1.67 / Math.hypot(x, z);
+    const actor = [...world.actors.values()].find(p => p.clientUid === ids[seatIndex]);
+    Object.assign(actor, { x: x * scale, z: z * scale, y: 0, dx: 0, dz: 0, expires: 0 });
+    world.send();
+    c.send('take_seat', { floorId: 1, seatIndex });
+    c.welcome = await c.next('welcome', m => m.seatIndex === seatIndex);
+  }
+  players[0].send('start_hand', { floorId: 1 });
+  const views = await Promise.all(players.map(c => c.next('state', v => v.phase === 'preflop')));
+  for (const c of players) {
+    const closed = once(c.ws, 'close');
+    c.ws.close(1000, 'client-leave');
+    await closed;
+  }
+  for (const seat of [1, 0]) {
+    const back = await join(ids[seat], { walk: true, chooseSeat: true, playerToken: players[seat].welcome.playerToken });
+    assert.equal(back.welcome.reconnected, true);
+    const view = await back.next('state', v => v.viewerSeat === seat);
+    assert.equal(view.handId, views[seat].handId);
+    assert.deepEqual(view.seats[seat].holeCards, views[seat].seats[seat].holeCards);
+    assert.equal(view.seats[1 - seat].holeCards, null);
+  }
+});
+
 test('cloud upper-floor near peek is scoped to authenticated former players at that table', async t => {
   const { CLUB_LAYOUT: L } = require('../src/shared/protocol');
   const { room, info, join } = await fixture(t, {
