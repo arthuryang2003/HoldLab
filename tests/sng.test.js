@@ -3,8 +3,9 @@
 const { once } = require('node:events');
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { WebSocket } = require('ws');
+const { WebSocket, WebSocketServer } = require('ws');
 const { RoomServer } = require('../src/server/roomServer');
+const { stackedDeck } = require('../src/games/poker/engine/deck');
 
 const deck = [...'23456789TJQKA'].flatMap((rank) => [...'shdc'].map((suit) => rank + suit));
 function cards(handId) {
@@ -20,12 +21,23 @@ async function openRoom(t, options = {}) {
     autoStart: true, startingStack: 1000, allowCoach: false, handOverCooldownMs: 0,
     allInRunoutDelayMs: 0, deckFactory: cards, ...options
   });
-  const info = await room.start();
-  t.after(() => room.stop());
+  if (!room.cloud) {
+    const info = await room.start();
+    t.after(() => room.stop());
+    return { room, info };
+  }
+  const gateway = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  gateway.on('connection', ws => { if (!room.acceptSocket(ws)) ws.close(1008); });
+  t.after(async () => {
+    await room.stop();
+    await new Promise(resolve => gateway.close(resolve));
+  });
+  await once(gateway, 'listening');
+  const info = { ...await room.startEmbedded(), localUrl: `ws://127.0.0.1:${gateway.address().port}` };
   return { room, info };
 }
 
-async function client(info, join) {
+async function client(info, join, expectError = false) {
   const socket = new WebSocket(info.localUrl);
   const inbox = [];
   let cursor = 0;
@@ -45,7 +57,7 @@ async function client(info, join) {
     assert.fail(`Timed out waiting for ${type}; received ${inbox.slice(cursor).map((msg) => msg.code ?? msg.type)}`);
   };
   send('join', { roomCode: info.roomCode, ...join });
-  const welcome = await next('welcome');
+  const welcome = await next(expectError ? 'error' : 'welcome');
   return { socket, send, next, welcome };
 }
 
@@ -417,12 +429,16 @@ for (const walkEnabled of [false, true]) {
     assert.equal(stood.walk, walkEnabled);
     const reserved = await friend.next('state', view => view.sng.returnSeat === 2);
     assert.equal(reserved.seats[2].folded, true);
+    assert.equal(Object.hasOwn(reserved, 'spectatorHoleCards'), false);
+    assert.equal(reserved.seats[0].holeCards, null);
+    assert.equal(reserved.seats[1].holeCards, null);
     assert.equal(reserved.seats[2].holeCards, null);
     assert.equal(reserved.seats[2].totalCommitted, 100);
     assert.equal(reserved.seats[2].leftTable, true);
     assert.equal(reserved.sng.rows.find(row => row.isSelf).out, false);
     assert.equal(reserved.sng.canWithdraw, true);
     const peekTarget = 1;
+    const ownFirstHand = await second.next('state', view => view.handId === 1);
     const requestPeek = async (handId) => {
       friend.send('peek_cards', { seatIndex: peekTarget, handId });
       return friend.next('peek_cards');
@@ -442,8 +458,8 @@ for (const walkEnabled of [false, true]) {
         });
       }
       placeNearPeekTarget();
-      assert.equal((await requestPeek(1)).cards, null);
-      assert.equal(room.exportSnapshot().walkProfiles.find(profile => profile.clientUid === 'friend').peekBlockedHandId, 1);
+      assert.deepEqual((await requestPeek(1)).cards, ownFirstHand.seats[peekTarget].holeCards);
+      assert.equal(room.exportSnapshot().walkProfiles.find(profile => profile.clientUid === 'friend').pokerSpectator, true);
     }
 
     const closed = once(friend.socket, 'close');
@@ -454,7 +470,7 @@ for (const walkEnabled of [false, true]) {
     await friend.next('state', view => view.sng.returnSeat === 2);
     if (walkEnabled) {
       placeNearPeekTarget();
-      assert.equal((await requestPeek(1)).cards, null);
+      assert.deepEqual((await requestPeek(1)).cards, ownFirstHand.seats[peekTarget].holeCards);
     }
     action(second, 1, 'fold');
     const secondHand = await friend.next('state', view => view.handId === 2);
@@ -463,10 +479,10 @@ for (const walkEnabled of [false, true]) {
     assert.equal(secondHand.seats[2].inHand, false);
     assert.equal(secondHand.seats[2].holeCards, null);
     assert.equal(secondHand.actingSeat, 1);
+    assert.ok(secondHand.seats.every(seat => seat.holeCards === null));
 
     if (walkEnabled) {
       await friend.next('walk_state', frame => frame.nearPeekSeat === peekTarget);
-      assert.equal(secondHand.seats[peekTarget].holeCards, null);
       const ownView = await second.next('state', view => view.handId === 2);
       assert.equal((await requestPeek(1)).cards, null);
       assert.deepEqual((await requestPeek(2)).cards, ownView.seats[peekTarget].holeCards);
@@ -485,6 +501,8 @@ for (const walkEnabled of [false, true]) {
     const returned = await friend.next('state', view => view.viewerSeat === 2);
     assert.equal(returned.handId, 2);
     assert.equal(returned.seats[2].inHand, false);
+    assert.ok(returned.seats.every(seat => seat.holeCards === null));
+    if (walkEnabled) assert.equal((await requestPeek(2)).cards, null);
     assert.equal(returned.legalActions, null);
     action(second, 2, 'fold');
     const next = await friend.next('state', view => view.handId === 3);
@@ -493,6 +511,148 @@ for (const walkEnabled of [false, true]) {
     assert.equal(next.sng.rows.find(row => row.isSelf).entriesUsed, 1);
   });
 }
+
+test('standing after a fold does not expose the table or restore action after reseating', async t => {
+  const { info } = await openRoom(t, { maxSeats: 3 });
+  const a = await client(info, { hostKey: info.hostKey, clientUid: 'seatedA' });
+  const b = await client(info, { clientUid: 'seatedB', seatIndex: 1 });
+  const c = await client(info, { clientUid: 'seatedC', seatIndex: 2 });
+  a.send('start_hand');
+  await a.next('state', view => view.handId === 1 && view.actingSeat === 0);
+  action(a, 1, 'fold');
+  const foldedButSeated = await a.next('state', view => view.seats[0].folded);
+  assert.equal(foldedButSeated.seats[2].holeCards, null);
+  a.send('stand_up');
+  await a.next('welcome', message => message.seatIndex === null);
+  const standing = await a.next('state', view => view.viewerSeat === null);
+  assert.ok(standing.seats.every(seat => seat.holeCards === null));
+  a.send('take_seat', { seatIndex: 0 });
+  await a.next('welcome', message => message.seatIndex === 0);
+  const returned = await a.next('state', view => view.viewerSeat === 0);
+  assert.equal(returned.seats[0].folded, true);
+  assert.equal(returned.seats[1].holeCards, null);
+  assert.equal(returned.seats[2].holeCards, null);
+  action(b, 1, 'call');
+  await c.next('state', view => view.actingSeat === 2);
+  action(c, 1, 'check');
+  const flop = await a.next('state', view => view.phase === 'flop');
+  assert.equal(flop.actingSeat, 1);
+  assert.equal(flop.legalActions, null);
+  action(a, 1, 'call');
+  assert.equal((await a.next('error')).code, 'NOT_YOUR_TURN');
+});
+
+test('Cloud SNG eliminated A can privately peek at nearby B, without seeing C or affecting B’s raise', async t => {
+  const { room, info } = await openRoom(t, {
+    cloud: true, walkEnabled: true, maxSeats: 3, bigBlind: 20, sng: { entries: 1 },
+    handOverCooldownMs: 200,
+    deckFactory: () => stackedDeck(['As', 'Ad', '8c', '8d', 'Kc', 'Kd', '2h', '7c', '9s', 'Jd', '3c'])
+  });
+  const a = await client(info, { hostKey: info.hostKey, clientUid: 'realA' });
+  const c = await client(info, { clientUid: 'realC' });
+  const b = await client(info, { clientUid: 'realB' });
+  const actor = uid => [...room.walk.actors.values()].find(player => player.clientUid === uid);
+  const approach = (uid, seatIndex) => {
+    const { x, z } = room.walk.seats[seatIndex];
+    const scale = 1 + 1.67 / Math.hypot(x, z);
+    Object.assign(actor(uid), { x: x * scale, z: z * scale, y: 0, dx: 0, dz: 0, expires: 0 });
+    room.walk.send();
+  };
+  const peek = (player, handId, seatIndex) => {
+    player.send('peek_cards', { seatIndex, handId });
+    return player.next('peek_cards');
+  };
+  for (const [seatIndex, [player, uid]] of [[a, 'realA'], [c, 'realC'], [b, 'realB']].entries()) {
+    Object.assign(actor(uid), room.walk.seats[seatIndex]);
+    player.send('take_seat', { seatIndex });
+    player.welcome = await player.next('welcome', m => m.seatIndex === seatIndex);
+  }
+  room.engine.seats[0].stack = 40;
+  a.send('start_hand');
+  await a.next('state', view => view.handId === 1 && view.actingSeat === 0);
+  const stranger = await client(info, { clientUid: 'stranger', chooseSeat: true, pokerSpectator: true, lastSeatIndex: 0 });
+  action(a, 1, 'raise', 40);
+  await a.next('state', view => view.currentBet === 40 && view.seats[0].allIn);
+  a.send('stand_up');
+  const stood = await a.next('welcome', view => view.seatIndex === null);
+  const allInRail = await a.next('state', view => view.currentBet === 40);
+  assert.equal(allInRail.seats[0].folded, false);
+  assert.ok(allInRail.seats.every(seat => seat.holeCards === null));
+  assert.equal(allInRail.legalActions, null);
+  approach('realA', 2);
+  assert.equal(room.walk.nearPeekSeat(room.walkProfiles.get('realA').ws), null);
+  assert.equal((await peek(a, 1, 2)).cards, null);
+  action(c, 1, 'call');
+  await b.next('state', view => view.actingSeat === 2);
+  action(b, 1, 'fold');
+  const settled = await a.next('state', view => view.phase === 'hand_over');
+  const out = settled.sng.rows.find(row => row.isSelf);
+  assert.equal(out.out, true);
+  assert.equal(out.rank, 3);
+  assert.equal(settled.seats[2].holeCards, null);
+  const publicSettled = await stranger.next('state', view => view.phase === 'hand_over');
+  assert.equal(publicSettled.seats[2].holeCards, null);
+
+  const serverSocket = room.walkProfiles.get('realA').ws;
+  const closed = once(serverSocket, 'close');
+  a.socket.terminate();
+  await closed;
+  const rejected = await client(info, { clientUid: 'realA' }, true);
+  assert.equal(rejected.welcome.code, 'PLAYER_ID_IN_USE');
+  rejected.socket.terminate();
+  const restored = await client(info, { clientUid: 'realA', playerToken: stood.playerToken });
+  assert.equal(restored.welcome.reconnected, true);
+  assert.equal(restored.welcome.seatIndex, null);
+  const nextDeal = view => view.handId === 2 && view.actingSeat === 1;
+  const [rail, cView, bView, publicView] = await Promise.all([restored, c, b, stranger].map(player => player.next('state', nextDeal)));
+  assert.equal(rail.legalActions, null);
+  assert.equal(rail.sng.rows.find(row => row.isSelf).rank, 3);
+  assert.ok(rail.seats.every(seat => !seat || seat.holeCards === null));
+  assert.equal(cView.seats[2].holeCards, null);
+  assert.equal(bView.seats[1].holeCards, null);
+  assert.ok(publicView.seats.every(seat => !seat || seat.holeCards === null));
+  for (const view of [rail, cView, bView, publicView]) {
+    assert.equal(Object.hasOwn(view, 'spectatorHoleCards'), false);
+    assert.equal(Object.hasOwn(view, 'deck'), false);
+    assert.equal(Object.hasOwn(view, 'deckPos'), false);
+    assert.deepEqual(view.board, []);
+  }
+  const leaked = [];
+  for (const player of [b, c]) player.socket.on('message', raw => {
+    const m = JSON.parse(raw);
+    if (m.type === 'peek_cards') leaked.push(m);
+  });
+  Object.assign(actor('realA'), { x: 0, z: 8 });
+  assert.equal((await peek(restored, 2, 2)).cards, null);
+  approach('stranger', 2);
+  assert.equal(room.walk.nearPeekSeat(room.walkProfiles.get('stranger').ws), null);
+  assert.equal((await peek(stranger, 2, 2)).cards, null);
+  approach('realA', 2);
+  const nearB = await restored.next('walk_state', frame => frame.nearPeekSeat === 2);
+  assert.ok(nearB.players.every(player => !('holeCards' in player) && !('cards' in player)));
+  assert.equal((await peek(restored, 2, 1)).cards, null);
+  assert.deepEqual((await peek(restored, 2, 2)).cards, bView.seats[2].holeCards);
+  Object.assign(actor('realA'), { x: 0, z: 8 });
+  room.walk.send();
+  await restored.next('walk_state', frame => frame.nearPeekSeat === null);
+  assert.equal((await peek(restored, 2, 2)).cards, null);
+  action(c, 2, 'call');
+  const before = await b.next('state', view => view.handId === 2 && view.actingSeat === 2);
+  assert.equal(before.seats[2].streetBet, 20);
+  action(b, 2, 'raise', 80);
+  const raised = await restored.next('state', view => view.handId === 2 && view.currentBet === 80);
+  assert.equal(raised.seats[2].stack, before.seats[2].stack - 60);
+  assert.equal(raised.seats[2].streetBet, 80);
+  assert.equal(raised.pot, 100);
+  assert.ok(raised.seats.every(seat => !seat || seat.holeCards === null));
+  for (const player of [b, c]) {
+    player.send('ping', { ts: 42 });
+    await player.next('pong', m => m.ts === 42);
+  }
+  assert.deepEqual(leaked, []);
+  restored.send('action', { handId: 2, actionType: 'call', actionId: 'rail-cannot-act' });
+  assert.equal((await restored.next('error')).code, 'NOT_JOINED');
+});
 
 test('Heads-up SNG freezes new hands and the blind clock until a player returns', async (t) => {
   const { room, info } = await openRoom(t, { maxSeats: 3, handOverCooldownMs: 30 });

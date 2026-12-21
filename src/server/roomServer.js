@@ -49,7 +49,11 @@ function sanitizeDifficulty(raw, fallback = 'standard') {
  */
 class RoomServer {
   constructor(opts = {}) {
-    this.opts = opts;
+    this.cloud = opts.cloud === true;
+    // Child poker tables inherit the cloud room's no-coaching setting.
+    this.opts = this.cloud ? { ...opts, allowCoach: false } : opts;
+    this.embedded = false;
+    this._startPromise = null;
     this.social = new SocialFloors(this, opts.mahjongDelayMs);
     const snapshot = opts.snapshot;
     this.enableP2p = Boolean(opts.enableP2p ?? snapshot?.enableP2p);
@@ -92,6 +96,7 @@ class RoomServer {
     this.walkModeLocked = snapshot?.walkModeLocked ?? (typeof opts.walkEnabled === 'boolean');
     this.startGame = this.social.startGame;
     this.pendingDeskSettings = snapshot?.pendingDeskSettings ?? null;
+    if (this.cloud && this.pendingDeskSettings) this.pendingDeskSettings = { ...this.pendingDeskSettings, allowCoach: false };
     this.walkEnabled = this.startGame!=='poker' || Boolean(snapshot?.walkEnabled ?? opts.walkEnabled);
     if(this.startGame!=='poker')this.walkModeLocked=true;
     this.aiRng = typeof opts.aiRng === 'function' ? opts.aiRng : null;
@@ -109,6 +114,7 @@ class RoomServer {
       ...protocol.normalizeTournament(opts),
       ...snapshot?.config
     };
+    if (this.cloud) this.config.allowCoach = false;
     Object.assign(this.config, protocol.normalizeTournament(this.config));
     this.sng = this.config.mode === 'sng' ? new SitAndGo(this.config, snapshot?.sng) : null;
     this.sngTimer = null;
@@ -244,8 +250,19 @@ class RoomServer {
   }
 
   async start() {
-    this._stopped = false;
+    if (this.cloud || this.embedded) throw new Error('嵌入式房间不能自行监听');
+    if (this._startPromise) return this._startPromise;
     if (this.httpServer) return this.getInfo();
+    this._startPromise = this._startListening();
+    try {
+      return await this._startPromise;
+    } finally {
+      this._startPromise = null;
+    }
+  }
+
+  async _startListening() {
+    this._stopped = false;
     const tryPorts = this.requestedPort === 0
       ? [0]
       : Array.from({ length: PORT_RETRIES + 1 }, (_, i) => this.requestedPort + i);
@@ -267,12 +284,7 @@ class RoomServer {
     this.wss = new WebSocketServer({ server: this.httpServer, maxPayload: 64 * 1024 });
     this.wss.on('connection', (ws) => this._onConnection(ws));
     this.wss.on('error', () => {});
-    if (!this.saveCredentials) this._completeSeatMoves();
-    this._scheduleHandOverCooldown();
-    if (!this.saveCredentials || !this.paused) this._syncSng();
-    for (const player of this._remainingHumans()) {
-      if (!player.ws) this._scheduleOfflineLeave(player);
-    }
+    this._initializeRoom();
 
     const lanAddresses = network.getLanAddresses();
     const ip = lanAddresses.length ? lanAddresses[0] : '127.0.0.1';
@@ -291,6 +303,34 @@ class RoomServer {
       await this.lanDiscovery.start();
     }
     return this.getInfo();
+  }
+
+  /** Activate room logic without owning an HTTP, WebSocket or LAN listener. */
+  async startEmbedded() {
+    if (this._startPromise || this.httpServer || this.wss) throw new Error('房间已经自行监听');
+    if (this._stopped || this.roomClosing) throw new Error('房间已关闭');
+    if (this.embedded) return this.getInfo();
+    this.info = { roomCode: this.roomCode, roomId: this.roomId, hostKey: this.hostKey };
+    this.embedded = true;
+    this._initializeRoom();
+    return this.getInfo();
+  }
+
+  /** The owning gateway authenticates the upgrade and sets its WSS maxPayload. */
+  acceptSocket(ws) {
+    if (!this.embedded || this._stopped || this.roomClosing ||
+        ws?.readyState !== WebSocket.OPEN || this.sockets.has(ws)) return false;
+    this._onConnection(ws);
+    return true;
+  }
+
+  _initializeRoom() {
+    if (!this.saveCredentials) this._completeSeatMoves();
+    this._scheduleHandOverCooldown();
+    if (!this.saveCredentials || !this.paused) this._syncSng();
+    for (const player of this._remainingHumans()) {
+      if (!player.ws) this._scheduleOfflineLeave(player);
+    }
   }
 
   _listen(port) {
@@ -316,7 +356,8 @@ class RoomServer {
   }
 
   getInfo() {
-    return this.info ? { ...this.info, lanAddresses: [...this.info.lanAddresses] } : null;
+    if (!this.info) return null;
+    return this.embedded ? { ...this.info } : { ...this.info, lanAddresses: [...this.info.lanAddresses] };
   }
 
   hasOtherOnlineHumans() {
@@ -324,7 +365,7 @@ class RoomServer {
   }
 
   async prepareHostQuit(timeoutMs = 2500) {
-    if (!this.hasOtherOnlineHumans()) return;
+    if (this.cloud || !this.hasOtherOnlineHumans()) return;
     if (!this.pendingHandoff) {
       const host = this.localHost;
       if (host?.ws && this.spectators.get(host.ws) === host) {
@@ -347,6 +388,7 @@ class RoomServer {
   }
 
   exportSave(ownerUid) {
+    if (this.cloud) throw new Error('云端房间不能下载服务端存档');
     const owner = this._currentHost();
     if (!owner || owner.clientUid !== ownerUid || owner.ws?.readyState !== WebSocket.OPEN ||
         this._memberOf(owner.ws) !== owner || this.social.members.get(owner.ws)?.player !== owner) {
@@ -448,7 +490,14 @@ class RoomServer {
     }
     this.sockets.clear();
     this.spectators.clear();
-    for (const p of this.players.values()) p.ws = null;
+    for (const p of this.players.values()) {
+      p.ws = null;
+      if (this.embedded && !p.isAI) this.engine.setPlayerConnected(p.seatIndex, false);
+    }
+    if (this.embedded) {
+      for (const profile of this.walkProfiles.values()) profile.ws = null;
+      this.info = null;
+    }
     const wss = this.wss;
     const server = this.httpServer;
     const lanDiscovery = this.lanDiscovery;
@@ -529,6 +578,28 @@ class RoomServer {
     return view;
   }
 
+  canPeekCards(ws) {
+    return !this._playerOf(ws) && this._canSpectatorPeekCards(this.spectators.get(ws), this.cloud);
+  }
+
+  _canSpectatorPeekCards(spectator, cloud) {
+    if (!spectator || spectator.seatIndex !== null) return false;
+    // Cloud rooms only allow actual former players at this table. Local
+    // rooms also retain the original peek interaction for regular walkers.
+    if (spectator.pokerSpectator !== true) {
+      if (cloud || spectator.peekBlockedHandId === this.engine.handId) return false;
+      // An older local snapshot may only have the original seat and current hand.
+      const original = this.engine.seats[spectator.lastSeatIndex];
+      if (spectator.peekBlockedHandId === undefined && this.sng?.state.phase === 'running' &&
+          original?.sittingOut && original.inHand) return false;
+    }
+    // Leaving a chair does not necessarily remove a live hand (e.g. all-in).
+    // Once the player has actually folded and cannot act, they may peek this hand.
+    return !this.engine.isHandInProgress() || !this.engine.seats.some((seat, index) =>
+      seat?.clientUid === spectator.clientUid &&
+      ((seat.inHand && !seat.folded) || this.engine.actingSeat === index));
+  }
+
   _memberMeta(player, meta) {
     const seats = this.engine.seats;
     const joinSeats = player.seatIndex == null ? seats.flatMap((_, index) =>
@@ -571,12 +642,10 @@ class RoomServer {
   _publishPokerViews() {
     const meta = this._meta();
     for (const seatIndex of this.players.keys()) this._sendState(seatIndex, meta);
-    if (this.spectators.size > 0) {
-      const view = this._seatView(null, meta);
-      for (const [ws, spectator] of this.spectators) {
-        if (this.social.isUpstairs(ws)) continue;
-        this._send(ws, { type: SERVER_MSG.STATE, view: { ...view, ...this._memberMeta(spectator, meta) } });
-      }
+    for (const [ws, spectator] of this.spectators) {
+      if (this.social.isUpstairs(ws)) continue;
+      const view = this._seatView(null, this._memberMeta(spectator, meta));
+      this._send(ws, { type: SERVER_MSG.STATE, view });
     }
   }
 
@@ -630,6 +699,7 @@ class RoomServer {
     const { ws } = player;
     player.lastSeatIndex = seatIndex;
     player.seatIndex = null;
+    player.pokerSpectator = true;
     this.walkProfiles.set(player.clientUid, player);
     if (!ws) return;
     ws.seatIndex = null;
@@ -1122,7 +1192,7 @@ class RoomServer {
     if (seat === null || seat === undefined) {
       if (!spectator || this._stopped || this.roomClosing) return;
       if (spectator.ws === ws) spectator.ws = null;
-      if ((spectator.walk || this.sng) && !this._hasRoomHumans()) {
+      if ((this.cloud || spectator.walk || this.sng) && !this._hasRoomHumans()) {
         clearTimeout(this.walkEmptyTimer);
         this.walkEmptyTimer = setTimeout(() => {
           if (!this._hasRoomHumans()) this._triggerRoomEmpty();
@@ -1210,8 +1280,12 @@ class RoomServer {
     if (this.sng) return;
     const { clientUid, playerId, nickname, avatar, stack, totalBuyIn, rebuyCount, stats, seatIndex, isAI } = seat;
     if (isAI || !clientUid) return;
+    const member = this.players.get(seatIndex);
+    const playerToken = this.cloud && ((member?.clientUid === clientUid ? member.playerToken : null) ??
+      this.departedPlayers.get(clientUid)?.playerToken);
     this.departedPlayers.set(clientUid, {
-      clientUid, playerId, nickname, avatar, stack, totalBuyIn, rebuyCount, stats: { ...stats }, lastSeatIndex: seatIndex
+      clientUid, playerId, nickname, avatar, stack, totalBuyIn, rebuyCount, stats: { ...stats }, lastSeatIndex: seatIndex,
+      ...(playerToken ? { playerToken } : {})
     });
   }
 
@@ -1232,6 +1306,7 @@ class RoomServer {
     }
     for (const profile of this.walkProfiles.values()) profile.isHost = false;
     nextHost.isHost = true;
+    if (this.cloud) this.localHost = nextHost;
     this.engine.setPlayerHost(nextHost.seatIndex, true);
     this.engine.log(nextHost.seatIndex, `房主已变更为 ${nextHost.nickname}`);
     this.social.publishFloors();
@@ -1246,7 +1321,7 @@ class RoomServer {
   }
 
   _beginHandoff(nextHost) {
-    if (!nextHost) return;
+    if (this.cloud || !nextHost) return;
     const { promise: completed, resolve: complete } = Promise.withResolvers();
     const handoff = {
       targetSeat: nextHost.seatIndex,
@@ -1267,6 +1342,7 @@ class RoomServer {
   }
 
   _sendHandoff(nextHost) {
+    if (this.cloud) return;
     this._send(nextHost.ws, {
       type: SERVER_MSG.HOST_HANDOFF,
       roomCode: this.roomCode,
@@ -1277,6 +1353,7 @@ class RoomServer {
   }
 
   _handleHandoffAck(ws, msg) {
+    if (this.cloud) return;
     const handoff = this.pendingHandoff;
     const player = this._memberOf(ws);
     if (!handoff || !player || player.clientUid !== handoff.targetUid) return;
@@ -1386,7 +1463,7 @@ class RoomServer {
   }
 
   _onMessage(ws, data) {
-    if (this._stopped || this.roomClosing) return;
+    if (this._stopped || this.roomClosing || (this.cloud && ws.readyState !== WebSocket.OPEN)) return;
     let msg;
     try {
       msg = JSON.parse(typeof data === 'string' ? data : data.toString('utf8'));
@@ -1415,6 +1492,11 @@ class RoomServer {
       if (msg.type === CLIENT_MSG.SET_NICKNAME) {
         this._handleSetNickname(ws, msg);
         return;
+      }
+      if (this.cloud && msg.type === CLIENT_MSG.DESK_CONFIG && msg.allowCoach === true) {
+        // Preserve seat resizing while ensuring neither base nor upper floor
+        // desk settings can re-enable coaching on a cloud room.
+        msg.allowCoach = false;
       }
       if (msg.type === CLIENT_MSG.SEND_GIFT || msg.type === CLIENT_MSG.PEEK_CARDS) {
         const entry = this.social.members.get(ws);
@@ -1673,25 +1755,35 @@ class RoomServer {
       this._sendError(ws, ERROR_CODES.PLAYER_ID_IN_USE, '恢复楼层需要原有连接凭据');
       return;
     }
-    // 1. Reconnect by playerToken.
-    if (typeof msg.playerToken === 'string' && msg.playerToken) {
+    // 1. Reconnect by playerToken. In cloud rooms an optional UID must
+    // agree with the token; it never serves as a credential on its own.
+    const tokenMatches = (p) => Boolean(suppliedToken && p?.playerToken === suppliedToken &&
+      (!this.cloud || !clientUid || p.clientUid === clientUid || p.playerId === clientUid));
+    const readmission = this.departedPlayers.get(clientUid);
+    if (suppliedToken) {
       for (const p of this.players.values()) {
-        if (!p.isAI && !p.leftTable && p.playerToken === msg.playerToken) {
+        if (!p.isAI && !p.leftTable && tokenMatches(p)) {
           this._bind(ws, p, true, msg);
           return;
         }
       }
-      const profile = [...this.walkProfiles.values()].find((player) => player.playerToken === msg.playerToken);
+      const profile = [...this.walkProfiles.values()].find(tokenMatches);
       if (profile) {
         this._bindSpectator(ws, profile, true, msg);
         return;
       }
     }
 
-    // 2. The host key follows the room's current host.
+    // 2. The local host key follows the room's current host. In cloud
+    // rooms it is only a bootstrap credential and never follows promotions.
+    if (this.cloud && msg.hostKey != null && msg.hostKey !== '' &&
+        (msg.hostKey !== this.hostKey || !this.hostSeatReserved || this.hostHasConnected || suppliedToken)) {
+      this._sendError(ws, ERROR_CODES.NOT_HOST, '房主凭据无效或已使用；重连请使用原有连接凭据');
+      return;
+    }
     if (typeof msg.hostKey === 'string' && msg.hostKey && msg.hostKey === this.hostKey) {
       const existing = this._currentHost();
-      if (existing) {
+      if (existing && !this.cloud) {
         if (clientUid && clientUid !== existing.clientUid && clientUid !== existing.playerId) {
           this._sendError(ws, ERROR_CODES.PLAYER_ID_IN_USE, '玩家 ID 与房主座位不匹配');
           return;
@@ -1701,7 +1793,7 @@ class RoomServer {
         return;
       }
       if (this.hostSeatReserved && !this.players.has(0)) {
-        if (clientUid && this._uidInUse(clientUid)) {
+        if (clientUid && (this._uidInUse(clientUid) || (this.cloud && readmission))) {
           this._sendError(ws, ERROR_CODES.PLAYER_ID_IN_USE, '玩家 ID 已被使用');
           return;
         }
@@ -1718,20 +1810,30 @@ class RoomServer {
       }
     }
 
-    // 3. Reconnect by roomCode and stable identity.
+    // 3. Check the room code for new admissions and legacy local reconnects.
     const code = typeof msg.roomCode === 'string' ? msg.roomCode.trim().toUpperCase() : '';
     if (!code || code !== this.roomCode) {
       this._sendError(ws, ERROR_CODES.BAD_ROOM_CODE, '房间码不正确');
       return;
     }
     const profile = this.walkProfiles.get(clientUid);
-    if (profile && !profile.ws) {
+    if (profile?.pokerSpectator === true && !tokenMatches(profile)) {
+      this._sendError(ws, ERROR_CODES.PLAYER_ID_IN_USE, '恢复观战需要原有连接凭据');
+      return;
+    }
+    if (!this.cloud && profile && !profile.ws) {
       this._bindSpectator(ws, profile, true, msg);
       return;
     }
     const matching = clientUid ? [...this.players.values()].filter(p =>
       !p.isAI && (p.clientUid === clientUid || p.playerId === clientUid)) : [];
     const existing = matching.find(p => !p.leftTable) ?? matching[0];
+    if (this.cloud && ((existing && !tokenMatches(existing)) ||
+        (readmission && !tokenMatches(readmission)) ||
+        (suppliedToken && !tokenMatches(existing) && !tokenMatches(readmission)))) {
+      this._sendError(ws, ERROR_CODES.PLAYER_ID_IN_USE, '恢复玩家需要原有连接凭据');
+      return;
+    }
     if (existing && !existing.ws) {
       if (existing.leftTable) {
         if (this.pendingHandoff) {
@@ -1760,10 +1862,11 @@ class RoomServer {
     }
 
     // 4. New friend chooses a seat, requests one directly, or uses auto-assignment.
-    const restoredProfile = this.departedPlayers.get(clientUid);
+    const restoredProfile = readmission;
     const identity = this._newIdentity(msg, clientUid, restoredProfile?.nickname || '好友');
     if (restoredProfile) {
       identity.playerId = restoredProfile.playerId ?? clientUid;
+      if (this.cloud) identity.playerToken = restoredProfile.playerToken;
       identity.avatar = VALID_AVATAR_IDS.has(msg.avatar) ? msg.avatar : restoredProfile.avatar;
       identity.restoredProfile = restoredProfile;
     }
@@ -1792,8 +1895,9 @@ class RoomServer {
   }
 
   _uidInUse(clientUid, exceptPlayer) {
-    return [...this.players.values(), ...this.spectators.values()]
-      .some((player) => player !== exceptPlayer && (player.clientUid === clientUid || player.playerId === clientUid));
+    const matches = (player) => player !== exceptPlayer && (player.clientUid === clientUid || player.playerId === clientUid);
+    return [...this.players.values(), ...this.spectators.values()].some(matches) ||
+      (this.cloud && [...this.walkProfiles.values()].some(matches));
   }
 
   _newIdentity(msg, clientUid, fallbackNickname) {
@@ -1830,7 +1934,11 @@ class RoomServer {
       clearTimeout(this.walkEmptyTimer);
       this.walkEmptyTimer = null;
     }
-    if (this.sng) this.walkProfiles.set(profile.clientUid, profile);
+    if (this.sng || this.cloud || profile.pokerSpectator) this.walkProfiles.set(profile.clientUid, profile);
+    if (this.cloud) {
+      clearTimeout(this.walkEmptyTimer);
+      this.walkEmptyTimer = null;
+    }
     if (profile.isHost) {
       this.hostHasConnected = true;
       if (!this.localHost || this.localHost === pendingProfile) this.localHost = profile;
@@ -1841,7 +1949,7 @@ class RoomServer {
     this._broadcast();
   }
 
-  _seatHuman(ws, seatIndex, { restoredProfile, lastSeatIndex, ...identity }, isHost = false, previous = null) {
+  _seatHuman(ws, seatIndex, { restoredProfile, lastSeatIndex, pokerSpectator, peekBlockedHandId, ...identity }, isHost = false, previous = null) {
     const player = {
       ...identity,
       seatIndex,
@@ -2018,7 +2126,6 @@ class RoomServer {
     const { seatIndex, playerToken, clientUid, playerId, nickname, nicknameSetInRoom, isHost, avatar } = player;
     this._clearOfflineTimer(seatIndex);
     const waitingToReenter = this.sng?.row(seatIndex)?.reentryPending === true;
-    const peekBlockedHandId = this.sng?.state.phase === 'running' ? this.engine.handId : null;
     // A busted SNG player can wait away from the table while retaining the entry option.
     const released = this._releaseUnplayedSeat(player);
     const result = released ? { ok: true, removed: true } : waitingToReenter ? { ok: true, removed: false }
@@ -2035,7 +2142,7 @@ class RoomServer {
     if (result.removed) this.players.delete(seatIndex);
     const spectator = {
       playerToken, clientUid, playerId, nickname, nicknameSetInRoom, isHost, avatar,
-      walk: player.walk, lastSeatIndex: seatIndex, peekBlockedHandId
+      walk: player.walk, lastSeatIndex: seatIndex, pokerSpectator: true
     };
     if (this.localHost === player) this.localHost = spectator;
     this._bindSpectator(ws, spectator);
@@ -2342,7 +2449,8 @@ class RoomServer {
 
   _memberOf(ws, { includeChoosingSeat = false } = {}) {
     const spectator = this.spectators.get(ws);
-    return this._playerOf(ws) ?? (spectator?.walk || this.sng || includeChoosingSeat ? spectator : null);
+    return this._playerOf(ws) ?? (spectator?.walk || this.sng || includeChoosingSeat ||
+      (this.cloud && spectator?.isHost) ? spectator : null);
   }
 }
 

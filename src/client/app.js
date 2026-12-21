@@ -19,9 +19,10 @@
 
   const protocol = window.HoldLabProtocol;
   const logic = window.HoldLabClientLogic;
+  const cloudRoom = window.HoldLabCloudRoom;
 
-  if (!protocol || !logic) {
-    window.__holdlabErrors.push('缺少 HoldLabProtocol 或 HoldLabClientLogic 模块');
+  if (!protocol || !logic || !cloudRoom) {
+    window.__holdlabErrors.push('缺少 HoldLabProtocol、HoldLabClientLogic 或 HoldLabCloudRoom 模块');
     return;
   }
 
@@ -174,6 +175,8 @@
     lobby: $('lobby'),
     lobbyError: $('lobby-error'),
     joinStatus: $('join-status'),
+    createStatus: $('create-status'),
+    btnCreateCancel: $('btn-create-cancel'),
     lobbyClientUid: $('lobby-client-uid'),
     appVersionPill: $('app-version-pill'),
     btnCheckUpdate: $('btn-check-update'),
@@ -461,16 +464,19 @@
     if (el.lobbyError) el.lobbyError.textContent = message || '';
   }
 
-  function setJoinStatus(message, connecting = false) {
-    el.joinStatus.hidden = !message;
-    el.joinStatus.textContent = message;
-    el.btnJoinCancel.hidden = !connecting;
-    for (const button of [el.btnJoin, el.btnCreate, el.btnAiStart]) button.disabled = connecting;
+  function setJoinStatus(message, connecting = false, creatingCloud = false) {
+    el.joinStatus.hidden = !message || creatingCloud;
+    el.joinStatus.textContent = creatingCloud ? '' : message;
+    el.createStatus.hidden = !message || !creatingCloud;
+    el.createStatus.textContent = creatingCloud ? message : '';
+    el.btnJoinCancel.hidden = !connecting || creatingCloud;
+    el.btnCreateCancel.hidden = !connecting || !creatingCloud;
+    for (const button of [el.btnJoin, el.btnCreate, el.btnAiStart, $('lobby-saves'), $('create-local-restore')]) button.disabled = connecting;
   }
 
   function displayVersion(value) {
     const version = typeof value === 'string' ? value.trim() : '';
-    return version ? `v${version.replace(/^v/i, '')}` : 'v0.57.9';
+    return version ? `v${version.replace(/^v/i, '')}` : 'v0.60.3';
   }
 
   function bindUpdateControls() {
@@ -1227,8 +1233,15 @@
     return `holdlab_token_${roomCode}_${uid}`;
   }
 
+  // Cloud admission tokens are scoped to the authenticated server and room,
+  // and only kept for this application session, including a return to lobby.
+  const cloudPlayerTokens = new Map();
+  function cloudTokenKey(address, roomId) {
+    return JSON.stringify([address, roomId]);
+  }
+
   function isWsOpen() {
-    return state.ws?.readyState === WebSocket.OPEN;
+    return state.ws?.readyState === WebSocket.OPEN && !state.conn?.awaitingCloudWelcome;
   }
 
   const pingSamples = [];
@@ -1242,7 +1255,7 @@
       const average = Math.round(pingSamples.reduce((a,b)=>a+b,0) / pingSamples.length);
       const variation = pingSamples.slice(1).reduce((sum,v,i)=>sum+Math.abs(v-pingSamples[i]),0);
       const jitter = pingSamples.length > 1 ? Math.round(variation/(pingSamples.length-1))+' ms' : '采样中';
-      const route = state.isHost ? '房主本机（不代表好友延迟）' : state.conn?.transportMode === 'eos' ? 'Epic EOS' : state.conn?.transportMode === 'p2p' ? 'EasyTier' : '局域网或指定地址';
+      const route = state.conn?.cloud ? '云端服务器' : state.isHost ? '房主本机（不代表好友延迟）' : state.conn?.transportMode === 'eos' ? 'Epic EOS' : state.conn?.transportMode === 'p2p' ? 'EasyTier' : '局域网或指定地址';
       el.connPing.title = `${route} · 最近 ${pingSamples.length} 次平均 ${average} ms · 相邻往返波动 ${jitter}`;
     }
     const label = rtt === null ? '--' : `${rtt}ms`;
@@ -1443,6 +1456,7 @@
     }
     if (changed) {
       if($('table-options').open)$('table-options').close();
+      clearPeek();
       state.walkFrame=null;voice.changeFloor(floor);state.view=null;state.pending=false;state.lastTurnKey=null;
       if(worldPanel.open)worldPanel.close();
     }
@@ -1551,7 +1565,11 @@
     if(pending.action==='end')sendWs({type:protocol.CLIENT_MSG.MAHJONG_CONFIG,end:true,roundId:view.roundId,revision:view.revision});
     else sendWs({type:protocol.CLIENT_MSG.MAHJONG_SEAT,stand:true,pauseFirst:true});
   });
-  mahjongDialog.addEventListener('close',()=>{if(!mahjongDialog.open)mahjongConfirm=null;});
+  mahjongDialog.addEventListener('close',()=>{
+    if(mahjongDialog.open)return;
+    mahjongConfirm=null;
+    if(socialGame==='pool')syncClubInput();
+  });
   $('mj-leave').addEventListener('click',()=>setLeaveConfirmOpen(true));
 
   function worldButton(text, onclick) {
@@ -1880,6 +1898,7 @@
   function currentRoomCode() {
     const roomCode = state.roomInfo?.roomCode || state.welcome?.roomCode || state.conn?.roomCode || state.view?.roomCode;
     if (!roomCode) return '—';
+    if (state.conn?.cloud) return roomCode;
     if (state.roomInfo?.shareCode) return state.roomInfo.shareCode;
     if (state.roomInfo?.p2p?.mode === 'eos' || state.conn?.transportMode === 'eos') return roomCode;
     // The port suffix distinguishes EasyTier/LAN even at the default port.
@@ -1895,7 +1914,7 @@
   const roomSettings=$('room-settings');
   const roomSaves=window.createRoomSaves(lobby=>{
     if(lobby)return {ownerUid:clientUid};
-    if(!state.roomInfo||!state.welcome||!isWsOpen()||!(clubSnapshot?.isHost??amRoomHost()))return null;
+    if(state.conn?.cloud||!state.roomInfo||!state.welcome||!isWsOpen()||!(clubSnapshot?.isHost??amRoomHost()))return null;
     return {ownerUid:state.welcome.clientUid,roomId:state.welcome.roomId,
       playerToken:state.welcome.playerToken,hostKey:state.roomInfo.hostKey};
   },info=>{
@@ -1956,6 +1975,7 @@
     roomSaves.refresh();
     renderRoomFloors();
     el.roomCode.textContent=currentRoomCode();el.btnCopyRoomCode.disabled=el.roomCode.textContent==='—';
+    $('cloud-invite').hidden = !state.conn?.cloud;
     renderNetworkMode();
     renderWalkRules(clubSnapshot||state.view,clubSnapshot?.isHost??amRoomHost(),isWsOpen());
     const b=$('btn-table-options');
@@ -1978,6 +1998,8 @@
       text = '连接已断开';
     } else if (!state.welcome) {
       text = '连接中';
+    } else if (state.conn?.cloud) {
+      text = '云端房间';
     } else if (state.conn?.p2p && state.conn.transportMode !== 'lan') {
       text = state.conn.transportMode === 'eos' ? 'Epic EOS' : 'EasyTier 跨网';
     } else if (state.isHost && state.roomInfo?.enableP2p === false) {
@@ -3321,7 +3343,7 @@
   }
 
   function coachDisabled(view) {
-    return (view?.allowCoach ?? state.welcome?.allowCoach) === false;
+    return Boolean(state.conn?.cloud) || (view?.allowCoach ?? state.welcome?.allowCoach) === false;
   }
 
   function renderCoachPanel(view) {
@@ -4129,6 +4151,9 @@
     const energy = (actor?.sprintExhausted ? '松开 Shift · ' : '') + Math.ceil(stamina);
     if (el.walkEnergyValue.textContent !== energy) el.walkEnergyValue.textContent = energy;
     $('walk-primary').textContent=playingPoolWithCue()?'近白球瞄准，其他时候挥杆':carryingCue()?'挥杆':'攻击';
+    $('walk-use').textContent=playingPoolWithCue() && mahjongView?.canPlaceCue
+      ? (mahjongView.ballInHand?.holding ? '沿桌移动，选好位置放下白球' : '走近并面向白球拾取')
+      : '入座／电梯／桌边设置／拿放自由球';
     const interactionKey=el.btnWalkSit.querySelector('kbd');
     interactionKey.textContent='E';
     if(carryingCue()||isClubTable(socialGame)||!state.view||frame?.nearLift!=null||frame?.nearTerminal){
@@ -4161,7 +4186,7 @@
     const available = openSeats?.includes(nearSeat) ?? canSit;
     const seatAvailable = returning || moving || (available && Number.isInteger(nearSeat) && seats[nearSeat] === null);
     const peek = peekTarget();
-    if (peekRequest && (peekRequest.seatIndex !== peek || peekRequest.handId !== state.view.handId)) clearPeek();
+    if (peekRequest && (peekRequest.seatIndex !== peek || peekRequest.handId !== state.view?.handId)) clearPeek();
     const canPeek = peek !== null;
     const watching = canPeek && peekRequest?.visible;
     const exhausted = usedAllEntries(state.view);
@@ -4657,6 +4682,22 @@
     }
   }
 
+  function failCloudConnection(message) {
+    closeWs();
+    state.pending = false;
+    if (state.welcome) {
+      setConnectionStatus('云端连接失败', true, 'disconnected');
+      showToast(message);
+      renderTable();
+    } else {
+      state.conn = null;
+      state.mode = 'lobby';
+      setJoinStatus('');
+      showScreen('lobby');
+      setLobbyError(message);
+    }
+  }
+
   function setRoomLookupStatus(message, reconnecting) {
     if (reconnecting) {
       setConnectionStatus(message, false, '');
@@ -4796,11 +4837,12 @@
   function connectWs(conn, { onJoinFailure } = {}) {
     closeWs();
     el.tableScreen.classList.toggle('club-pending',!!(conn.walkEnabled||conn.flatTable||conn.fromSave));
-    state.conn = { ...conn };
+    const cloud = conn.cloud;
+    state.conn = { ...conn, awaitingCloudWelcome: Boolean(cloud) };
     state.closingIntentionally = false;
     state.mode = 'online';
     state.pending = true;
-    const connectionText = conn.transportMode === 'lan' ? LAN_JOINING : conn.p2p ? P2P_JOINING : '连接中…';
+    const connectionText = cloud ? '正在连接云端服务器…' : conn.transportMode === 'lan' ? LAN_JOINING : conn.p2p ? P2P_JOINING : '连接中…';
     setConnectionStatus(connectionText, false, '');
 
     let lastFogPhase, lastPokerHand;
@@ -4809,7 +4851,9 @@
       ws = new WebSocket(conn.wsUrl);
     } catch (err) {
       state.pending = false;
-      if (onJoinFailure) {
+      if (cloud) {
+        failCloudConnection('无法打开云端服务器连接');
+      } else if (onJoinFailure) {
         onJoinFailure();
       } else if (conn.p2p) {
         failP2pConnection('无法建立房间连接，请重试');
@@ -4828,11 +4872,22 @@
     state.ws = ws;
     if (state.welcome) renderPing(null);
     let awaitingWelcome = true;
-    const joinTimeout = conn.p2p || onJoinFailure ? setTimeout(() => {
+    let cloudReady = null;
+    const cloudFailure = (message) => {
+      clearTimeout(joinTimeout);
+      failCloudConnection(message);
+    };
+    const joinTimeout = cloud || conn.p2p || onJoinFailure ? setTimeout(() => {
       if (state.ws !== ws || !awaitingWelcome) return;
-      if (onJoinFailure) onJoinFailure();
+      if (cloud) cloudFailure('进入云端房间超时，请检查网络后重试');
+      else if (onJoinFailure) onJoinFailure();
       else failP2pConnection('进入房间超时，请确认房主仍在开桌');
-    }, onJoinFailure ? 1500 : conn.transportMode === 'eos' ? 24000 : 12000) : null;
+    }, cloud ? cloudRoom.JOIN_TIMEOUT_MS : onJoinFailure ? 1500 : conn.transportMode === 'eos' ? 24000 : 12000) : null;
+
+    function sendCloudBootstrap(payload) {
+      try { ws.send(JSON.stringify(payload)); }
+      catch (_) { cloudFailure('云端连接已断开，请重试'); }
+    }
 
     function sendJoin() {
       const joinMsg = {
@@ -4846,18 +4901,26 @@
       if (state.conn.chooseSeat) joinMsg.chooseSeat = true;
       if (state.conn.playerToken) joinMsg.playerToken = state.conn.playerToken;
       if (state.conn.hostKey) joinMsg.hostKey = state.conn.hostKey;
-      sendWs(joinMsg);
+      if (cloud) sendCloudBootstrap(joinMsg);
+      else sendWs(joinMsg);
     }
 
-    ws.addEventListener('open', () => {
-      if (state.ws !== ws) return;
-      sendJoin();
+    function startPing() {
       renderPing(null);
       const ping = () => {
         if (state.ws === ws) sendWs({ type: protocol.CLIENT_MSG.PING || 'ping', ts: Date.now() });
       };
       ping();
       state.pingTimer = setInterval(ping, 3000);
+    }
+
+    ws.addEventListener('open', () => {
+      if (state.ws !== ws) return;
+      if (cloud) sendCloudBootstrap(cloudRoom.hello(conn));
+      else {
+        sendJoin();
+        startPing();
+      }
     });
 
     ws.addEventListener('message', (event) => {
@@ -4870,15 +4933,40 @@
       }
       if (!msg || typeof msg.type !== 'string') return;
 
+      if (cloud && awaitingWelcome) {
+        if (msg.type === 'cloud_error') {
+          cloudFailure(cloudRoom.failureMessage(msg.message, '无法进入云端房间'));
+          return;
+        }
+        if (!cloudReady) {
+          cloudReady = cloudRoom.ready(msg, conn.roomCode, conn.roomId);
+          if (!cloudReady) {
+            cloudFailure('服务器未返回有效的云端房间信息');
+            return;
+          }
+          Object.assign(state.conn, cloudReady, { cloud: {} });
+          state.conn.playerToken ||= cloudPlayerTokens.get(cloudTokenKey(conn.wsUrl, cloudReady.roomId));
+          sendJoin();
+          return;
+        }
+        if (msg.type === protocol.SERVER_MSG.WELCOME &&
+            (msg.roomId !== cloudReady.roomId || msg.roomCode !== cloudReady.roomCode)) {
+          cloudFailure('服务器返回的房间与已选房间不符');
+          return;
+        }
+        if (msg.type !== protocol.SERVER_MSG.WELCOME && msg.type !== protocol.SERVER_MSG.ERROR) return;
+      }
+
       switch (msg.type) {
         case protocol.SERVER_MSG.WELCOME: {
+          const firstWelcome = awaitingWelcome;
           if (awaitingWelcome && onJoinFailure &&
               (msg.roomId !== state.welcome?.roomId || msg.seatIndex !== state.welcome?.seatIndex)) {
             onJoinFailure();
             break;
           }
           clearTimeout(joinTimeout);
-          if (awaitingWelcome && !el.btnJoinCancel.hidden) setJoinStatus('');
+          if (awaitingWelcome && (!el.btnJoinCancel.hidden || !el.btnCreateCancel.hidden)) setJoinStatus('');
           if (awaitingWelcome && onJoinFailure) stopP2p();
           stopWalkingInput();
           walkYaw = null;
@@ -4888,13 +4976,18 @@
             state.view = null;
           }
           awaitingWelcome = false;
+          state.conn.awaitingCloudWelcome = false;
+          if (cloud && firstWelcome) startPing();
           state.welcome = msg;
           state.isHost = !!msg.isHost;
           state.conn.walkEnabled = !!msg.walk;
           state.conn.playerToken = msg.playerToken;
+          if (cloud) delete state.conn.hostKey;
           state.conn.roomCode = msg.roomCode;
           state.conn.choosingSeat = msg.seatIndex === null && msg.choosingSeat === true;
-          if (msg.roomCode && msg.playerToken && (msg.seatIndex != null || msg.walk)) {
+          if (cloud && msg.playerToken) {
+            cloudPlayerTokens.set(cloudTokenKey(conn.wsUrl, msg.roomId), msg.playerToken);
+          } else if (!cloud && msg.roomCode && msg.playerToken && (msg.seatIndex != null || msg.walk)) {
             storeValue(tokenStorageKey(msg.roomCode), msg.playerToken);
           }
           setConnectionStatus(msg.reconnected ? '已重连' : '已连接', false, 'online');
@@ -5033,14 +5126,14 @@
           playGiftEffect(msg);
           break;
         case protocol.SERVER_MSG.HOST_HANDOFF:
-          acceptHostHandoff(ws, msg);
+          if (!cloud) acceptHostHandoff(ws, msg);
           break;
         case protocol.SERVER_MSG.HOST_MIGRATED:
-          reconnectAfterMigration(msg);
+          if (!cloud) reconnectAfterMigration(msg);
           break;
         case protocol.SERVER_MSG.ROOM_CLOSED:
           returnToLobby();
-          stopP2p();
+          if (!cloud) stopP2p();
           showToast('房间已关闭');
           break;
         case protocol.SERVER_MSG.ERROR: {
@@ -5048,7 +5141,9 @@
           if (submittedRules) editWalkRules();
           state.pending = false;
           const errText = msg.message || msg.code || '操作失败';
-          if (awaitingWelcome && onJoinFailure) {
+          if (awaitingWelcome && cloud) {
+            cloudFailure(cloudRoom.failureMessage(errText, '无法进入云端房间'));
+          } else if (awaitingWelcome && onJoinFailure) {
             onJoinFailure();
           } else if (awaitingWelcome && conn.p2p) {
             failP2pConnection(errText);
@@ -5079,8 +5174,12 @@
       clearTimeout(joinTimeout);
       // The old server terminates its sockets before loadRoomSlot resolves.
       // Don't tear down the dialog (and invalidate its IPC result) mid-swap.
-      if (state.ws === ws && roomSaves.loading) await roomSaves.loading;
+      if (!cloud && state.ws === ws && roomSaves.loading) await roomSaves.loading;
       if (state.ws !== ws) return;
+      if (cloud && awaitingWelcome) {
+        cloudFailure('云端连接已断开，请检查网络后重试');
+        return;
+      }
       if (isFloorPoker() || socialGame!=='poker') showScreenAfterFloorDisconnect();
       else setSocialFloor(0);
       stopPing();
@@ -5103,11 +5202,12 @@
       } else {
         setConnectionStatus('连接已断开', true, 'disconnected');
         const previous = state.conn;
-        if (event.code === 1006 && previous?.playerToken && previous.p2p && !state.isHost) {
+        if (event.code === 1006 && previous?.playerToken && (previous.cloud || (previous.p2p && !state.isHost))) {
           showToast('网络中断，正在尝试恢复座位…');
           setTimeout(() => {
             if (state.conn === previous && !state.ws && !state.roomLookup && state.mode === 'online' && !state.closingIntentionally) {
-              connectP2p(previous, true);
+              if (previous.cloud) connectWs(previous);
+              else connectP2p(previous, true);
             }
           }, 1200);
         } else showToast('连接已断开，可点击「重新连接」恢复原座位');
@@ -5116,7 +5216,8 @@
     });
 
     ws.addEventListener('error', () => {
-      // Close event handles UI fallback cleanly.
+      if (state.ws === ws && cloud && awaitingWelcome) cloudFailure('无法连接云端服务器，请检查网络后重试');
+      // Established sockets and local connections are handled by the close event.
     });
   }
 
@@ -5333,6 +5434,39 @@
     return readTournament;
   }
 
+  function cloudSelected(prefix) {
+    return $(`${prefix}-room-mode`).value === 'cloud';
+  }
+
+  function readCloudRoom() {
+    const configuredUrl = window.holdlab?.cloudUrl;
+    const wsUrl = typeof configuredUrl === 'string' ? cloudRoom.normalizeAddress(configuredUrl) : '';
+    if (!wsUrl) {
+      setLobbyError('当前版本未配置云端房间，请在网络设置中选择本机开房或好友直连');
+      return null;
+    }
+    return { wsUrl, cloud: {} };
+  }
+
+  function bindCloudControls() {
+    for (const prefix of ['create', 'join']) {
+      const mode = $(`${prefix}-room-mode`);
+      function renderCloudControls() {
+        const cloud = cloudSelected(prefix);
+        $(`${prefix}-local-network`).hidden = cloud;
+        if (prefix === 'create') {
+          $('create-local-p2p').hidden = $('create-local-restore').hidden = cloud;
+          el.createEnableP2p.disabled = cloud;
+        } else {
+          $('join-network-hint').textContent = cloud ? '输入好友给你的 6 位房间号' : '输入完整房间号，自动跟随房主线路';
+          el.joinInvite.placeholder = cloud ? '6 位房间号，如 AB12CD' : '输入完整房间号，如 AB12CD';
+        }
+      }
+      mode.addEventListener('change', renderCloudControls);
+      renderCloudControls();
+    }
+  }
+
   async function handleCreateSubmit(event) {
     event.preventDefault();
     if (el.btnJoin.disabled || el.btnCreate.disabled || el.btnAiStart.disabled) return;
@@ -5349,6 +5483,20 @@
     const walkEnabled = flatTable || startGame==='empty';
     const dealerAvatar = DEALER_LIST[0].id;
     if (!el.formCreate.reportValidity()) return;
+    const options = { turnTimeLimitSec, startGame, mahjongConfig, flatTable, maxSeats, dealerAvatar,
+      walkEnabled, allowCoach: true, autoStart: false };
+    if (cloudSelected('create')) {
+      const conn = readCloudRoom();
+      if (!conn) return;
+      state.isHost = false;
+      state.roomInfo = state.welcome = state.view = state.lastTurnKey = null;
+      state.dealerAvatar = dealerAvatar;
+      if (el.dealerSelect) el.dealerSelect.value = dealerAvatar;
+      setJoinStatus('正在创建云端房间…', true, true);
+      conn.cloud.createOptions = { ...options, allowCoach: false, enableP2p: false };
+      connectWs({ ...conn, nickname, avatar, walkEnabled, flatTable });
+      return;
+    }
     if (!window.holdlab || typeof window.holdlab.createRoom !== 'function') {
       setLobbyError('当前环境不支持创建本地房间，请在桌面客户端中运行');
       return;
@@ -5360,16 +5508,10 @@
     if (enableP2p && createTransport.value === 'eos') el.btnCreate.textContent = '正在创建 EOS 房间…';
     try {
       const info = await window.holdlab.createRoom({
-        turnTimeLimitSec,
-        startGame, mahjongConfig, flatTable,
-        maxSeats,
-        dealerAvatar,
-        walkEnabled,
-        allowCoach: true,
+        ...options,
         enableP2p,
         transport: createTransport.value,
-        p2pPeers: enableP2p && createTransport.value === 'eos' ? '' : el.createP2pPeers.value.trim(),
-        autoStart: false
+        p2pPeers: enableP2p && createTransport.value === 'eos' ? '' : el.createP2pPeers.value.trim()
       });
       state.isHost = true;
       state.roomInfo = { ...info, enableP2p };
@@ -5403,24 +5545,20 @@
     const nickname = el.joinNick.value.trim();
     const avatar = el.joinAvatar.value;
     const raw = el.joinInvite.value.trim();
-    const target = protocol.parseRoomCodeTarget(raw);
     let conn;
-    if (target) {
-      const { roomCode, port: targetPort } = target;
-      const customPeers = el.joinP2pPeers.value.trim();
-      const transport = selectedJoinTransport();
-      if (transport === 'eos' && joinTransport.querySelector('[value=eos]').disabled) {
-        setLobbyError('此房间使用 Epic EOS，请安装带 EOS 配置的好友版。旧版房间可在高级网络设置中选择 EasyTier。');
+    if (cloudSelected('join')) {
+      const roomCode = cloudRoom.normalizeRoomCode(raw);
+      if (!roomCode) {
+        setLobbyError('请输入 6 位字母或数字组成的云端房间号');
+        el.joinInvite.focus();
         return;
       }
-      conn = { roomCode, p2p: { roomCode, targetPort, customPeers: transport === 'eos' ? '' : customPeers, transport } };
+      const cloudConn = readCloudRoom();
+      if (!cloudConn) return;
+      conn = { ...cloudConn, roomCode };
     } else {
-      const parsed = parseDirectInvite(raw);
-      if (!parsed.ok) {
-        setLobbyError('请输入有效的房间号');
-        return;
-      }
-      conn = parsed;
+      conn = readLocalJoin(raw);
+      if (!conn) return;
     }
 
     state.isHost = false;
@@ -5433,28 +5571,51 @@
       chooseSeat: true,
       nickname,
       avatar,
-      playerToken: conn.playerToken || readStoredValue(tokenStorageKey(conn.roomCode)) ||
-        readStoredValue(tokenStorageKey(conn.roomCode, nickname))
+      ...(conn.cloud ? {} : { playerToken: conn.playerToken || readStoredValue(tokenStorageKey(conn.roomCode)) ||
+        readStoredValue(tokenStorageKey(conn.roomCode, nickname)) })
     };
     state.pending = true;
     if (conn.p2p) {
       connectP2p(joinConn);
     } else {
-      setJoinStatus('连接中…', true);
+      setJoinStatus(conn.cloud ? '正在加入云端房间…' : '连接中…', true);
       connectWs(joinConn);
     }
   }
 
+  function readLocalJoin(raw) {
+    const target = protocol.parseRoomCodeTarget(raw);
+    if (target) {
+      const { roomCode, port: targetPort } = target;
+      const customPeers = el.joinP2pPeers.value.trim();
+      const transport = selectedJoinTransport();
+      if (transport === 'eos' && joinTransport.querySelector('[value=eos]').disabled) {
+        setLobbyError('此房间使用 Epic EOS，请安装带 EOS 配置的好友版。旧版房间可在高级网络设置中选择 EasyTier。');
+        return;
+      }
+      return { roomCode, p2p: { roomCode, targetPort, customPeers: transport === 'eos' ? '' : customPeers, transport } };
+    }
+    const parsed = parseDirectInvite(raw);
+    if (!parsed.ok) {
+      setLobbyError('请输入有效的房间号');
+      return null;
+    }
+    return parsed;
+  }
+
   function cancelJoin() {
-    if (el.btnJoinCancel.hidden) return;
+    if (el.btnJoinCancel.hidden && el.btnCreateCancel.hidden) return;
+    const creatingCloud = !el.btnCreateCancel.hidden;
+    const cloud = Boolean(state.conn?.cloud);
     state.roomLookup = null;
     state.conn = null;
     closeWs();
-    stopP2p();
+    if (!cloud) stopP2p();
+    el.tableScreen.classList.remove('club-pending');
     state.pending = false;
     state.mode = 'lobby';
-    setJoinStatus('已取消连接');
-    el.btnJoin.focus();
+    setJoinStatus('已取消连接', false, creatingCloud);
+    (creatingCloud ? el.btnCreate : el.btnJoin).focus();
   }
 
   function parseDirectInvite(raw) {
@@ -5525,7 +5686,8 @@
     const view = state.view;
     const otherHumansOnline = clubSnapshot?.members?.length > 1 || (typeof view?.onlineHumanCount === 'number' ? view.onlineHumanCount > 1 :
       view?.seats?.some((seat) => seat && !seat.isAI && seat.connected && seat.seatIndex !== view.viewerSeat));
-    const localRoom = Boolean(state.roomInfo);
+    const cloud = Boolean(state.conn?.cloud);
+    const localRoom = !cloud && Boolean(state.roomInfo);
     const sent = sendWs({ type: protocol.CLIENT_MSG.LEAVE_ROOM });
     state.leaving = true;
     state.closingIntentionally = true;
@@ -5542,13 +5704,14 @@
     closeWs();
     if (!localRoom) {
       if (sent) await new Promise((resolve) => setTimeout(resolve, 50));
-      stopP2p();
+      if (!cloud) stopP2p();
     }
     returnToLobby();
   }
 
   // ------------------------------------------------------------------ bind DOM
   initLobbyControls();
+  bindCloudControls();
   bindUpdateControls();
   bindNetworkSetting(P2P_PEERS_KEY, el.createP2pPeers, el.joinP2pPeers);
   const createTransport = document.querySelector('#form-create .room-transport');
@@ -5608,6 +5771,7 @@
   if (el.formCreate) el.formCreate.addEventListener('submit', handleCreateSubmit);
   if (el.formJoin) el.formJoin.addEventListener('submit', handleJoinSubmit);
   el.btnJoinCancel.addEventListener('click', cancelJoin);
+  el.btnCreateCancel.addEventListener('click', cancelJoin);
   el.addAiForm.addEventListener('submit', submitAddAi);
   el.addAiClose.addEventListener('click', () => closeAddAiModal(true));
   el.addAiModal.addEventListener('click', (event) => {
@@ -5673,13 +5837,15 @@
   function fillDeskSettings(view){
     $('desk-capacity').value=view.pendingDeskSettings?.maxSeats??view.config.maxSeats;
     syncDeskCapacity(view);
-    $('desk-coach').checked=view.allowCoach!==false;
+    $('desk-coach').disabled=Boolean(state.conn?.cloud);
+    $('desk-coach').checked=!state.conn?.cloud&&view.allowCoach!==false;
+    $('desk-coach').title=state.conn?.cloud?'云端房间不提供教练':'';
     el.turnLimitSelect.value=String(turnTimeLimit(view));
     el.dealerSelect.value=view.dealerAvatar;
     if(view.settlementTimes)renderSettlementTimes(view.settlementTimes);
   }
   $('apply-desk').onclick=()=>{
-    if(sendWs({type:protocol.CLIENT_MSG.DESK_CONFIG,maxSeats:Number($('desk-capacity').value),allowCoach:$('desk-coach').checked})){
+    if(sendWs({type:protocol.CLIENT_MSG.DESK_CONFIG,maxSeats:Number($('desk-capacity').value),allowCoach:!state.conn?.cloud&&$('desk-coach').checked})){
       if(tableOptions.open)tableOptions.close();if(worldPanel.open)worldPanel.close();
     }
   };

@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src ws: wss:; img-src 'self' blob: data:; frame-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'">
-  <title>HoldLab v0.60.2</title>
+  <title>HoldLab v0.60.5</title>
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="gameSettings.css">
   <link rel="stylesheet" href="../games/mahjong/client/mahjong.css">
@@ -32,7 +32,7 @@
       <div class="lobby-identity">
         <span id="lobby-client-uid" title="系统自动分配，用于断线恢复进度；昵称可随时自由修改" aria-describedby="lobby-client-uid-hint">玩家 ID：—</span>
         <span id="lobby-client-uid-hint" hidden>系统自动分配，用于断线恢复进度；昵称可随时自由修改</span>
-        <span id="app-version-pill">v0.60.2</span>
+        <span id="app-version-pill">v0.60.5</span>
         <button type="button" class="btn small ghost" data-game-settings aria-haspopup="dialog">游戏设置</button>
         <button type="button" class="btn small ghost" id="lobby-saves" data-open-lobby-saves aria-haspopup="dialog">房间存档</button>
         <button type="button" class="btn small ghost" id="btn-check-update" aria-haspopup="dialog" aria-controls="update-modal">检查更新</button>
@@ -41,28 +41,39 @@
 
     <div class="lobby-grid">
       <form id="form-join" class="card" autocomplete="off">
-        <div class="card-head"><h2>加入好友</h2><p class="hint">输入完整房间号，自动跟随房主线路</p></div>
-
+        <div class="card-head"><h2>加入好友</h2><p class="hint" id="join-network-hint">输入好友给你的 6 位房间号</p></div>
         <label>房间号
-          <input id="join-invite" placeholder="输入完整房间号，如 AB12CD" spellcheck="false" required>
+          <input id="join-invite" placeholder="6 位房间号，如 AB12CD" spellcheck="false" required aria-describedby="join-network-hint">
         </label>
         <div class="join-actions">
           <button type="submit" class="btn gold-btn" id="btn-join">加入房间</button>
           <button type="button" class="btn ghost" id="btn-join-cancel" hidden>取消连接</button>
         </div>
         <p id="join-status" class="join-status" role="status" aria-live="polite" aria-atomic="true" hidden></p>
-        <details class="lobby-more"><summary>昵称、形象和网络</summary><div class="lobby-fields"><label>我的昵称（可自定义）<input id="join-nick" maxlength="20" placeholder="输入你的牌桌昵称"></label>
-        <label>我的动物形象<select id="join-avatar"></select></label>
-
-        <details class="network-config">
-          <summary>高级网络设置（可选）</summary>
-          <label>跨网线路
-            <select class="room-transport"><option value="auto">自动跟随房主</option><option value="easytier">EasyTier（优先局域网）</option><option value="eos" disabled>Epic EOS（组件或配置未就绪）</option></select>
-          </label>
-          <label>自定义 EasyTier 节点
-            <input id="join-p2p-peers" placeholder="tcp://节点:11010，多个用逗号分隔" spellcheck="false">
-          </label>
-        </details></div></details>
+        <div class="lobby-options">
+          <details class="lobby-more">
+            <summary>昵称和形象</summary>
+            <div class="row lobby-fields">
+              <label>我的昵称（可自定义）<input id="join-nick" maxlength="20" placeholder="输入你的牌桌昵称"></label>
+              <label>我的动物形象<select id="join-avatar"></select></label>
+            </div>
+          </details>
+          <details id="join-network-settings" class="lobby-more">
+            <summary>网络设置</summary>
+            <div class="lobby-fields">
+              <label>联机方式<select id="join-room-mode"><option value="cloud">云端房间</option><option value="friend">好友直连</option></select></label>
+              <details id="join-local-network" class="network-config" hidden>
+                <summary>直连线路设置</summary>
+                <label>跨网线路
+                  <select class="room-transport"><option value="auto">自动跟随房主</option><option value="easytier">EasyTier（优先局域网）</option><option value="eos" disabled>Epic EOS（组件或配置未就绪）</option></select>
+                </label>
+                <label>自定义 EasyTier 节点
+                  <input id="join-p2p-peers" placeholder="tcp://节点:11010，多个用逗号分隔" spellcheck="false">
+                </label>
+              </details>
+            </div>
+          </details>
+        </div>
       </form>
 
       <!-- 主卡片：AI 实战练习桌（直接开打） -->
@@ -136,35 +147,48 @@
           <p id="create-club-hint" class="hint">创建空会所，进入后在终端选择玩法。</p>
         </div>
 
-        <button type="submit" class="btn jade lobby-cta" id="btn-create">创建并进入</button>
-        <details class="lobby-more"><summary>游戏参数、存档和网络</summary><div class="lobby-fields">
-          <button type="button" class="btn ghost lobby-restore" data-open-lobby-saves aria-haspopup="dialog">读取房间存档<small>恢复整个房间，包括全部楼层与牌局</small></button>
-          <label id="create-riichi-presentation" hidden>麻将桌规<button type="button" class="mj-open-rules" aria-haspopup="dialog">东风 · 5+20 秒</button></label>
-          <div id="create-shanghai-options" class="row" hidden>
-            <label>上海打法<select id="create-variant"><option value="qiao">敲麻</option><option value="qing">清混碰</option></select></label>
-            <label>思考时间<select id="create-shanghai-clock"></select></label>
-            <label>电脑补位<select id="create-shanghai-ai"><option value="0">不补位</option><option value="1">最多 1 名</option><option value="2">最多 2 名</option><option value="3" selected>最多 3 名</option></select></label>
-          </div>
-          <div class="row">
-          <label>房主昵称（可自定义）<input id="create-nick" maxlength="20" value="房主" required></label>
-          <label>我的动物形象<select id="create-avatar"></select></label>
+        <div class="join-actions">
+          <button type="submit" class="btn jade lobby-cta" id="btn-create">创建并进入</button>
+          <button type="button" class="btn ghost" id="btn-create-cancel" hidden>取消连接</button>
         </div>
-
-
-        <label class="enable-p2p">
-          <input id="create-enable-p2p" type="checkbox" checked>
-          <span>开启跨网直连（内置 P2P，好友仅凭房间号加入）</span>
-        </label>
-
-        <details class="network-config">
-          <summary>高级网络设置（可选）</summary>
-          <label>跨网线路
-            <select class="room-transport"><option value="easytier">EasyTier（优先局域网）</option><option value="eos" disabled>Epic EOS（组件或配置未就绪）</option></select>
-          </label>
-          <label>自定义 EasyTier 节点
-            <input id="create-p2p-peers" placeholder="tcp://节点:11010，多个用逗号分隔" spellcheck="false">
-          </label>
-        </details></div></details>
+        <p id="create-status" class="join-status" role="status" aria-live="polite" aria-atomic="true" hidden></p>
+        <div class="lobby-options">
+          <details class="lobby-more">
+            <summary>游戏参数和形象</summary>
+            <div class="lobby-fields">
+              <label id="create-riichi-presentation" hidden>麻将桌规<button type="button" class="mj-open-rules" aria-haspopup="dialog">东风 · 5+20 秒</button></label>
+              <div id="create-shanghai-options" class="row" hidden>
+                <label>上海打法<select id="create-variant"><option value="qiao">敲麻</option><option value="qing">清混碰</option></select></label>
+                <label>思考时间<select id="create-shanghai-clock"></select></label>
+                <label>电脑补位<select id="create-shanghai-ai"><option value="0">不补位</option><option value="1">最多 1 名</option><option value="2">最多 2 名</option><option value="3" selected>最多 3 名</option></select></label>
+              </div>
+              <div class="row">
+                <label>房主昵称（可自定义）<input id="create-nick" maxlength="20" value="房主" required></label>
+                <label>我的动物形象<select id="create-avatar"></select></label>
+              </div>
+            </div>
+          </details>
+          <details id="create-network-settings" class="lobby-more">
+            <summary>网络设置</summary>
+            <div class="lobby-fields">
+              <label>联机方式<select id="create-room-mode"><option value="cloud">云端房间</option><option value="friend">本机开房</option></select></label>
+              <label id="create-local-p2p" class="enable-p2p" hidden>
+                <input id="create-enable-p2p" type="checkbox" checked>
+                <span>开启跨网直连（内置 P2P，好友仅凭房间号加入）</span>
+              </label>
+              <details id="create-local-network" class="network-config" hidden>
+                <summary>直连线路设置</summary>
+                <label>跨网线路
+                  <select class="room-transport"><option value="easytier">EasyTier（优先局域网）</option><option value="eos" disabled>Epic EOS（组件或配置未就绪）</option></select>
+                </label>
+                <label>自定义 EasyTier 节点
+                  <input id="create-p2p-peers" placeholder="tcp://节点:11010，多个用逗号分隔" spellcheck="false">
+                </label>
+              </details>
+              <button type="button" id="create-local-restore" class="btn ghost lobby-restore" hidden data-open-lobby-saves aria-haspopup="dialog">读取房间存档<small>恢复整个房间，包括全部楼层与牌局</small></button>
+            </div>
+          </details>
+        </div>
 
       </form>
 
@@ -253,7 +277,7 @@
               <span><kbd>左键</kbd> <span id="walk-primary">攻击</span></span>
               <span><kbd>Shift</kbd> 冲刺</span>
               <span><kbd>空格</kbd> 跳跃</span>
-              <span><kbd>E</kbd> 入座／电梯／桌边设置／拿放自由球</span>
+              <span><kbd>E</kbd> <span id="walk-use">入座／电梯／桌边设置／拿放自由球</span></span>
               <span><kbd>F</kbd> <span id="walk-bat">取放物品</span></span>
             </div>
           </details>
@@ -442,6 +466,7 @@
           <code id="room-code-text">—</code>
           <button type="button" class="btn small" id="btn-copy-room-code">复制房间号</button>
         </div>
+        <p class="hint" id="cloud-invite" hidden>把房间号发给好友即可加入。只分享给你认识的人。</p>
         <div class="kv"><span>联机状态</span><span id="network-mode">—</span></div>
       </div>
     <section id="room-saves" aria-labelledby="save-heading" hidden>
@@ -732,6 +757,7 @@
   <script src="voice.js"></script>
   <script src="../games/poker/client/ledger.js"></script>
   <script src="roomSaves.js"></script>
+  <script src="cloudRoom.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

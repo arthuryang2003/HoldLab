@@ -140,7 +140,8 @@ class PokerFloorTable {
     return !!walk;
   }
   setConnected(uid,connected){
-    const seat=this.members.get(uid);if(seat===undefined)return false;
+    const seat=this.members.get(uid),walk=this.d.walkProfiles.get(uid);
+    if(seat===undefined&&(connected||walk?.pokerSpectator!==true))return false;
     const player=this.players.get(seat),h=this.handles.get(uid);
     if(connected&&!player.leftTable){
       const next=h??this.register(player);
@@ -148,10 +149,10 @@ class PokerFloorTable {
       next.seatIndex=seat;player.ws=next;
     }else if(!connected){
       if(h){this.d.spectators.delete(h);this.d.social.members.delete(h);this.handles.delete(uid);}
-      const walk=this.d.walkProfiles.get(uid);if(walk)walk.ws=null;
-      player.ws=null;
+      if(walk)walk.ws=null;
+      if(player)player.ws=null;
     }
-    this.engine.setPlayerConnected(seat,connected&&!player.leftTable);
+    if(player)this.engine.setPlayerConnected(seat,connected&&!player.leftTable);
     this.publish();return true;
   }
   stand(uid){
@@ -187,6 +188,14 @@ class PokerFloorTable {
       d._clearAiTimer();d._clearTurnTimer();d._clearRunoutTimer();
     }else d.saveSeatHold=null;
     d.paused=value;this.publish();return true;
+  }
+  canPeekCards(uid){
+    const h=this.handles.get(uid),d=this.d;
+    if(h&&d._playerOf(h))return false;
+    // Walkers already present when the game is installed may have no inner
+    // handle yet. They are ordinary same-floor viewers, never former players.
+    const spectator=h?d.spectators.get(h):{clientUid:uid,seatIndex:null};
+    return d._canSpectatorPeekCards(spectator,this.room.cloud);
   }
   view(uid,canManage,meta={}){
     const h=this.handles.get(uid),d=this.d;
@@ -280,7 +289,8 @@ class PokerFloorTable {
     });
     const walks=Array.isArray(data.walkProfiles)?data.walkProfiles.flatMap(w=>{
       if(!w||!profiles.has(w.clientUid))throw badSave();
-      return [{...identity(profiles.get(w.clientUid),w.clientUid),lastSeatIndex:w.lastSeatIndex,peekBlockedHandId:w.peekBlockedHandId,seatIndex:null,isHost:false}];
+      return [{...identity(profiles.get(w.clientUid),w.clientUid),lastSeatIndex:w.lastSeatIndex,peekBlockedHandId:w.peekBlockedHandId,
+        pokerSpectator:w.pokerSpectator===true,seatIndex:null,isHost:false}];
     }):[];
     const live=e.phase!==PHASES.WAITING&&e.phase!==PHASES.HAND_OVER;
     if(live&&(!e.allInRunout&&!e.seats[e.actingSeat]||e.deck.length!==52||e.settlement))throw badSave();

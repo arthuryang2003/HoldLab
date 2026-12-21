@@ -71,7 +71,7 @@ test('traditional room seats the host directly and the friend can choose a chair
   assert.equal(rejoined.welcome.walk, false);
 });
 
-test('walk room starts from the seats, preserves the ledger, and keeps private cards off the spectator connection', async (t) => {
+test('walk room starts from the seats, preserves the ledger, and separates departed players from new observers', async (t) => {
   const { room, info, join } = await openRoom(t, { walkEnabled: true, handOverCooldownMs: 500 });
   const host = await join('WALK-HOST', { hostKey: info.hostKey, walk: false });
   assert.equal(host.welcome.walk, true);
@@ -132,10 +132,13 @@ test('walk room starts from the seats, preserves the ledger, and keeps private c
   assert.deepEqual(finished.board, flop.board);
   assert.deepEqual(finished.settlement.payouts, { 1: 200 });
   assert.equal(finished.seats[0], null);
-  assert.equal(finished.seats[1].holeCards, null);
+  assert.equal(Object.hasOwn(finished, 'spectatorHoleCards'), false);
   const guestFinished = await guest.state((view) => view.phase === PHASES.HAND_OVER);
   assert.equal(guestFinished.seats[1].stack, 300);
   assert.equal(guestFinished.seats[1].holeCards.length, 2);
+  assert.equal(finished.seats[1].holeCards, null);
+  const observerFinished = await fullTableObserver.state((view) => view.phase === PHASES.HAND_OVER);
+  assert.equal(observerFinished.seats[1].holeCards, null);
 
   host.send(CLIENT_MSG.SET_PAUSED, { paused: true });
   assert.equal((await host.state((view) => view.paused)).isHost, true);

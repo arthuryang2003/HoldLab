@@ -1,7 +1,8 @@
 import * as T from '../../../client/vendor/three.module.js';
 import {radius,width,depth,colors,pocketRadius} from './art.js';
 import {AIM_ARC,aimFromStand,clearEye,CUE_LENGTH,shotRig,tipAt} from './geometry.mjs';
-import {createAimAdjuster,predictContact,cuePlacementPoint,cuePlacementLegal,adjustCuePlacementTilt} from './pointer.mjs';
+import {createAimAdjuster,predictContact,cuePlacementPoint,adjustCuePlacementTilt} from './pointer.mjs';
+import {cuePlacementLegal,cuePlacementNear,cuePickupStatus,onPoolFelt} from '../placement.mjs';
 export {createPoolArt} from './art.js';
 
 const clamp=T.MathUtils.clamp;
@@ -52,6 +53,28 @@ export function poolSoundBetween(previous,next,elapsedMs){
   return {event:'clack',level};
 }
 
+// Holding hides the real cue ball for players and spectators without simulating a pocket.
+export function poolVisibleState(state){
+  return state.ballInHand?.holding?{...state,balls:state.balls.filter(b=>b.id!==0)}:state;
+}
+
+export function createCuePlacementGuide(){
+  const root=new T.Group();root.name='Pool cue placement guide';root.visible=false;
+  const ghost=new T.Mesh(new T.SphereGeometry(radius,24,16),new T.MeshBasicMaterial({color:0xf5fff7,opacity:.88,transparent:true,depthWrite:false}));
+  const ring=new T.Mesh(new T.RingGeometry(radius*1.19,radius*1.35,36),new T.MeshBasicMaterial({color:0x9afac6,side:T.DoubleSide}));
+  ghost.position.y=radius;ring.position.y=.004;ring.rotation.x=-Math.PI/2;root.add(ghost,ring);
+  return {root,update(point,valid=point?.valid!==false){
+    root.visible=Boolean(point);
+    if(!point)return;
+    root.position.set(point.x,0,point.z);
+    ghost.material.color.setHex(valid?0xf5fff7:0xff857a);
+    ring.material.color.setHex(valid?0x9afac6:0xff6656);
+  },close(){
+    root.removeFromParent();
+    for(const part of root.children){part.geometry.dispose();part.material.dispose();}
+  }};
+}
+
 // This controller is mounted over the existing shared club renderer. The app
 // routes input; the scene owns the frame, camera, table root, actor and canvas.
 export function mount(send,{stage=document.getElementById('pool-stage'),mouseSensitivity}={}){
@@ -78,7 +101,9 @@ export function mount(send,{stage=document.getElementById('pool-stage'),mouseSen
   let victoryTimer=null,lastResult=null;
   let controlledCamera=null,lastFov=null,lastTilt=0,lastPull=0,baseFilmOffset=0,lastFilmOffset=null;
   let projectedCue=null,controlledActor=null;
-  let placement=null,placementNear=false,placementTilt=0,sharedPlacement=null,remotePlacementAt=-Infinity;
+  let placement=null,placementNear=false,pickupStatus='far',placementTilt=0,placementCamera=null;
+  let sharedPlacement=null,remotePlacementAt=-Infinity;
+  const prePlacementLook=new T.Quaternion(),appliedPlacementLook=new T.Quaternion();
   const aim=createAimAdjuster(AIM_ARC);
   const foot=new T.Vector3(),eye=new T.Vector3(),look=new T.Vector3(),project=new T.Vector3();
   const baseRotation=new T.Quaternion(),aimRotation=new T.Quaternion();
@@ -88,14 +113,12 @@ export function mount(send,{stage=document.getElementById('pool-stage'),mouseSen
   const second=new T.Line(points(),new T.LineDashedMaterial({color:0xffcc74,dashSize:.024,gapSize:.018,transparent:true,opacity:.72}));
   const ring=new T.Mesh(new T.RingGeometry(radius*.83,radius,36),new T.MeshBasicMaterial({color:0xe9ffde,transparent:true,opacity:.77,side:T.DoubleSide,depthWrite:false}));
   path.frustumCulled=second.frustumCulled=false;ring.rotation.x=-Math.PI/2;worldGuide.add(path,second,ring);
-  const placementGuide=new T.Group();placementGuide.name='Pool cue placement guide';placementGuide.visible=false;
-  const ghost=new T.Mesh(new T.SphereGeometry(radius,24,16),new T.MeshBasicMaterial({color:0xf5fff7,opacity:.88,transparent:true,depthWrite:false}));
-  const placementRing=new T.Mesh(new T.RingGeometry(radius*1.13,radius*1.25,36),new T.MeshBasicMaterial({color:0x9afac6,side:T.DoubleSide}));
-  ghost.position.y=radius;placementRing.position.y=.004;placementRing.rotation.x=-Math.PI/2;placementGuide.add(ghost,placementRing);
-  const guides=new T.Group();guides.add(worldGuide,placementGuide);
+  const placementGuide=createCuePlacementGuide();
+  const guides=new T.Group();guides.add(worldGuide,placementGuide.root);
   const raycaster=new T.Raycaster(),center=new T.Vector2(),rayOrigin=new T.Vector3(),rayDirection=new T.Vector3(),localStand=new T.Vector3();
 
   const freeCue=()=>Boolean(s?.ballInHand&&(s.localDuel||s.selfSeat===s.ballInHand.seat));
+  const canPlace=()=>!closed&&!blocked&&freeCue()&&s.canPlaceCue&&!s.paused&&!s.moving;
   const ready=()=>!closed&&!blocked&&stand!=null&&s?.canShoot&&!s.paused&&!s.moving&&pending==null;
   const powerAt=now=>chargeAt==null?0:clamp((now-chargeAt)/1450,0,1);
   const canReach=r=>!!r&&r.reachable!==false&&stand?.y<.13;
@@ -109,10 +132,14 @@ export function mount(send,{stage=document.getElementById('pool-stage'),mouseSen
     const available=canAimNow();setFlag('canAim',String(available));
     const free=s?.ballInHand,own=freeCue();
     setFlag('ballInHand',!free?'none':!own?'opponent':free.holding?'holding':'available');
-    setFlag('placement',own&&free.holding&&s.canPlaceCue?(placement?.valid?'valid':'invalid'):'idle');
-    const freeHelp=!free?'':!own?'对手获得自由球':!s.canPlaceCue?'自由球已保留，等待继续':
-      !placementNear?'靠近球桌摆放自由球':!free.holding?'自由球 · 按 E 拿起白球':
-        placement?.valid?'按 E 放置白球':placement?'此处不能放置 · 移动准星':'看向台呢 · 移动白球';
+    setFlag('placement',canPlace()&&free.holding&&placement?(placement.valid?'valid':'invalid'):'idle');
+    setFlag('cuePickup',canPlace()&&!free.holding?pickupStatus:'idle');
+    setFlag('cueHeldBy',free?.holding?(s.seats[free.seat]?.uid||'local'):'');
+    setFlag('cuePreview',!own&&placementGuide.root.visible?'visible':'idle');
+    const holderName=free&&(s.seats[free.seat]?.name||(s.localDuel?'玩家 '+(free.seat+1):'对手'));
+    const freeHelp=!free?'':!own?holderName+(free.holding?' 正在摆放白球':' 获得自由球'):!canPlace()?'自由球已保留，等待继续':
+      !free.holding?(pickupStatus==='ready'?'自由球 · 按 E 拿起白球':pickupStatus==='turn'?'转身面向白球':'走到靠近白球的桌边'):
+        !placementNear?'已拿起白球 · 走到桌边':placement?.valid?'按 E 放置白球':placement?'此处不能放置 · 移动准星':'走动或看向台呢 · 选择球位';
     const text=freeHelp||(left?(stand?.y>=.13?labels.air:!canReach(rig)?labels.far:charging?labels.charge:labels.aim):
       ready()?(stand?.y>=.13?labels.air:available?labels.ready:labels.far):'');
     if(help.textContent!==text){help.textContent=text;help.hidden=!text;}
@@ -148,43 +175,53 @@ export function mount(send,{stage=document.getElementById('pool-stage'),mouseSen
     if(send(msg)!==false)sharedPlacement={...msg,at:now};
   }
   function interact(){
-    if(closed||blocked||!s?.canPlaceCue||!placementNear)return false;
+    if(!canPlace())return false;
     if(pending!=null)return true;
     const version={roundId:s.roundId,revision:s.revision};
     if(!s.ballInHand.holding){
-      if(send({action:'cue_pickup',...version})!==false)pending=performance.now();
-    }else if(placement?.valid){
-      if(send({action:'cue_place',...version,x:placement.x,z:placement.z})!==false)pending=performance.now();
+      if(!placementNear)return false;
+      if(pickupStatus==='ready'&&send({action:'cue_pickup',...version})!==false)pending=performance.now();
+    }else{
+      if(!placementNear)return false;
+      if(placement?.valid&&send({action:'cue_place',...version,x:placement.x,z:placement.z})!==false)pending=performance.now();
     }
     return true;
   }
+  function restorePlacementLook(){
+    if(placementCamera?.quaternion.equals(appliedPlacementLook)){
+      placementCamera.quaternion.copy(prePlacementLook);placementCamera.updateMatrixWorld();
+    }
+    placementCamera=null;
+  }
   function updatePlacement(table,camera,now){
-    placement=null;placementNear=false;
+    restorePlacementLook();
+    placement=null;placementNear=false;pickupStatus='far';
     const free=s.ballInHand,own=freeCue();
-    if(own&&stand){
+    if(canPlace()&&stand){
       table.root.worldToLocal(localStand.set(stand.x,stand.y,stand.z));
-      placementNear=stand.y<.13&&Math.hypot(Math.max(0,Math.abs(localStand.x)-width),Math.max(0,Math.abs(localStand.z)-depth))<.56;
-      if(free.holding&&placementNear&&s.canPlaceCue&&!blocked&&camera){
-        if(placementTilt){camera.rotateX(placementTilt);camera.updateMatrixWorld();}
-        raycaster.setFromCamera(center,camera);
-        const {origin,direction}=raycaster.ray;
-        table.root.worldToLocal(rayOrigin.copy(origin));
-        table.root.worldToLocal(rayDirection.copy(origin).add(direction)).sub(rayOrigin);
-        const point=cuePlacementPoint(rayOrigin,rayDirection);
-        if(point&&Math.abs(point.x)<=width&&Math.abs(point.z)<=depth){
-          placement={...point,valid:cuePlacementLegal(point,s.balls,rules)};
+      const pose={x:localStand.x,y:stand.y,z:localStand.z,yaw:stand.yaw};
+      placementNear=cuePlacementNear(pose,rules);
+      if(!free.holding)pickupStatus=cuePickupStatus(pose,s.balls[0],rules);
+      else if(camera){
+        // Use the ordinary following camera and mouse yaw. Only its pitch
+        // changes so the centre crosshair can cover the full cloth.
+        if(placementTilt){
+          placementCamera=camera;prePlacementLook.copy(camera.quaternion);
+          camera.rotateX(placementTilt);camera.updateMatrixWorld();appliedPlacementLook.copy(camera.quaternion);
+        }
+        if(placementNear){
+          raycaster.setFromCamera(center,camera);
+          const {origin,direction}=raycaster.ray;
+          table.root.worldToLocal(rayOrigin.copy(origin));
+          table.root.worldToLocal(rayDirection.copy(origin).add(direction)).sub(rayOrigin);
+          const point=cuePlacementPoint(rayOrigin,rayDirection);
+          if(onPoolFelt(point,rules))placement={...point,valid:cuePlacementLegal(point,s.balls,rules)};
         }
       }
     }
-    sharePlacement(placement?.valid?placement:null,now);
+    sharePlacement(placement,now);
     const shown=own?placement:now-remotePlacementAt<1200?s.cuePreview:null;
-    placementGuide.visible=Boolean(free?.holding&&shown);
-    if(placementGuide.visible){
-      placementGuide.position.set(shown.x,0,shown.z);
-      const valid=!own||placement.valid;
-      ghost.material.color.setHex(valid?0xf5fff7:0xff857a);
-      placementRing.material.color.setHex(valid?0x9afac6:0xff6656);
-    }
+    placementGuide.update(free?.holding?shown:null);
   }
   function clearCharge(){chargeAt=null;token=null;}
   function cancel(){
@@ -232,9 +269,9 @@ export function mount(send,{stage=document.getElementById('pool-stage'),mouseSen
   function mouseMove(dx,dy,fine=false){
     if(closed||blocked)return false;
     const sense=()=>typeof mouseSensitivity==='function'?mouseSensitivity():mouseSensitivity;
-    if(s?.canPlaceCue&&s.ballInHand?.holding&&placementNear){
+    if(canPlace()&&s.ballInHand.holding){
       placementTilt=adjustCuePlacementTilt(placementTilt,dy,sense(),fine);
-      return false; // Preserve the clubhouse's normal mouse yaw while redirecting pitch.
+      return false; // The app still turns the walking character with mouse X.
     }
     if(!left)return false;
     if(chargeAt==null)aim.add(dx,dy,sense(),fine);
@@ -320,10 +357,9 @@ export function mount(send,{stage=document.getElementById('pool-stage'),mouseSen
     }
     const since=Math.max(0,(now-stamp)/1000);
     updatePlacement(table,camera,now);
-    // Removing the held white ball from the render snapshot hides it without a pocket animation.
-    const visibleState=s.ballInHand?.holding?{...s,balls:s.balls.filter(b=>b.id!==0)}:s;
-    table.update(visibleState,true,dt,s.moving&&!s.paused?Math.min(.035,since):0);setFlag('poolRevision',String(s.revision));
+    table.update(poolVisibleState(s),true,dt,s.moving&&!s.paused?Math.min(.035,since):0);setFlag('poolRevision',String(s.revision));
     ballGuide(rig);inputHud();
+    if(s.ballInHand)return null;
     if(stroke){
       const elapsed=Math.max(0,now-stroke.at);
       if(elapsed<recoveryMs){
@@ -392,6 +428,15 @@ export function mount(send,{stage=document.getElementById('pool-stage'),mouseSen
   }
   return {
     frame,mouseDown,mouseUp,mouseMove,canAimNow,interact,
+    occlusionTargets(){
+      if(!attached||!s||blocked||closed)return [];
+      const ball=s.balls[0];
+      const world=(x,z)=>attached.localToWorld(new T.Vector3(x,radius,z));
+      if(worldGuide.visible)return [world(ball.x,ball.z),world(ring.position.x,ring.position.z)];
+      if(placementGuide.root.visible){const p=placementGuide.root.position;return [world(p.x,p.z)];}
+      if(canPlace()&&placementNear&&!s.ballInHand.holding)return [world(ball.x,ball.z)];
+      return [];
+    },
     getAimPresentation(){
       if(!projectedCue)return null;
       // The walker updates its actual shaft and torso after the camera frame.
@@ -413,22 +458,25 @@ export function mount(send,{stage=document.getElementById('pool-stage'),mouseSen
       const newRound=!s||s.floorId!==next.floorId||s.roundId!==next.roundId||s.config.mode!==next.config.mode;
       updateVictory(next,newRound);
       const changed=newRound||s?.phase!==next.phase||s?.paused!==next.paused||s?.revision!==next.revision;
-      if(changed){pending=null;placement=null;sharedPlacement=null;placementTilt=0;}
-      if(newRound||next.paused)stroke=null;
+      if(changed){pending=null;placement=null;sharedPlacement=null;}
+      if(newRound||!next.ballInHand?.holding||s?.ballInHand?.seat!==next.ballInHand.seat)placementTilt=0;
+      if(newRound||next.paused||next.ballInHand)stroke=null;
+      if(next.ballInHand){cameraBlend=0;lastRig=null;releaseCamera();setFlag('cameraFov',String(walkFov));}
       s=next;stamp=now;remotePlacementAt=next.cuePreview?now:-Infinity;
+      if(!canPlace()||!s.ballInHand.holding)restorePlacementLook();
       if(changed||!ready())cancel();
       hudUpdate();inputHud();
     },
     updateWalk(next){worldFrame=next;},
-    setUiBlocked(next){blocked=Boolean(next);if(blocked){sharePlacement(null);placement=null;cancel();}else inputHud();},
-    dismiss(){sharePlacement(null);placement=null;cancel();},
+    setUiBlocked(next){blocked=Boolean(next);if(blocked){sharePlacement(null);placement=null;restorePlacementLook();cancel();}else inputHud();},
+    dismiss(){sharePlacement(null);placement=null;restorePlacementLook();cancel();},
     get movementYaw(){return left&&rig?Math.atan2(rig.dx,rig.dz):null;},
     close(){
       if(closed)return;
-      closed=true;hideVictory();sharePlacement(null);cancel();releaseCamera();
-      guides.removeFromParent();
-      for(const guide of guides.children)for(const object of guide.children){object.geometry.dispose();object.material.dispose();}
-      for(const key of ['renderer','aiming','charging','reach','target','poolRevision','cameraFov','canAim','ballInHand','placement'])delete flags[key];
+      closed=true;hideVictory();sharePlacement(null);restorePlacementLook();cancel();releaseCamera();
+      placementGuide.close();guides.removeFromParent();
+      for(const object of worldGuide.children){object.geometry.dispose();object.material.dispose();}
+      for(const key of ['renderer','aiming','charging','reach','target','poolRevision','cameraFov','canAim','ballInHand','placement','cuePickup','cueHeldBy','cuePreview'])delete flags[key];
       wrap.remove();
     }
   };

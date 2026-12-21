@@ -1,0 +1,37 @@
+name: holdlab
+
+services:
+  holdlab:
+    build: .
+    restart: unless-stopped
+    init: true
+    environment:
+      HOLDLAB_HOST: 0.0.0.0
+      HOLDLAB_PORT: '8787'
+      HOLDLAB_ROOM_CODE_ONLY: ${HOLDLAB_ROOM_CODE_ONLY:-0}
+      HOLDLAB_ACCESS_KEY: ${HOLDLAB_ACCESS_KEY:-}
+    healthcheck:
+      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:8787/healthz').then(r => { if (!r.ok) process.exitCode = 1 }).catch(() => { process.exitCode = 1 })"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      HOLDLAB_DOMAIN: ${HOLDLAB_DOMAIN:?Run sh ./configure.sh first}
+    ports:
+      - '443:443/tcp'
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      holdlab:
+        condition: service_healthy
+
+volumes:
+  caddy_data:
+  caddy_config:

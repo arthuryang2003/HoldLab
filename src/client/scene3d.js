@@ -1,4 +1,7 @@
 import {createPoolArt} from '../games/pool/client/art.js';
+import {WORLD_R} from '../games/pool/client/geometry.mjs';
+import {createCuePlacementGuide, poolVisibleState} from '../games/pool/client/index.js';
+import {createPoolSight} from './poolSight.mjs';
 import {createRemoteCue,idlePoolAI,poolAISeat} from '../games/pool/client/remoteCue.mjs';
 import {createRemotePaths} from '../games/pool/client/remotePaths.mjs';
 import { createMahjongTable } from '../games/mahjong/client/mahjongTable3d.js';
@@ -1871,6 +1874,8 @@ function createAnimalAvatar(type, assets) {
   const original = pivots.map(pivot => [...pivot.children]);
   loadAvatarModel(type).then(rig => {
     if (!rig || !root.parent) return;
+    // A late avatar load replaces the meshes underneath the live cue stance.
+    if (avatar.poolSight) { avatar.poolSight.close(); avatar.poolSight = null; }
     const replacements = [rig.chest, rig.head, rig.tail, ...rig.arms];
     if (avatar.legs) {
       pivots.push(...avatar.legs);
@@ -2836,6 +2841,7 @@ function createSceneController() {
   let fogActors=null,fogSelfSeat=-1,fogSeatPrompt=null,clearFogPointer=null;
   let poolAiming=false, cameraTransition=0, poolController=null, poolReturn=false, localNameLabel=null, ownNameRect=null, mahjongSeatPrompt=null;
   let remoteCue=null,remotePaths=null,poolOpponent=null;
+  let railPreview=null, heldWhite=null, heldBy=null;
   let speakingUids=new Set();
   let tableRug = null;
   let classicRoom = null;
@@ -4098,6 +4104,7 @@ function createSceneController() {
   }
 
   function removeWalker(uid, rec) {
+    rec.poolSight?.close();
     scene.remove(rec.root);
     if (rec.wind) {
       scene.remove(rec.wind.mesh);
@@ -4269,6 +4276,22 @@ function createSceneController() {
     corners.needsUpdate = true;
   }
 
+  function updateHeldWhite() {
+    if (!heldWhite) return;
+    const free = clubView?.ballInHand;
+    const seat = free?.holding && clubView.seats[free.seat];
+    const uid = seat && (seat.uid || (clubView.localDuel && clubView.seats.find(s=>s.uid)?.uid));
+    const holder = seat?.isAI ? poolOpponent : walkers.get(uid);
+    heldBy = holder ? uid : null;
+    heldWhite.visible = !!holder?.root.visible;
+    if (!heldWhite.visible) return;
+    // The other paw holds the cue. Attach the ball to this paw's current walk pose.
+    const arm = holder.arms[1];
+    arm.rotation.x = -1.16;
+    arm.rotation.z = .66;
+    arm.localToWorld(heldWhite.position.set(0,-.46,.14));
+  }
+
   function animateWalk(dt, time, now) {
     for (const rec of walkers.values()) {
       rec.root.visible = !classicView && (walkingView || !rec.isSelf);
@@ -4425,8 +4448,9 @@ function createSceneController() {
       // Walkers have no local input controller but see the same rolling and sinking balls.
       if(!poolController){
         const age=clubView.moving&&!clubView.paused?THREE.MathUtils.clamp((now-remoteCue.ageStamp)/1000,0,.035):0;
-        clubTable.update(clubView,true,dt,age);
+        clubTable.update(poolVisibleState(clubView),true,dt,age);
       }
+      railPreview.update(!poolController && clubView.ballInHand?.holding && now-remoteCue.ageStamp<1200 ? clubView.cuePreview : null);
       remotePaths.update(clubView,remoteCue.aim(now),now);
     }
     poolAiming=Boolean(poolPose?.aim||poolPose?.stroke);
@@ -4462,6 +4486,19 @@ function createSceneController() {
       }
     }
     animatePoolOpponent(dt,time,now,obscuresSelf,poolPose);
+    updateHeldWhite();
+    if (activeWalker && poolController) {
+      const targets = poolController.occlusionTargets();
+      // Keep the sightline clear through the follow-through after the guide disappears.
+      if (poolPose?.stroke && !targets.length) {
+        const {x,z,centerY,dx,dz} = poolPose.rig;
+        targets.push(new THREE.Vector3(x,centerY,z),new THREE.Vector3(x+dx*3,centerY,z+dz*3));
+      }
+      if (targets?.length) activeWalker.poolSight ??= createPoolSight(activeWalker.bodyPivot);
+      activeWalker.poolSight?.update(targets,camera,renderer);
+    } else if (activeWalker?.poolSight) {
+      activeWalker.poolSight.close(); activeWalker.poolSight = null;
+    }
     clubAnimals?.animateHits(seatHitEnds,now);
     if (fogActors) for (const actor of fogActors.records.values()) updateAvatarBlink(actor, now / 1000);
     for (const actor of clubAnimals?.visibleActors() ?? []) {
@@ -4623,6 +4660,9 @@ function createSceneController() {
       cameraUuid:camera.uuid,selfActorUuid:actor?.root.uuid??null,selfVisible:actor?.root.visible===true,
       selfHasCue:Boolean(actor?.cueRig),selfName:selfNickname(),
       remotePool:remoteCue?{
+        heldBy, sightActive:activeWalker?.poolSight?.active===true,
+        cueVisible:clubTable.ballVisible(0),
+        placementVisible:railPreview.root.visible || clubTable.root.getObjectByName('Pool cue placement guide')?.visible===true,
         aiming:clubTable.root.getObjectByName('Pool remote aiming guide')?.visible===true,
         trail:clubTable.root.getObjectByName('Pool remote shot trail')?.geometry.drawRange.count??0,
         players:[...walkers.values(),poolOpponent].filter(rec=>rec&&!rec.isSelf&&rec.cueRig?.presentation()?.aimed).map(rec=>{
@@ -5308,6 +5348,11 @@ function createSceneController() {
       if(!clubTable){
         clubTable=createPoolArt();scene.add(clubTable.root);
         remoteCue=createRemoteCue();remotePaths=createRemotePaths(clubTable.root);
+        railPreview=createCuePlacementGuide();railPreview.root.name='Pool spectator placement guide';
+        clubTable.root.add(railPreview.root);
+        heldWhite=new THREE.Mesh(new THREE.SphereGeometry(WORLD_R,24,16),
+          new THREE.MeshStandardMaterial({color:0xfffdf5,roughness:.22,emissive:0x33322f}));
+        heldWhite.visible=false;scene.add(heldWhite);
       }
       if(sameTableView&&view.balls){
         const now=performance.now();
@@ -5432,6 +5477,9 @@ function createSceneController() {
     poolAiming=false;
     removePoolOpponent();
     remotePaths?.close();remotePaths=remoteCue=null;
+    railPreview?.close();railPreview=null;
+    if(heldWhite){heldWhite.removeFromParent();disposeObjects(heldWhite);heldWhite=heldBy=null;}
+    if(activeWalker?.poolSight){activeWalker.poolSight.close();activeWalker.poolSight=null;}
     clubTable?.close();clubTable=null;clubAnimals?.close();clubAnimals=null;
     poolController=null;seatedClubUids.clear();
     if(mahjongSeatPrompt)mahjongSeatPrompt.sprite.visible=false;

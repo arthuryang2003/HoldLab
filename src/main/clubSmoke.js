@@ -11,7 +11,7 @@ module.exports=async function clubSmoke({argv,js,until,verifyControls,shot,getRo
   const press=letter=>{for(const type of ['keyDown','keyUp'])wc.sendInputEvent({type,keyCode:letter});};
   const desk=()=>getRoom()?.social?.floors.get(1)?.table;
   const clickText=text=>js(`[...document.querySelectorAll('#world-panel-body button')].find(b=>b.textContent===${JSON.stringify(text)}).click();true`);
-  let walker,peer,openTerminal,launch,place,partner;
+  let walker,peer,openTerminal,launch,place,partner,peerPool;
   const locked=()=>js("document.pointerLockElement?.id==='scene3d-mount'");
   const move=async(code,done)=>{
     await key('keydown',code);
@@ -87,6 +87,7 @@ module.exports=async function clubSmoke({argv,js,until,verifyControls,shot,getRo
         const {once}=require('node:events');
         const WebSocket=require('ws');
         peer=new WebSocket(room.getInfo().localUrl);
+        peer.on('message',bytes=>{const msg=JSON.parse(bytes);if(msg.type==='pool_state')peerPool=msg;});
         await once(peer,'open');
         peer.send(JSON.stringify({type:'join',roomCode:room.roomCode,clientUid:'pool-smoke-peer',nickname:'试打搭档',walk:true}));
         await until(()=>[...walk.actors.values()].some(a=>a.clientUid==='pool-smoke-peer'),'second cue player did not join');
@@ -286,22 +287,86 @@ module.exports=async function clubSmoke({argv,js,until,verifyControls,shot,getRo
         await until(()=>!d.moving,'remote break did not settle');
         await until(async()=>{const v=await read();return v&&!v.players.length&&!v.aiming&&!v.trail;},'remote pose did not clear');
         await sameRoom();console.log('POOL_REMOTE_CUE_AND_TRAIL_OK');
-        // A weak stroke cannot reach the rack. Resolve it normally and place the
-        // white through the same keyboard handler used by the desktop player.
-        d.balls=require('../games/pool/table').rack();d.turn=d.seats.indexOf(id);d.ballInHand=null;
-        d.revision++;d.changed();await place(-1,3.05);
+        // A weak stroke awards a middle-table white. Start away from the table
+        // and drive actual Electron keyboard and pointer-lock input from here.
+        d.balls=require('../games/pool/table').rack();d.balls[0].x=0;d.turn=d.seats.indexOf(id);d.ballInHand=null;
+        d.revision++;d.changed();await place(0,5.45);
         action('shoot',.01);
-        await until(()=>d.canPlaceCue(walker.clientUid)&&js(`document.querySelector('#pool-stage').dataset.ballInHand==='available'`),'miss did not award ball in hand');
-        await interact();
-        await until(()=>d.ballInHand?.holding&&js(`document.querySelector('#pool-stage').dataset.ballInHand==='holding'`),'E failed to pick up white');
+        const flag=name=>js(`document.querySelector('#pool-stage').dataset[${JSON.stringify(name)}]`);
+        await until(async()=>d.canPlaceCue(walker.clientUid)&&await flag('ballInHand')==='available','miss did not award ball in hand');
+        await until(locked,'pointer lost before placing white');
+        const view=await js(`(()=>{window.poolNativeMoves=[];document.addEventListener('mousemove',e=>{
+          if(e.isTrusted){window.poolNativeMoves.push([e.movementX,e.movementY,e.screenX,e.screenY]);if(window.poolNativeMoves.length>8)window.poolNativeMoves.shift();}
+        },{capture:true});return {x:Math.round(innerWidth/2),y:Math.round(innerHeight/2),screenX,screenY};})()`);
+        let inputX=view.x,inputY=view.y;
+        const rawMouse=(movementX,movementY)=>{
+          inputX+=movementX;inputY+=movementY;
+          wc.sendInputEvent({type:'mouseMove',x:inputX,y:inputY,globalX:view.screenX+inputX,globalY:view.screenY+inputY,movementX,movementY});
+        };
+        const stepKey=(type,keyCode)=>wc.sendInputEvent({type,keyCode});
+        const nativeWalk=async(code,reached)=>{
+          stepKey('keyDown',code);
+          try{await until(reached,'native held walk failed: '+code);}finally{stepKey('keyUp',code);}
+          await wait(160);
+        };
+        const face=async(yaw)=>{
+          const delta=()=>Math.atan2(Math.sin(yaw-walker.yaw),Math.cos(yaw-walker.yaw));
+          for(let i=0;i<32&&Math.abs(delta())>.045;i++){
+            rawMouse(Math.round(Math.max(-180,Math.min(180,-delta()/.00175))),0);
+            await wait(110);
+          }
+          if(Math.abs(delta())>.045)throw Error('native mouse did not turn walker: '+JSON.stringify({want:yaw,got:walker.yaw,moves:await js('window.poolNativeMoves')}));
+        };
+        const walkingPresentation=()=>js(`(()=>{const p=HoldLab3D.getClubPresentation();return p.selfVisible&&Number(document.querySelector('#pool-stage').dataset.cameraFov)===60;})()`);
+        await face(Math.PI);
+        press('E');await wait(240);
+        if(d.ballInHand.holding||await flag('cuePickup')!=='far')throw Error('picked up white from a distance');
+        await nativeWalk('W',()=>walker.z<3.07);
+        await until(async()=>await flag('cuePickup')==='ready','walking up to the middle-table white did not enable pickup');
+        await face(0);
+        await until(async()=>await flag('cuePickup')==='turn','facing away should disable pickup');
+        press('E');await wait(240);
+        if(d.ballInHand.holding)throw Error('picked up white when looking away');
+        await face(Math.PI);
+        await until(async()=>await flag('cuePickup')==='ready'&&await walkingPresentation(),'not in the ordinary third-person walking view before pickup');
+        press('E');
+        await until(async()=>d.ballInHand?.holding&&peerPool?.ballInHand?.holding&&await flag('ballInHand')==='holding','E failed to pick up white and synchronize holding');
+        await until(async()=>await walkingPresentation()&&(await read())?.heldBy===walker.clientUid,'pickup hid the walker or failed to show the held ball');
         const valid=()=>js(`document.querySelector('#pool-stage').dataset.placement==='valid'`);
-        for(let i=0;i<16&&!await valid();i++){
-          await js(`document.dispatchEvent(new MouseEvent('mousemove',{movementX:0,movementY:20,bubbles:true}));true`);
-          await js('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))');
-        }
-        if(!await valid())throw Error('no valid placement '+JSON.stringify(await js(`({...document.querySelector('#pool-stage').dataset})`)));
-        await interact();
-        await until(()=>d.canShoot(walker.clientUid)&&!d.ballInHand,'E failed to place white');
+        for(let i=0;i<6&&!await valid();i++){rawMouse(0,8);await wait(110);}
+        await until(()=>d.cuePreview?.valid===true&&peerPool?.cuePreview,'the other player did not receive the aimed placement point');
+        const before={...d.cuePreview};
+        const originalX=walker.x;await nativeWalk('A',()=>walker.x<originalX-.32);
+        await until(()=>d.cuePreview?.valid===true&&d.cuePreview.x<before.x-.065,'walking did not move the placement point');
+        const beforeMouse=d.cuePreview.z;
+        rawMouse(0,10);
+        await until(()=>d.cuePreview?.valid===true&&d.cuePreview.z>beforeMouse+.08,'mouse look did not move the placement point');
+        await until(async()=>await walkingPresentation()&&await valid()&&peerPool?.cuePreview?.z>beforeMouse+.08,'walking view or remote preview lost');
+        press('E');
+        await until(()=>d.canShoot(walker.clientUid)&&!d.ballInHand&&peerPool?.ballInHand===null,'E failed to place white or synchronize the placed ball');
+        await until(async()=>await flag('ballInHand')==='none'&&await flag('canAim')==='true','normal aiming did not become available after placement');
+        await mouse('mousedown',0,1);
+        await until(async()=>await flag('aiming')==='true'&&(await read())?.sightActive,'normal aiming or sight handling did not restore');
+        await mouse('mouseup',0,0);
+        // Switch placement to the network peer and observe its model and ghost
+        // in the desktop renderer, not just the authoritative table snapshot.
+        const localFoul={action:'shoot',roundId:d.roundId,revision:d.revision,dx:1,dz:0,power:.01};
+        if(!d.act(walker.clientUid,localFoul))throw Error('could not set up mirrored placement');
+        await until(()=>d.canPlaceCue(id)&&peerPool?.canPlaceCue,'network holder was not awarded white');
+        Object.assign(partner,{x:d.balls[0].x*3.15,z:2.8,y:0,yaw:Math.PI,dx:0,dz:0,expires:0});
+        getRoom().social.world(1).send();
+        action('cue_pickup');
+        await until(async()=>{
+          const p=await read();return p?.heldBy===id&&p.cueVisible===false;
+        },'the other holder did not show a hand-held white with the table ball hidden');
+        const position={x:-.4,z:.25};
+        const sendPeerPlace=kind=>peer.send(JSON.stringify({type:'pool_action',floorId:1,action:kind,roundId:d.roundId,revision:d.revision,...position}));
+        sendPeerPlace('cue_preview');
+        await until(async()=>await flag('cuePreview')==='visible'&&(await read())?.placementVisible,'the other holder did not draw the preview');
+        sendPeerPlace('cue_place');
+        await until(async()=>{
+          const p=await read();return !d.ballInHand&&p?.heldBy==null&&p.cueVisible===true&&!p.placementVisible;
+        },'the other holder did not show white back on the table after placement');
         process.stdout.write('POOL_BALL_IN_HAND_OK\n');
       }
       if(argv.includes('--edges')&&choice==='solo'){
@@ -353,7 +418,12 @@ module.exports=async function clubSmoke({argv,js,until,verifyControls,shot,getRo
     if(pool)await openTerminal();else await js("document.getElementById('mj-desk').click();true");
     await verifyControls('#world-panel',true);
     if(pool)await clickText('结束比赛');else await js("document.getElementById('world-panel').close();document.getElementById('mj-end').click();true");
-    await js("document.getElementById('mj-confirm-apply').click();true");
+    if(pool){
+      // Use the desktop confirmation gesture: a synthetic DOM click cannot renew pointer lock.
+      const point=await js(`(()=>{const r=document.getElementById('mj-confirm-apply').getBoundingClientRect();
+        return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)};})()`);
+      for(const type of ['mouseDown','mouseUp'])wc.sendInputEvent({type,button:'left',clickCount:1,...point});
+    }else await js("document.getElementById('mj-confirm-apply').click();true");
     await until(()=>desk().phase==='waiting','end match failed');
     if(pool){
       if(!desk().seats.includes(walker.clientUid))throw Error('ending match dropped the cue');

@@ -226,6 +226,10 @@ class SocialFloors {
       Object.defineProperty(floor.walk.room,'sng',{get:()=>table.sng});
       floor.walk.room.canReturnToSeat=(uid,seat)=>!this.hasPoolCue(uid)&&table.d.canReturnToSeat(uid,seat);
       floor.walk.room.canMoveSeat=(uid,seat)=>!this.hasPoolCue(uid)&&table.d.canMoveSeat(uid,seat);
+      floor.walk.room.canPeekCards=ws=>{
+        const e=this.members.get(ws);
+        return e?.floor===floor.id&&!e.seated&&!e.ride&&!e.joining&&table.canPeekCards(e.player.clientUid);
+      };
       floor.walk.room._send=(ws,msg)=>{if(this.members.get(ws)?.floor===floor.id)this.send(ws,msg);};
     }
     floor.walk.room.config.maxSeats=descriptor.capacity;
@@ -268,6 +272,10 @@ class SocialFloors {
   allowsJoin(uid, token) {
     if(this.savedMembers.has(uid)&&this.room.saveProfiles?.get(uid)?.playerToken!==token)return false;
     const record=this.resume.get(uid); if(record?.expiry>Date.now()&&record.token!==token)return false;
+    // A dormant upper-floor profile must never confer private cards by UID alone.
+    const pokerSpectator=[...this.floors.values()].some(f=>
+      f.game==='poker'&&f.table?.walkProfiles.get(uid)?.pokerSpectator===true);
+    if(pokerSpectator&&(!token||this.room.walkProfiles.get(uid)?.playerToken!==token))return false;
     const entry=[...this.members.values()].find(e=>!this.isBasePoker(e.floor)&&e.player.clientUid===uid);
     return !entry || entry.player.playerToken===token;
   }
@@ -292,7 +300,9 @@ class SocialFloors {
     const playableFloor=this.floors.get(restored);
     const keepSeat=this.flatTable||reconnectSeat(playableFloor?.game)&&!!playableFloor.table;
     const retainOnlineSeat=keepSeat&&authenticated&&previous?.[1].seated;
-    if(previous)this.remove(previous[0],false,retainOnlineSeat);
+    const retainPokerSpectator=authenticated&&playableFloor?.game==='poker'&&
+      playableFloor.table?.walkProfiles.get(uid)?.pokerSpectator===true;
+    if(previous)this.remove(previous[0],false,retainOnlineSeat||retainPokerSpectator,authenticated);
     this.resume.delete(uid);
     const solo=this.practice&&this.startGame!=='pool'&&player.isHost;
     const floor=solo?this.startFloor:this.floors.has(restored)?restored:this.startFloor;
@@ -304,6 +314,7 @@ class SocialFloors {
       if(playableFloor.game==='fogbell')playableFloor.table.members.set(uid,player);
       playableFloor.table.setConnected(uid,true);
     }else if(solo){const f=this.floors.get(floor);entry.seated=f.table.enter(player,0)!==false;if(entry.seated)f.owner=uid;}
+    if(!entry.seated&&playableFloor?.game==='poker'&&floor===restored)playableFloor.table?.register(player);
     entry.joining=false;
     this.publishFloors();
     if(!this.isBasePoker(floor)){
@@ -360,10 +371,10 @@ class SocialFloors {
     }
     world?.send();
   }
-  remove(ws,remember=true,retainSeat=false) {
+  remove(ws,remember=true,retainSeat=false,replacing=false) {
     const entry=this.members.get(ws); if(!entry)return;
     this.members.delete(ws);
-    if(!remember){
+    if(!remember&&!replacing){
       // A standing tournament player can visit other floors without withdrawing.
       // Explicitly leaving the room must remove those dormant floor profiles too.
       const uid=entry.player.clientUid;
@@ -379,20 +390,21 @@ class SocialFloors {
     if(!this.isBasePoker(entry.floor)){
       const floor=this.floors.get(entry.floor),uid=entry.player.clientUid;
       const reserve=retainSeat||(remember&&(this.flatTable&&entry.seated||reconnectSeat(floor.game)&&floor.table.seats.includes(uid)));
+      const pokerSpectator=remember&&floor.game==='poker'&&floor.table?.walkProfiles.get(uid)?.pokerSpectator===true;
       if(remember&&entry.player.playerToken){
         const actor=floor.walk.actors.get(ws);
         const record={token:entry.player.playerToken,expiry:Date.now()+RESUME_MS,floor:entry.floor,instance:floor.instance,reserve,
-          seated:entry.seated,walk:actor?walkPoint(actor):null};
+          pokerSpectator,seated:entry.seated,walk:actor?walkPoint(actor):null};
         this.resume.set(uid,record);
         this.later(RESUME_MS,()=>{
           if(this.resume.get(uid)!==record)return;
           this.resume.delete(uid);
-          if(record.reserve)this.releaseSeat(floor,uid);
+          if(record.reserve||record.pokerSpectator)this.releaseSeat(floor,uid);
           this.publishFloors();
         });
       }
       floor.walkers.delete(ws);
-      if(!reserve)this.releaseSeat(floor,uid);
+      if(!reserve&&!pokerSpectator)this.releaseSeat(floor,uid);
       else if(!retainSeat&&reconnectSeat(floor.game))floor.table.setConnected(uid,false);
       else this.publishTable(floor.id);
       // Release a cue before sending the frame that removes its previous holder.
@@ -926,6 +938,11 @@ class SocialFloors {
           if(canManage&&(e.seated||this.flatTable||floor.game==='pool'))this.setPause(ws,floor,msg.action==='pause');
         }else if(e.seated&&(msg.action!=='start'||canManage)){
           if(msg.action==='start'&&this.missingSaved(floor)){this.waitingSaved(ws);return true;}
+          if(floor.game==='pool' && msg.action==='cue_pickup' &&
+              (this.cueHome(e)!==floor || !floor.table.canPickUpCueAt(floor.walk.actors.get(ws)))) {
+            this.publishOne(ws,e);
+            return true;
+          }
           if(!floor.table.act(e.player.clientUid,msg))this.publishOne(ws,e);
         }
       }

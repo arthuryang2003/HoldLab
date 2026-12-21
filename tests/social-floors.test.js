@@ -947,6 +947,27 @@ test('real WebSockets: SNG loser and standing champion get their floor state bef
     await client.barrier();
   }
   await assertWalking(loserSeat,finalMarks[loserSeat]);
+  assert.equal(Object.hasOwn(finals[loserSeat].view,'spectatorHoleCards'),false);
+  const loser=players[loserSeat],loserUid=ids[loserSeat];
+  const {playerToken}=await loser.next('welcome');
+  const serverSocket=[...room.social.members].find(([,entry])=>entry.player.clientUid===loserUid)[0];
+  const closed=once(serverSocket,'close');
+  loser.ws.terminate();
+  await closed;
+  const impersonator=await session(t,info,loserUid);
+  assert.equal((await impersonator.next('error')).code,'PLAYER_ID_IN_USE');
+  const resumed=await session(t,info,loserUid,{playerToken});
+  assert.equal((await resumed.next('welcome')).reconnected,true);
+  const rail=await resumed.next('state',m=>m.view.sng?.phase==='finished');
+  assert.equal(rail.view.viewerSeat,null);
+  assert.equal(floor.table.walkProfiles.get(loserUid)?.pokerSpectator,true);
+  assert.equal(rail.view.sng.rows.find(row=>row.isSelf).out,true);
+  const replaced=once(resumed.ws,'close');
+  const replacement=await session(t,info,loserUid,{playerToken});
+  assert.equal((await replacement.next('welcome')).reconnected,true);
+  assert.equal((await replacement.next('state',m=>m.view.sng?.phase==='finished')).view.sng.rows.find(row=>row.isSelf).out,true);
+  assert.equal(floor.table.walkProfiles.get(loserUid)?.pokerSpectator,true);
+  await replaced;
   const champion=players[championSeat],standFrom=champion.history.length;
   champion.send('stand_up',{floorId:1});
   await assertWalking(championSeat,standFrom);

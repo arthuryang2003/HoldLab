@@ -1,10 +1,13 @@
 'use strict';
 
 const {POOL_AI_UID,DIFFICULTIES,makePlanner,strokeSpeed}=require('./ai');
+const {CLUB_LAYOUT}=require('../../shared/protocol');
+const {cuePickupStatus,cuePlacementLegal,onPoolFelt,poolPlacementRules}=require('./placement.mjs');
 
 // Units are metres and seconds. Four substeps per 60 Hz frame keep even
 // a maximum-power break well below one ball diameter per step.
-const X=1.27, Z=.635, R=.028575, D=2*R, DT=1/240, POCKET=.061;
+const {width:X,depth:Z,radius:R,pocket:POCKET}=poolPlacementRules;
+const D=2*R,DT=1/240;
 const AIM_TTL_MS=1200;
 const AI_DELAY={think:420,pickup:220,place:380,aim:330,release:450};
 const poolConfig=value=>{
@@ -22,12 +25,7 @@ const ballId=n=>Number.isInteger(n)&&n>=0&&n<=15;
 const ballIds=ids=>Array.isArray(ids)&&ids.length<=16&&ids.every(ballId);
 const saveError=()=>new Error('桌球存档无效。');
 const waitingForSaved='请等待存档中的持杆玩家重新连接后再继续。';
-function validCuePosition(balls,x,z){
-  if(!Number.isFinite(x)||!Number.isFinite(z)||Math.abs(x)>X-R||Math.abs(z)>Z-R)return false;
-  const ax=Math.abs(x),az=Math.abs(z);
-  if(Math.hypot(Math.min(ax,X-ax),Z-az)<POCKET+R)return false;
-  return balls.every(b=>b.id===0||b.pocketed||Math.hypot(x-b.x,z-b.z)>=D);
-}
+const validCuePosition=(balls,x,z)=>cuePlacementLegal({x,z},balls);
 function rack(){
   const ball=(id,x,z)=>({id,x,z,vx:0,vz:0,pocketed:false});
   const balls=[ball(0,-.64,0)];
@@ -228,6 +226,11 @@ class PoolTable{
   }
   canShoot(id){return !this.ballInHand&&this.controlsTurn(id);}
   canPlaceCue(id){return this.ballInHand?.seat===this.turn&&this.controlsTurn(id);}
+  canPickUpCueAt(actor){
+    if(!actor)return false;
+    const scale=CLUB_LAYOUT.poolTable.scale;
+    return cuePickupStatus({x:actor.x/scale,y:actor.y??0,z:actor.z/scale,yaw:actor.yaw},this.balls[0])==='ready';
+  }
   moveCue(id,{action,x,z,cancel},computer=false){
     if(computer?(!this.aiCanAct()||this.ballInHand?.seat!==1):!this.canPlaceCue(id))return false;
     if(action==='cue_pickup'){
@@ -239,10 +242,11 @@ class PoolTable{
         const active=this.cuePreview!==null;
         this.cuePreview=null;return active;
       }
-      if(!validCuePosition(this.balls,x,z))return false;
       if(action==='cue_preview'){
-        this.cuePreview={x,z,expiresAt:Date.now()+AIM_TTL_MS};return true;
+        if(!onPoolFelt({x,z}))return false;
+        this.cuePreview={x,z,valid:validCuePosition(this.balls,x,z),expiresAt:Date.now()+AIM_TTL_MS};return true;
       }
+      if(!validCuePosition(this.balls,x,z))return false;
       Object.assign(this.balls[0],{x,z,vx:0,vz:0,pocketed:false});
       this.ballInHand=null;this.notice='白球已放置，可以击球';
     }
@@ -393,7 +397,7 @@ class PoolTable{
     return {type:'pool_state',phase:this.phase,config:{...this.config},paused:this.paused,roundId:this.roundId,revision:this.revision,
       seats,selfSeat,turn:this.turn,shots:this.shots,moving:this.moving,canShoot:this.canShoot(id),localDuel:this.localDuel,
       aim:aim?{uid:aim.uid,dx:aim.dx,dz:aim.dz,power:aim.power}:null,shot,groups:this.groups.slice(),winner:this.winner,
-      ballInHand:this.ballInHand?{...this.ballInHand}:null,canPlaceCue:this.canPlaceCue(id),cuePreview:cuePreview?{x:cuePreview.x,z:cuePreview.z}:null,
+      ballInHand:this.ballInHand?{...this.ballInHand}:null,canPlaceCue:this.canPlaceCue(id),cuePreview:cuePreview?{x:cuePreview.x,z:cuePreview.z,...(cuePreview.valid===false?{valid:false}:{})}:null,
       waitReason:this.canResume()?'':waitingForSaved,
       notice:!this.canResume()?waitingForSaved:this.ready?this.notice:(this.config.mode==='duel'?'等两位玩家取杆':'等玩家取杆'),foul:this.foul,potted:this.potted.slice(),
       balls:this.balls.map(b=>({...b}))};

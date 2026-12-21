@@ -19,6 +19,8 @@ if (userDataArg) {
   app.setPath('userData', path.join(app.getPath('appData'), `HoldLab-${name}`));
 }
 
+const TENCENT_CLOUD_URL = 'wss://43.142.18.248/';
+let smokeCloud = null;
 let mainWindow = null;
 let room = null;
 let roomOperation = Promise.resolve();
@@ -488,6 +490,12 @@ function runSmoke(win) {
     setTimeout(async () => {
       try {
         const js = source => wc.executeJavaScript(source);
+        if (!argv.includes('--smoke-cloud')) {
+          // Legacy local/EOS smoke scenarios must explicitly opt out of cloud.
+          await js(`for (const select of document.querySelectorAll('#create-room-mode,#join-room-mode')) {
+            select.value = 'friend'; select.dispatchEvent(new Event('change'));
+          }`);
+        }
         const until = async (fn, label) => {
           for (let i=0;i<100;i++) { if(await fn())return; await new Promise(r=>setTimeout(r,75)); }
           throw new Error(label);
@@ -606,6 +614,11 @@ function runSmoke(win) {
           await until(()=>room?._currentHost()?.ws?.readyState===1 && js(`document.getElementById('conn-ping').title.includes('平均')`),'EOS local host failed to join');
           process.stdout.write('EOS_HOST_READY_OK\n');
           await stopRoom();
+          return complete();
+        }
+        if(argv.includes('--smoke-cloud')){
+          if (!userDataArg) throw Error('cloud smoke requires isolated user data');
+          await require('./cloudSmoke')({...smokeCloud,js,until,join:argv.includes('--cloud-guest'),getRoom:()=>room});
           return complete();
         }
         if(argv.includes('--smoke-network')){
@@ -1443,6 +1456,7 @@ function runSmoke(win) {
             }
             byId('rank-toggle').click();
             if (!byId('rank-list').hidden) return { ok: false, detail: 'ranking collapse failed' };
+            byId('rank-toggle').click();
             byId('btn-pause-toggle').click();
             if (!await waitFor(() => byId('btn-pause-toggle').classList.contains('is-paused'))) {
               return { ok: false, detail: 'could not pause SNG' };
@@ -1459,12 +1473,20 @@ function runSmoke(win) {
             if (!await waitFor(() => !byId('btn-return-seat').hidden && !walking())) {
               return { ok: false, detail: 'SNG did not retain my seat' };
             }
+            if (!byId('floating-ranks').checkVisibility() || !byId('rank-list').children.length ||
+                byId('rank-list').querySelector('.ledger-cards,.playing-card') || /[♠♥♦♣]/.test(byId('rank-list').textContent)) {
+              return { ok: false, detail: 'SNG rail must show the seated leaderboard without cards' };
+            }
             byId('btn-return-seat').click();
-            stoodUp = await waitFor(() => !byId('btn-stand-up').hidden && byId('btn-return-seat').hidden);
+            stoodUp = await waitFor(() => !byId('btn-stand-up').hidden && byId('btn-return-seat').hidden && !document.querySelector('#rank-list .ledger-cards'));
           } else if (!classic) {
             document.querySelector('#btn-stand-up').click();
             document.querySelector('#stand-up-modal button[value="stand"]').click();
             stoodUp = await waitFor(walking);
+            if (!byId('floating-ranks').checkVisibility() || !byId('rank-list').checkVisibility() ||
+                byId('rank-list').querySelector('.ledger-cards,.playing-card') || !byId('rank-list').textContent.includes('1 / 2')) {
+              return { ok: false, detail: 'walking SNG rankings hidden or showing cards' };
+            }
             if (!seatActionsHidden()) return { ok: false, detail: 'seat controls visible after standing' };
             byId('btn-table-options').click();
             if(!byId('table-options').open||byId('end-game').hidden)return {ok:false,detail:'club poker end control missing'};
@@ -1530,6 +1552,7 @@ function createWindow() {
     show: !SMOKE || argv.some(a=>['--smoke-lift','--smoke-mahjong','--smoke-pool','--smoke-saves','--smoke-club-mahjong'].includes(a)),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
+      additionalArguments: [`--holdlab-cloud-url=${smokeCloud?.url ?? TENCENT_CLOUD_URL}`],
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true
@@ -1579,7 +1602,13 @@ function createWindow() {
 Menu.setApplicationMenu(null);
 registerIpc();
 
-app.whenReady().then(createWindow);
+app.whenReady().then(async () => {
+  if (SMOKE && userDataArg && argv.includes('--smoke-cloud')) {
+    const service = await require('../server/cloud').startCloud({ port: 0, roomCodeOnly: true });
+    smokeCloud = { service, url: `ws://127.0.0.1:${service.port}` };
+  }
+  createWindow();
+});
 
 app.on('window-all-closed', () => {
   quitting = true;

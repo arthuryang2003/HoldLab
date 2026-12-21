@@ -3,7 +3,7 @@
   const byId=id=>document.getElementById(id);
   const createEl=(tag,cls,text)=>{const el=document.createElement(tag);el.className=cls;el.textContent=text;return el;};
   function renderLedger(view,walking,game) {
-    byId('floating-ranks').hidden = !view || walking || game!=='poker';
+    byId('floating-ranks').hidden = !view || game !== 'poker' || (walking && !view.sng && !view.seats?.some(Boolean));
     byId('rank-grip').querySelector('strong').textContent=view?.sng?'比赛排名':'买入与盈亏';
     byId('floating-ranks').setAttribute('aria-label',view?.sng?'比赛排名':'买入与盈亏');
     byId('rank-list').classList.toggle('cash-ledger',!view?.sng);

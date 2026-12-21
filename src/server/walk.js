@@ -263,13 +263,8 @@ class WalkRoom {
 
   nearPeekSeat(ws) {
     const viewer = this.actors.get(ws);
-    if (this.pool || !viewer || viewer.airborne || viewer.y > 0) return null;
-    const spectator = this.room.spectators.get(ws);
-    if (spectator?.peekBlockedHandId != null && spectator.peekBlockedHandId === this.room.engine?.handId) return null;
-    // An older room snapshot may only have the original seat and current hand.
-    if (spectator?.peekBlockedHandId === undefined && this.room.sng?.state.phase === 'running' &&
-        this.room.engine?.seats[spectator?.lastSeatIndex]?.sittingOut &&
-        this.room.engine.seats[spectator.lastSeatIndex].inHand) return null;
+    if (this.pool || !viewer || viewer.airborne || viewer.y > 0 ||
+        this.room.canPeekCards?.(ws) === false) return null;
     let result = null;
     let closest = PEEK_RANGE;
     for (const [seatIndex, player] of this.room.players) {

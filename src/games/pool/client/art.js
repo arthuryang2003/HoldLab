@@ -152,5 +152,5 @@ export function createPoolArt(){
     });
     for(const r of resources)r.dispose();
   }
-  return {root,update,close,hideStools(){},ballPosition:id=>balls[id].m.position};
+  return {root,update,close,hideStools(){},ballPosition:id=>balls[id].m.position,ballVisible:id=>balls[id].m.visible};
 }

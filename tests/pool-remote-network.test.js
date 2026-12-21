@@ -41,11 +41,11 @@ async function connect(sockets, info, uid, auth = {}) {
   return { uid, messages, send, next, barrier };
 }
 
-function place(floor, client, x, z) {
+function place(floor, client, x, z, yaw) {
   const actor = [...floor.walk.actors.values()].find(p => p.clientUid === client.uid);
   assert.ok(actor, `${client.uid} has a walk actor`);
   // Skip walking time only: cue pickup and the terminal still use real room messages.
-  Object.assign(actor, { x, z, y: 0, dx: 0, dz: 0, expires: 0 });
+  Object.assign(actor, { x, z, y: 0, yaw: yaw ?? actor.yaw, dx: 0, dz: 0, expires: 0 });
 }
 
 async function takeCue(floor, client, slot) {
@@ -200,7 +200,8 @@ test('a foul grants the opponent sole placement authority and both clients recei
   const info=await room.start();
   const a=await connect(sockets,info,'player-a',{hostKey:info.hostKey,nickname:'甲'});
   const b=await connect(sockets,info,'player-b',{nickname:'乙'});
-  const clients=[a,b],floor=room.social.floors.get(1);
+  const observer=await connect(sockets,info,'observer');
+  const clients=[a,b,observer],floor=room.social.floors.get(1);
   await takeCue(floor,a,0);const waiting=await takeCue(floor,b,1);
   const spot=CLUB_LAYOUT.terminalMahjong;place(floor,a,spot.x,spot.z-1.1);
   const playing=expectStates(clients,msg=>msg.phase==='playing');act(a,waiting,'start');
@@ -218,19 +219,31 @@ test('a foul grants the opponent sole placement authority and both clients recei
   assert.deepEqual(bAward.ballInHand,aAward.ballInHand);
   assert.deepEqual([aAward.canPlaceCue,bAward.canPlaceCue,aAward.canShoot,bAward.canShoot],[false,true,false,false]);
   await assertRejected(a,clients,()=>act(a,aAward,'cue_pickup'),null,aAward);
+  await assertRejected(b,clients,()=>act(b,bAward,'cue_pickup'),null,bAward);
+  assert.equal(floor.table.ballInHand.holding,false,'cannot pick up from the cue rack');
+  const cueX=cue(bAward).x*CLUB_LAYOUT.poolTable.scale;
+  place(floor,b,cueX,-2.9,Math.PI);
+  await assertRejected(b,clients,()=>act(b,bAward,'cue_pickup'),null,bAward);
+  assert.equal(floor.table.ballInHand.holding,false,'cannot pick up looking away');
+  place(floor,b,cueX,-2.9,0);
   const picked=expectStates(clients,msg=>msg.ballInHand?.holding===true);
-  act(b,bAward,'cue_pickup');const [aPicked,bPicked]=await picked;
-  const preview=expectStates([a],msg=>msg.cuePreview?.x===-.2);
+  act(b,bAward,'cue_pickup');const [aPicked,bPicked,oPicked]=await picked;
+  assert.equal(oPicked.seats[oPicked.ballInHand.seat].uid,b.uid);assert.equal(oPicked.canPlaceCue,false);
+  const preview=expectStates([a,observer],msg=>msg.cuePreview?.x===-.2);
   act(b,bPicked,'cue_preview',{x:-.2,z:.3});
-  const [previewed]=await preview;
-  assert.deepEqual(previewed.cuePreview,{x:-.2,z:.3});assert.deepEqual(previewed.balls,aPicked.balls);
-  assert.equal(previewed.revision,bPicked.revision);
+  for(const previewed of await preview){
+    assert.deepEqual(previewed.cuePreview,{x:-.2,z:.3});assert.deepEqual(previewed.balls,aPicked.balls);
+    assert.equal(previewed.revision,bPicked.revision);
+  }
+  const collision=expectStates([a,observer],msg=>msg.cuePreview?.valid===false);
+  act(b,bPicked,'cue_preview',{x:.45,z:.12});
+  for(const frame of await collision)assert.deepEqual(frame.cuePreview,{x:.45,z:.12,valid:false});
   await assertRejected(a,clients,()=>act(a,aPicked,'cue_place',{x:-.4,z:.24}),null,aPicked);
   await assertRejected(b,clients,()=>act(b,bPicked,'cue_place',{x:.45,z:.12}),null,bPicked);
   const placed=expectStates(clients,msg=>msg.ballInHand===null&&msg.revision>bPicked.revision);
-  act(b,bPicked,'cue_place',{x:0,z:.24});const [aPlaced,bPlaced]=await placed;
+  act(b,bPicked,'cue_place',{x:0,z:.24});const [aPlaced,bPlaced,oPlaced]=await placed;
   assert.deepEqual(aPlaced.balls,bPlaced.balls);
-  for(const frame of [aPlaced,bPlaced]){
+  for(const frame of [aPlaced,bPlaced,oPlaced]){
     assert.equal(frame.cuePreview,null);assert.deepEqual(cue(frame),{id:0,x:0,z:.24,vx:0,vz:0,pocketed:false});
   }
   assert.deepEqual([aPlaced.canShoot,bPlaced.canShoot],[false,true]);
