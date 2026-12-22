@@ -7,7 +7,9 @@ const { publicSaveSummary } = require('../server/roomSave');
 
 const slots = Object.freeze([1, 2, 3]);
 const MAX_PLAIN = 16 * 1024 * 1024;
-const MAX_ENCRYPTED = MAX_PLAIN + 256 * 1024;
+const MAX_CLOUD_PLAIN = 24 * 1024 * 1024;
+const STORAGE_OVERHEAD = 256 * 1024;
+const MAX_ENCRYPTED = MAX_CLOUD_PLAIN + STORAGE_OVERHEAD;
 const mutations = new Map();
 const messages = {
   SAVE_SLOT:'请选择存档位 1、2 或 3。',
@@ -28,23 +30,42 @@ function cleanString(value, max) {
     value.trim() === value && !/[\u0000-\u001f\u007f-\u009f]/u.test(value);
 }
 function validateOwner(uid) { if (!cleanString(uid, 128)) throw failure('SAVE_OWNER'); }
+function validSealed(value) {
+  // Check canonical base64 without allocating a second copy of the archive.
+  if (typeof value !== 'string' || !value.length || value.length > MAX_CLOUD_PLAIN || value.length % 4) return false;
+  const pad = value.endsWith('==') ? 2 : value.endsWith('=') ? 1 : 0;
+  const body = pad ? value.slice(0, -pad) : value;
+  if (/[^A-Za-z0-9+/]/u.test(body)) return false;
+  const last = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'.indexOf(body.at(-1));
+  return !pad || (last & (pad === 2 ? 15 : 3)) === 0;
+}
 function validateData(data) {
   const owner = data?.owner;
   if (!isObject(data) || data.version !== 1 || !Number.isSafeInteger(data.savedAt) || data.savedAt <= 0 ||
-    !isObject(owner) || !cleanString(owner.clientUid, 128) || !cleanString(owner.nickname, 16) ||
-    !cleanString(owner.avatar, 64) || !cleanString(owner.playerToken, 256) ||
-    !isObject(data.snapshot) || !isObject(data.club)) {
-    throw failure('SAVE_BROKEN');
+    !isObject(owner) || !cleanString(owner.clientUid, 128)) throw failure('SAVE_BROKEN');
+  let summary;
+  try { summary = publicSaveSummary(data.summary); } catch { throw failure('SAVE_BROKEN'); }
+  if (data.cloud === true) {
+    if (!validSealed(data.sealed) || Object.hasOwn(data, 'snapshot') || Object.hasOwn(data, 'club')) throw failure('SAVE_BROKEN');
+    return { version:1, cloud:true, owner:{clientUid:owner.clientUid}, savedAt:data.savedAt, summary, sealed:data.sealed };
   }
-  try { publicSaveSummary(data.summary); } catch { throw failure('SAVE_BROKEN'); }
+  if (!cleanString(owner.nickname, 16) || !cleanString(owner.avatar, 64) || !cleanString(owner.playerToken, 256) ||
+    !isObject(data.snapshot) || !isObject(data.club)) throw failure('SAVE_BROKEN');
   return data;
 }
 function metadata(slot, data) {
-  return { slot, empty:false, savedAt:data.savedAt, summary:publicSaveSummary(data.summary) };
+  return { slot, empty:false, savedAt:data.savedAt, summary:publicSaveSummary(data.summary), ...(data.cloud === true ? {cloud:true} : {}) };
 }
+function plainLimit(data) { return data?.cloud === true ? MAX_CLOUD_PLAIN : MAX_PLAIN; }
 function parse(text) {
-  if (typeof text !== 'string' || Buffer.byteLength(text) > MAX_PLAIN) throw failure('SAVE_BROKEN');
-  try { return JSON.parse(text); } catch { throw failure('SAVE_BROKEN'); }
+  if (typeof text !== 'string') throw failure('SAVE_BROKEN');
+  const bytes = Buffer.byteLength(text);
+  if (bytes > MAX_CLOUD_PLAIN) throw failure('SAVE_BROKEN');
+  try {
+    const data = JSON.parse(text);
+    if (bytes > plainLimit(data)) throw failure('SAVE_BROKEN');
+    return data;
+  } catch { throw failure('SAVE_BROKEN'); }
 }
 function io(error) { return messages[error?.code] ? error : failure('SAVE_IO'); }
 
@@ -90,10 +111,10 @@ function createSaveStore(dir, safeStorage) {
       throw io(error);
     }
   }
-  async function encrypt(plain) {
+  async function encrypt(plain, maxBytes) {
     try {
       const result = asyncCrypto ? await safeStorage.encryptStringAsync(plain) : safeStorage.encryptString(plain);
-      if (!Buffer.isBuffer(result) || !result.length || result.length > MAX_ENCRYPTED || result.equals(Buffer.from(plain))) {
+      if (!Buffer.isBuffer(result) || !result.length || result.length > maxBytes || result.equals(Buffer.from(plain))) {
         throw failure('SAVE_UNAVAILABLE');
       }
       return result;
@@ -136,23 +157,23 @@ function createSaveStore(dir, safeStorage) {
       // Even an unsupported version of a readable file must not be replaced
       // by a different room identity.
       if (cleanString(data?.owner?.clientUid,128) && data.owner.clientUid !== ownerUid) return { foreign:true };
-      validateData(data);
-      return { data };
+      if (bytes.length > plainLimit(data) + STORAGE_OVERHEAD) return { broken:true };
+      return { data:validateData(data) };
     } catch { return { broken:true }; }
   }
-  async function entries(ownerUid) {
+  async function entries(ownerUid, ownedOnly) {
     if (!(await ensureDir(false))) return slots.map(slot=>({ slot, empty:true }));
     return Promise.all(slots.map(async slot=>{
       const found=await inspect(slot,ownerUid);
       if(found.data)return metadata(slot,found.data);
-      if(found.empty)return {slot,empty:true};
+      if(found.empty || ownedOnly)return {slot,empty:true};
       return {slot,empty:false,broken:true};
     }));
   }
-  async function list(ownerUid) {
+  async function list(ownerUid, { ownedOnly=false } = {}) {
     validateOwner(ownerUid);
     await encryptionReady();
-    return entries(ownerUid);
+    return entries(ownerUid, ownedOnly);
   }
   async function read(slot, ownerUid) {
     validateSlot(slot);validateOwner(ownerUid);
@@ -166,20 +187,21 @@ function createSaveStore(dir, safeStorage) {
     validateSlot(slot);
     return mutate(mutationKey, () => writeUnlocked(slot, data, options));
   }
-  async function writeUnlocked(slot, data, { overwrite=false } = {}) {
-    validateSlot(slot);validateData(data);
+  async function writeUnlocked(slot, data, { overwrite=false, ownedOnly=false } = {}) {
+    validateSlot(slot);
+    const validated=validateData(data);
     let plain;
-    try { plain=JSON.stringify(data); } catch { throw failure('SAVE_BROKEN'); }
+    try { plain=JSON.stringify(validated); } catch { throw failure('SAVE_BROKEN'); }
     if (typeof plain!=='string')throw failure('SAVE_BROKEN');
-    if (Buffer.byteLength(plain) > MAX_PLAIN) throw failure('SAVE_TOO_LARGE');
+    if (Buffer.byteLength(plain) > plainLimit(validated)) throw failure('SAVE_TOO_LARGE');
     const snapshot=validateData(parse(plain));
-    if(snapshot.owner.clientUid!==data.owner.clientUid)throw failure('SAVE_OWNER');
+    if(snapshot.owner.clientUid!==validated.owner.clientUid)throw failure('SAVE_OWNER');
     await encryptionReady();
     try { await ensureDir(true); } catch(error){throw io(error);}
     const found=await inspect(slot,snapshot.owner.clientUid);
-    if(found.foreign)throw failure('SAVE_OWNER');
+    if(found.foreign || ownedOnly && found.broken)throw failure('SAVE_OWNER');
     if(!found.empty&&overwrite!==true)throw failure('SAVE_EXISTS');
-    const bytes=await encrypt(plain);
+    const bytes=await encrypt(plain, plainLimit(snapshot) + STORAGE_OVERHEAD);
     const target=slotPath(slot);
     const temp=path.join(root,`.slot-${slot}-${randomUUID()}.tmp`);
     let staged=false;
@@ -195,14 +217,14 @@ function createSaveStore(dir, safeStorage) {
         }
       }else{
         const current=await inspect(slot,snapshot.owner.clientUid);
-        if(current.foreign)throw failure('SAVE_OWNER');
+        if(current.foreign || ownedOnly && current.broken)throw failure('SAVE_OWNER');
         await fs.rename(temp,target);staged=false;
       }
       return metadata(slot,snapshot);
     } catch(error){ throw io(error); }
     finally { if(staged)await fs.rm(temp,{force:true}).catch(()=>{}); }
   }
-  async function remove(slot, ownerUid) {
+  async function remove(slot, ownerUid, { ownedOnly=false } = {}) {
     validateSlot(slot);validateOwner(ownerUid);
     return mutate(mutationKey, async () => {
       await encryptionReady();
@@ -214,8 +236,8 @@ function createSaveStore(dir, safeStorage) {
         // or directory is never interpreted as a disposable checkpoint.
         if (!initial.isFile() || initial.isSymbolicLink()) throw failure('SAVE_IO');
         const found = await inspect(slot, ownerUid);
-        if (found.foreign) throw failure('SAVE_OWNER');
-        if (found.empty) return entries(ownerUid);
+        if (found.foreign || ownedOnly && found.broken) throw failure('SAVE_OWNER');
+        if (found.empty) return entries(ownerUid, ownedOnly);
         const current = await fs.lstat(file);
         if (!current.isFile() || current.isSymbolicLink()) throw failure('SAVE_IO');
         const same = ['dev','ino','size','mtimeMs','ctimeMs'].every(key => initial[key] === current[key]);
@@ -224,9 +246,9 @@ function createSaveStore(dir, safeStorage) {
       } catch (error) {
         if (error?.code !== 'ENOENT') throw io(error);
       }
-      return entries(ownerUid);
+      return entries(ownerUid, ownedOnly);
     });
   }
   return { list,write,read,remove };
 }
-module.exports={ createSaveStore };
+module.exports={ createSaveStore, MAX_CLOUD_PLAIN };

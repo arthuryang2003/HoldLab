@@ -1,6 +1,7 @@
 'use strict';
 
 const { CLUB_LAYOUT, MAX_SEATS, clubGame } = require('../shared/protocol');
+const { validatePoker } = require('./roomSave');
 
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const uid = value => typeof value === 'string' && value.length > 0 && value.length <= 20;
@@ -29,6 +30,15 @@ function validateClubSave(club, service, profiles, floorLimit) {
     if ((base && f.game !== 'poker') || (base || empty ? f.table !== null : !object(f.table)) ||
         (empty ? f.capacity !== 0 : f.capacity < 2)) throw new Error('存档的楼层与牌桌不匹配。');
     if (i === 0 && service.startGame !== 'empty' && f.game !== service.startGame) throw new Error('存档的入口牌桌不匹配。');
+    if (f.game === 'poker' && !base) {
+      const { engine, sng, pendingDeskSettings, settlementTimes } = f.table;
+      validatePoker({ config: engine?.config, engine, sng, pendingDeskSettings, settlementTimes });
+      if (service.room.cloud) {
+        engine.config.allowCoach = false;
+        if (pendingDeskSettings) pendingDeskSettings.allowCoach = false;
+      }
+    }
+    if (service.room.cloud && f.table?.practice === true) throw new Error('云端不能恢复本机练习桌存档。');
     floors.set(f.id,f);instances.add(f.instance);
   }
   if(explicitCabins){

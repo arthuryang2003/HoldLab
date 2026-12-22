@@ -10,6 +10,7 @@ services:
       HOLDLAB_PORT: '8787'
       HOLDLAB_ROOM_CODE_ONLY: ${HOLDLAB_ROOM_CODE_ONLY:-0}
       HOLDLAB_ACCESS_KEY: ${HOLDLAB_ACCESS_KEY:-}
+      HOLDLAB_SAVE_KEY: ${HOLDLAB_SAVE_KEY:-}
     healthcheck:
       test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:8787/healthz').then(r => { if (!r.ok) process.exitCode = 1 }).catch(() => { process.exitCode = 1 })"]
       interval: 30s

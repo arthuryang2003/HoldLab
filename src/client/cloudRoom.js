@@ -18,9 +18,9 @@
     return /^[a-z0-9]{6}$/i.test(value) ? value.toUpperCase() : '';
   }
 
-  function hello({ cloud, roomCode }) {
+  function hello({ cloud, roomCode }, clientUid) {
     return roomCode
-      ? { type: 'cloud_join', roomCode }
+      ? { type: 'cloud_join', roomCode, clientUid }
       : { type: 'cloud_create', options: cloud.createOptions };
   }
 

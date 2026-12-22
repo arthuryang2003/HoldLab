@@ -13,7 +13,7 @@
 		}
 	}
 
-	@holdlab path / /healthz
+	@holdlab path / /healthz /save /restore
 	handle @holdlab {
 		reverse_proxy holdlab:8787
 	}

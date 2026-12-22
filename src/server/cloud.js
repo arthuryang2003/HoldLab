@@ -4,6 +4,7 @@ const http = require('node:http');
 const { once } = require('node:events');
 const { WebSocketServer, WebSocket } = require('ws');
 const { RoomServer } = require('./roomServer');
+const { archiveHandler } = require('./cloudArchive');
 const { generateRoomCode } = require('./network');
 const protocol = require('../shared/protocol');
 
@@ -22,12 +23,14 @@ function settings(o = {}) {
   };
 }
 
-async function startCloud({ host = '127.0.0.1', port = 8787, accessKey, roomCodeOnly = false, maxRooms = 32 } = {}) {
+async function startCloud({ host = '127.0.0.1', port = 8787, accessKey, saveKey, roomCodeOnly = false, maxRooms = 32 } = {}) {
   if (roomCodeOnly !== true && (typeof accessKey !== 'string' || accessKey.trim().length < 16)) {
     throw new Error('HOLDLAB_ACCESS_KEY must contain at least 16 characters');
   }
   const rooms = new Map();
+  const archive = archiveHandler({ key: saveKey, rooms, restore, authorized: body => roomCodeOnly === true || body.accessKey === accessKey });
   const server = http.createServer((req, res) => {
+    if (req.method === 'POST' && (req.url === '/save' || req.url === '/restore')) return void archive(req, res);
     if (req.method === 'GET' && req.url === '/healthz') return res.end('ok\n');
     res.writeHead(404).end();
   });
@@ -44,7 +47,21 @@ async function startCloud({ host = '127.0.0.1', port = 8787, accessKey, roomCode
     let roomCode;
     do { roomCode = generateRoomCode(); } while (rooms.has(roomCode));
     const room = new RoomServer({ ...settings(options), roomCode, onRoomEmpty: remove });
-    rooms.set(roomCode, room);
+    return register(room);
+  }
+  async function restore(data, source) {
+    if (closing || rooms.size >= maxRooms) return null;
+    let roomCode = data.snapshot?.roomCode;
+    while (typeof roomCode !== 'string' || !/^[A-Z0-9]{6}$/.test(roomCode) || rooms.has(roomCode)) roomCode = generateRoomCode();
+    const room = RoomServer.fromSave(data, { cloud: true, roomCode, offlineLeaveMs: 60000, onRoomEmpty: remove });
+    room.archiveSource = source;
+    await register(room);
+    const { playerToken, nickname, avatar } = data.owner;
+    return { roomId: room.roomId, roomCode, playerToken, nickname, avatar,
+      walkEnabled: room.walkEnabled, flatTable: !!room.social.flatTable };
+  }
+  async function register(room) {
+    rooms.set(room.roomCode, room);
     try {
       await room.startEmbedded();
       room.creationTimeout = setTimeout(() => {
@@ -75,7 +92,8 @@ async function startCloud({ host = '127.0.0.1', port = 8787, accessKey, roomCode
         const creating = msg.type === 'cloud_create';
         if (!creating && msg.type !== 'cloud_join') return reject(ws, '云端请求无效');
         const room = creating ? await create(msg.options) : rooms.get(String(msg.roomCode).trim().toUpperCase());
-        if (!room || room.roomClosing || (!creating && !room.hostHasConnected)) {
+        const restoringOwner = room?.archiveSource && room._currentHost()?.clientUid === msg.clientUid;
+        if (!room || room.roomClosing || (!creating && !room.hostHasConnected && !restoringOwner)) {
           return reject(ws, creating ? '服务器房间已满' : '房间不存在或已关闭');
         }
         if (closing || ws.readyState !== WebSocket.OPEN) return;
@@ -86,7 +104,8 @@ async function startCloud({ host = '127.0.0.1', port = 8787, accessKey, roomCode
         }, 15000);
         ws.once('close', () => clearTimeout(joinDeadline));
         ws.send(JSON.stringify({ type: 'cloud_ready', roomCode: room.roomCode, roomId: room.roomId,
-          walkEnabled: room.walkEnabled, ...(creating ? { hostKey: room.hostKey } : {}) }));
+          walkEnabled: room.walkEnabled, ...(creating ? { hostKey: room.hostKey } : {}),
+          ...(room.saveCredentials?.byUid.has(msg.clientUid) ? room.archiveSource : {}) }));
       } catch {
         reject(ws, '云端请求或房间设置无效');
       }
@@ -124,6 +143,7 @@ module.exports = { startCloud };
 if (require.main === module) {
   startCloud({ host: process.env.HOLDLAB_HOST, port: Number(process.env.HOLDLAB_PORT || 8787),
     roomCodeOnly: process.env.HOLDLAB_ROOM_CODE_ONLY === '1',
+    saveKey: process.env.HOLDLAB_SAVE_KEY ? Buffer.from(process.env.HOLDLAB_SAVE_KEY, 'hex') : undefined,
     accessKey: process.env.HOLDLAB_ACCESS_KEY }).then(service => {
     console.log(`HoldLab cloud listening on port ${service.port}`);
     for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => service.stop());

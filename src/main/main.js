@@ -194,9 +194,17 @@ function isClientMainFrame(event) {
 
 function checkSaveRequest(event, request, operation) {
   if (!isClientMainFrame(event)) throw Error('无效的存档窗口');
-  if(!request||!/^HL-[A-Z0-9]{6}$/.test(request.ownerUid)||typeof request.ownerUid!=='string'||
+  if(!request||typeof request.ownerUid!=='string'||!/^HL-[A-Z0-9]{6}$/.test(request.ownerUid)||request.ownerUid.length!==9||
     (operation!=='list'&&![1,2,3].includes(request.slot))||
-    (operation==='write'&&typeof request.overwrite!=='boolean'))throw Error('无效的存档请求');
+    (operation==='write'&&typeof request.overwrite!=='boolean')||
+    (request.cloud!==undefined&&typeof request.cloud!=='boolean')||
+    (request.targetCloud!==undefined&&typeof request.targetCloud!=='boolean'))throw Error('无效的存档请求');
+  if(request.cloud===true){
+    if(operation==='read')throw Error('请返回大厅后恢复存档');
+    if(quitting)throw Error('程序正在退出');
+    return;
+  }
+  if(operation==='read'&&request.targetCloud===true&&(request.roomId!=null||quitting))throw Error('请返回大厅后恢复存档');
   // Leaving a walking room defers its shutdown. Don't replace a live room,
   // but allow the lobby to reopen a slot once the last connection has left.
   if(!room||(request.roomId==null&&!room.pendingHandoff&&!room.social.members.size&&!room._onlineHumans().length)){
@@ -263,11 +271,31 @@ function registerIpc() {
     return isClientMainFrame(event) ? token : null;
   });
   const saves=require('./saveStore').createSaveStore(app.getPath('userData'),safeStorage);
+  const { createCloudSaves, cloudSaveScope } = require('./cloudSaves');
+  const cloudSaves = createCloudSaves(cloudGatewayAddress);
   for(const action of ['list','write','read','delete']){
     ipcMain.handle('holdlab:room-save-'+action,(event,request)=>queueRoomOperation(async()=>{
       const validate=()=>checkSaveRequest(event,request,action);
       validate();
       const {ownerUid,slot}=request;
+      if(request.cloud===true){
+        const scope=cloudSaveScope(request);
+        if(action!=='write'){
+          // These are local-only operations. Match the device's remembered
+          // room identity without asking the gateway to create another save.
+          const token=await resume.recall({address:cloudGatewayAddress(),roomId:scope.roomId,clientUid:ownerUid});
+          validate();
+          if(token!==scope.playerToken)throw Error('无法验证本机的云房身份，请重新进入房间后重试');
+        }
+        const options={ownedOnly:true,overwrite:request.overwrite};
+        if(action==='list')return saves.list(ownerUid,options);
+        if(action==='delete')return saves.remove(slot,ownerUid,options);
+        // Only the gateway can authorize an online host and export its room.
+        const data=await cloudSaves.save(scope);
+        validate();
+        await saves.write(slot,data,options);
+        return saves.list(ownerUid,options);
+      }
       if(action==='list')return saves.list(ownerUid);
       if(action==='delete')return saves.remove(slot,ownerUid);
       if(action==='write'){
@@ -276,6 +304,12 @@ function registerIpc() {
       }
       const data=await saves.read(slot,ownerUid);
       validate();
+      if(request.targetCloud===true){
+        const info=await cloudSaves.restore(ownerUid,data);
+        validate();
+        return info;
+      }
+      if(data.cloud===true)throw Error('此存档只能恢复到云端房间');
       return loadSavedRoom(data,validate);
     }));
   }
@@ -1624,7 +1658,7 @@ registerIpc();
 
 app.whenReady().then(async () => {
   if (SMOKE && userDataArg && argv.includes('--smoke-cloud')) {
-    const service = await require('../server/cloud').startCloud({ port: 0, roomCodeOnly: true });
+    const service = await require('../server/cloud').startCloud({ port: 0, roomCodeOnly: true, saveKey: require('node:crypto').randomBytes(32) });
     smokeCloud = { service, url: `ws://127.0.0.1:${service.port}` };
   }
   createWindow();

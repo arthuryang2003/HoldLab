@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src ws: wss:; img-src 'self' blob: data:; frame-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'">
-  <title>HoldLab v0.60.8</title>
+  <title>HoldLab v0.60.9</title>
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="gameSettings.css">
   <link rel="stylesheet" href="../games/mahjong/client/mahjong.css">
@@ -32,9 +32,9 @@
       <div class="lobby-identity">
         <span id="lobby-client-uid" title="系统自动分配，用于断线恢复进度；昵称可随时自由修改" aria-describedby="lobby-client-uid-hint">玩家 ID：—</span>
         <span id="lobby-client-uid-hint" hidden>系统自动分配，用于断线恢复进度；昵称可随时自由修改</span>
-        <span id="app-version-pill">v0.60.8</span>
+        <span id="app-version-pill">v0.60.9</span>
         <button type="button" class="btn small ghost" data-game-settings aria-haspopup="dialog">游戏设置</button>
-        <button type="button" class="btn small ghost" id="lobby-saves" data-open-lobby-saves aria-haspopup="dialog">房间存档</button>
+        <button type="button" class="btn small ghost" id="lobby-saves" data-open-lobby-saves aria-haspopup="dialog" aria-controls="room-settings">房间存档</button>
         <button type="button" class="btn small ghost" id="btn-check-update" aria-haspopup="dialog" aria-controls="update-modal">检查更新</button>
       </div>
     </header>
@@ -185,7 +185,7 @@
                   <input id="create-p2p-peers" placeholder="tcp://节点:11010，多个用逗号分隔" spellcheck="false">
                 </label>
               </details>
-              <button type="button" id="create-local-restore" class="btn ghost lobby-restore" hidden data-open-lobby-saves aria-haspopup="dialog">读取房间存档<small>恢复整个房间，包括全部楼层与牌局</small></button>
+              <button type="button" id="create-local-restore" class="btn ghost lobby-restore" hidden data-open-lobby-saves aria-haspopup="dialog" aria-controls="room-settings">读取房间存档<small>恢复整个房间，包括全部楼层与牌局</small></button>
             </div>
           </details>
         </div>
@@ -471,7 +471,13 @@
       </div>
     <section id="room-saves" aria-labelledby="save-heading" hidden>
       <h3 id="save-heading">房间存档</h3>
-      <p class="hint">每个槽位保存整个房间的所有楼层、玩家位置和对局进度。存档在本机加密保存，恢复后先暂停，好友可用原设备回座。</p>
+      <p class="hint" id="save-hint">存档在本机加密保存，恢复后先暂停，好友可用原设备回座。</p>
+      <label id="save-target-field" hidden>恢复到
+        <select id="save-target" aria-describedby="save-hint">
+          <option value="cloud">云端房间</option>
+          <option value="local">本机房间</option>
+        </select>
+      </label>
       <div id="save-slots"></div>
       <div id="save-confirm" hidden>
         <p id="save-question"></p>

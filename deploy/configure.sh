@@ -27,7 +27,7 @@ key=$(openssl rand -hex 32)
 tmp=$(mktemp .env.XXXXXXXX)
 trap 'rm -f -- "$tmp"' EXIT
 trap 'exit 1' HUP INT TERM
-printf 'HOLDLAB_DOMAIN=%s\nHOLDLAB_ACCESS_KEY=%s\n' "$domain" "$key" > "$tmp"
+printf 'HOLDLAB_DOMAIN=%s\nHOLDLAB_ACCESS_KEY=%s\nHOLDLAB_SAVE_KEY=%s\n' "$domain" "$key" "$(openssl rand -hex 32)" > "$tmp"
 # This is atomic and fails instead of overwriting an existing configuration.
 ln -T -- "$tmp" .env
 printf '%s\n' 'Configuration saved to .env (keep the access key private).'

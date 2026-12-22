@@ -1912,12 +1912,21 @@
   let roomFloorSelection=null, renderedFloors='';
   const roomSettings=$('room-settings');
   const roomSaves=window.createRoomSaves(lobby=>{
-    if(lobby)return {ownerUid:clientUid};
-    if(state.conn?.cloud||!state.roomInfo||!state.welcome||!isWsOpen()||!(clubSnapshot?.isHost??amRoomHost()))return null;
+    if(lobby)return {ownerUid:clientUid,targetCloud:cloudSelected('create')};
+    if(!state.welcome||!isWsOpen()||!(clubSnapshot?.isHost??amRoomHost()))return null;
+    if(state.conn?.cloud)return {cloud:true,ownerUid:state.welcome.clientUid,roomId:state.welcome.roomId,
+      roomCode:state.welcome.roomCode,playerToken:state.welcome.playerToken};
+    if(!state.roomInfo)return null;
     return {ownerUid:state.welcome.clientUid,roomId:state.welcome.roomId,
       playerToken:state.welcome.playerToken,hostKey:state.roomInfo.hostKey};
   },info=>{
     returnToLobby();
+    if(info.cloud){
+      state.isHost=true;
+      setJoinStatus('正在恢复云端房间…',true,true);
+      connectWs({...info,wsUrl:cloudRoom.normalizeAddress(info.wsUrl)});
+      return;
+    }
     state.roomInfo=info;state.isHost=true;state.dealerAvatar=info.dealerAvatar||DEALER_LIST[0].id;
     connectWs({wsUrl:info.localUrl,roomCode:info.roomCode,hostKey:info.hostKey,playerToken:info.playerToken,
       nickname:info.nickname,avatar:info.avatar,walkEnabled:info.walkEnabled,practiceMahjong:info.practiceMahjong,
@@ -4915,7 +4924,7 @@
 
     ws.addEventListener('open', () => {
       if (state.ws !== ws) return;
-      if (cloud) sendCloudBootstrap(cloudRoom.hello(conn));
+      if (cloud) sendCloudBootstrap(cloudRoom.hello(conn, clientUid));
       else {
         sendJoin();
         startPing();
@@ -4947,9 +4956,21 @@
           if (!cloudReady.hostKey) {
             state.conn.playerToken ||= cloudPlayerTokens.get(cloudTokenKey(conn.wsUrl, cloudReady.roomId));
             if (!state.conn.playerToken && window.holdlab?.recallCloudPlayer) {
-              // Never look up by the six-character code: it can be reused by a new room.
-              const key = { address: conn.wsUrl, roomId: cloudReady.roomId, clientUid };
-              window.holdlab.recallCloudPlayer(key).catch(() => null).then(token => {
+              // A restored room has a fresh instance ID. Only the gateway can name
+              // earlier cloud instances from an authenticated, sealed checkpoint.
+              const lookup = async () => {
+                const sources = Array.isArray(msg.resumeFrom) ? msg.resumeFrom.slice(0,32).filter(id =>
+                  typeof id === 'string' && /^room-[a-f0-9]{12}$/.test(id)) : [];
+                for (const roomId of [cloudReady.roomId, ...sources]) {
+                  if (state.ws !== ws || !awaitingWelcome) return null;
+                  const token = cloudPlayerTokens.get(cloudTokenKey(conn.wsUrl, roomId)) ||
+                    await window.holdlab.recallCloudPlayer({ address: conn.wsUrl, roomId, clientUid });
+                  if (token) return token;
+                }
+                const localCode = cloudRoom.normalizeRoomCode(msg.localSourceCode);
+                return localCode ? readStoredValue(tokenStorageKey(localCode)) : null;
+              };
+              lookup().catch(() => null).then(token => {
                 if (state.ws !== ws || !awaitingWelcome || ws.readyState !== WebSocket.OPEN) return;
                 if (token) state.conn.playerToken = token;
                 sendJoin();

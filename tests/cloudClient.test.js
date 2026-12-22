@@ -153,7 +153,7 @@ test('joining cloud uses the current configured URL and just a room code, never 
   const socket = h.sockets.at(-1);
   assert.equal(socket.address, 'wss://poker.example.com');
   socket.open();
-  assert.deepEqual(socket.frames, [{ type: 'cloud_join', roomCode: 'AB12CD' }]);
+  assert.deepEqual(socket.frames, [{ type: 'cloud_join', roomCode: 'AB12CD', clientUid: 'HL-CLOUD1' }]);
   socket.message(ready);
   assert.equal(h.currentRoomCode(), 'AB12CD');
   assert.deepEqual([...h.disk], [['holdlab_cloud_address_v1', 'wss://old.example.com']]);
@@ -180,7 +180,7 @@ test('cloud create sends hello first, then ordinary join on the same socket, the
 test('drop after raise confirmation reuses the existing seat token and never resends the action', async () => {
   const h = renderer();
   const socket = join(h);
-  assert.deepEqual(socket.frames, [{ type: 'cloud_join', roomCode: 'AB12CD' }]);
+  assert.deepEqual(socket.frames, [{ type: 'cloud_join', roomCode: 'AB12CD', clientUid: 'HL-CLOUD1' }]);
   socket.message({ ...ready, hostKey: 'not-for-a-guest' });
   assert.ok(!('hostKey' in socket.frames.at(-1)));
   socket.message(welcome);
@@ -194,7 +194,7 @@ test('drop after raise confirmation reuses the existing seat token and never res
   reconnect.fn();
   const next = h.sockets.at(-1);
   next.open();
-  assert.deepEqual(next.frames, [{ type: 'cloud_join', roomCode: 'AB12CD' }]);
+  assert.deepEqual(next.frames, [{ type: 'cloud_join', roomCode: 'AB12CD', clientUid: 'HL-CLOUD1' }]);
   next.message(ready);
   assert.equal(next.frames.at(-1).playerToken, 'seat-token');
   next.message({ ...welcome, reconnected: true });
@@ -293,4 +293,19 @@ test('cloud: a delayed credential lookup cannot join a cancelled or replacement 
   assert.deepEqual(old.frames.map(f => f.type), ['cloud_join']);
   assert.deepEqual(next.frames.map(f => f.type), ['cloud_join']);
   assert.equal(h.state.conn.playerToken, undefined);
+});
+
+test('restored room finds an original friend by authenticated cloud lineage or the imported local room code', async () => {
+  for (const imported of [true, false]) {
+    const h = renderer();
+    const source = 'room-aaaaaaaaaaaa';
+    h.disk.set('AB12CD', 'unrelated-local-token');
+    h.disk.set('OLD456', 'original-local-token');
+    h.window.holdlab.recallCloudPlayer = async ({ roomId }) => roomId === source ? 'source-token' : null;
+    const socket = join(h);
+    socket.message({ ...ready, ...(imported ? { localSourceCode: 'OLD456' } : { resumeFrom: [source] }) });
+    await new Promise(setImmediate);
+    assert.equal(socket.frames[1].playerToken, imported ? 'original-local-token' : 'source-token');
+    assert.ok(!socket.frames[0].playerToken);
+  }
 });

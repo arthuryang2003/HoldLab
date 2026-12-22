@@ -194,8 +194,8 @@ module.exports=async function saveSmoke({argv,js,until,verifyControls,shot,getRo
       disk.summary.playerCount===1&&games==='poker,shanghai','slot 1 did not save the two real tables');
     await js(`document.getElementById('room-settings').close();true`);
     await leaveVia('#btn-leave');
-    await until(()=>visible('#form-create .lobby-more > summary'),'create card no longer displays its advanced options');
-    if(!await js(`document.querySelector('#form-create .lobby-more').open`))await click('#form-create .lobby-more > summary');
+    await until(()=>visible('#create-network-settings > summary'),'create card no longer displays network settings');
+    if(!await js(`document.getElementById('create-network-settings').open`))await click('#create-network-settings > summary');
     await until(()=>visible('#form-create [data-open-lobby-saves]'),'create card does not offer whole-room restore');
     await click('#form-create [data-open-lobby-saves]');
     const readSummary=()=>js(`document.querySelector(${JSON.stringify(wholeLoad)})?.parentElement?.textContent||''`);

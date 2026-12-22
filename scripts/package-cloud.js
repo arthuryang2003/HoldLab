@@ -41,7 +41,7 @@ const runtimeLock = {
 // Explicit runtime allowlist: never copy the workspace, client folders, vendor
 // files, local configuration or anything from a prior desktop/server build.
 const sources = [
-  'src/server/cloud.js', 'src/server/lanDiscovery.js', 'src/server/network.js',
+  'src/server/cloud.js', 'src/server/cloudArchive.js', 'src/server/lanDiscovery.js', 'src/server/network.js',
   'src/server/roomSave.js', 'src/server/roomServer.js', 'src/server/socialFloors.js',
   'src/server/socialSave.js', 'src/server/voicePacket.js', 'src/server/walk.js',
   'src/shared/protocol.js', 'src/games/registry.js', 'src/games/server.js',

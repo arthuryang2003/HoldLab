@@ -56,8 +56,8 @@ class RoomServer {
     this._startPromise = null;
     this.social = new SocialFloors(this, opts.mahjongDelayMs);
     const snapshot = opts.snapshot;
-    this.enableP2p = Boolean(opts.enableP2p ?? snapshot?.enableP2p);
-    this.p2pPeers = opts.p2pPeers ?? snapshot?.p2pPeers ?? '';
+    this.enableP2p = !this.cloud && Boolean(opts.enableP2p ?? snapshot?.enableP2p);
+    this.p2pPeers = this.cloud ? '' : opts.p2pPeers ?? snapshot?.p2pPeers ?? '';
     this.hostRng = typeof opts.hostRng === 'function' ? opts.hostRng : Math.random;
     this.onRoomEmpty = typeof opts.onRoomEmpty === 'function' ? opts.onRoomEmpty : null;
     this.pendingHandoff = null;
@@ -187,18 +187,33 @@ class RoomServer {
     if (!snapshot) this._seatAiPlayers();
   }
 
-  /** Instantiate a local disk checkpoint without listening, dealing, or running clocks. */
+  /** Instantiate a v1 checkpoint without listening, dealing, or running clocks. */
   static fromSave(data, options = {}) {
-    const { owner, snapshot, club, credentials } = decodeSave(data);
+    const cloud = options.cloud === true;
+    const { owner, snapshot, club, credentials } = decodeSave(data, { cloud });
     const { host, port, disableLanDiscovery, enableP2p, p2pPeers, onRoomEmpty, mahjongDelayMs, liftTimes } = options;
     delete snapshot.roomId;
     snapshot.nextHandAllowedAt = null;
+    if (cloud) {
+      if (typeof options.roomCode !== 'string' || !/^[A-Z0-9]{6}$/.test(options.roomCode)) {
+        throw new Error('恢复云端存档需要新分配的六位房间号');
+      }
+      if (snapshot.practiceGame || snapshot.clubPractice || club.practice || club.clubPractice) {
+        throw new Error('云端不能恢复本机练习存档');
+      }
+      snapshot.roomCode = options.roomCode;
+      snapshot.autoStart = false;
+      snapshot.config.allowCoach = snapshot.engine.config.allowCoach = false;
+    }
     const { phase } = snapshot.engine;
     snapshot.paused ||= phase !== PHASES.WAITING && snapshot.sng?.phase !== 'finished';
     let room;
     try {
-      room = new RoomServer({ host, port, disableLanDiscovery, enableP2p, p2pPeers, onRoomEmpty, mahjongDelayMs, liftTimes,
-        snapshot, aiCount: snapshot.clubPracticeAiCount ?? undefined, turnTimeLimitMs: snapshot.turnTimeLimitMs,
+      const runtimeOptions = cloud
+        ? { cloud, disableLanDiscovery: true, offlineLeaveMs: options.offlineLeaveMs ?? 60_000, onRoomEmpty }
+        : { host, port, disableLanDiscovery, enableP2p, p2pPeers, onRoomEmpty, mahjongDelayMs, liftTimes };
+      room = new RoomServer({ ...runtimeOptions,
+        snapshot, aiCount: cloud ? undefined : snapshot.clubPracticeAiCount ?? undefined, turnTimeLimitMs: snapshot.turnTimeLimitMs,
         allInRunoutDelayMs: snapshot.allInRunoutDelayMs,
         steppedAllInRunout: snapshot.steppedAllInRunout });
       room.saveCredentials = credentials;
@@ -331,6 +346,7 @@ class RoomServer {
     for (const player of this._remainingHumans()) {
       if (!player.ws) this._scheduleOfflineLeave(player);
     }
+    if (this.cloud && this.saveCredentials) this._scheduleRestoredRoomEmpty();
   }
 
   _listen(port) {
@@ -389,12 +405,30 @@ class RoomServer {
 
   exportSave(ownerUid) {
     if (this.cloud) throw new Error('云端房间不能下载服务端存档');
+    return this._exportCheckpoint(this._checkpointOwner(ownerUid));
+  }
+
+  // Server-side gateway only; this object contains the deck and reconnect credentials.
+  exportCloudCheckpoint(ownerUid, playerToken) {
+    if (!this.cloud || !this.embedded) throw new Error('只有云端房间可以创建云端存档');
+    const owner = this._checkpointOwner(ownerUid);
+    if (typeof playerToken !== 'string' || owner.playerToken !== playerToken) {
+      throw new Error('只有已连接并持有原有凭据的房主可以保存房间');
+    }
+    return this._exportCheckpoint(owner);
+  }
+
+  _checkpointOwner(ownerUid) {
     const owner = this._currentHost();
     if (!owner || owner.clientUid !== ownerUid || owner.ws?.readyState !== WebSocket.OPEN ||
         this._memberOf(owner.ws) !== owner || this.social.members.get(owner.ws)?.player !== owner) {
       throw new Error('只有已连接的房主可以保存房间');
     }
     if (this.pendingHandoff || this.roomClosing || this._stopped) throw new Error('房间正在迁移或关闭，暂时无法保存');
+    return owner;
+  }
+
+  _exportCheckpoint(owner) {
     const savedAt = Date.now();
     const club = this.social.exportSave();
     const snapshot = this._snapshot(savedAt);
@@ -406,7 +440,8 @@ class RoomServer {
       ...profile, seatIndex: null, avatar: sanitizeAvatar(profile.avatar)
     }));
     const recoverable = new Set([...snapshot.players, ...snapshot.walkProfiles].map(player => player.clientUid));
-    snapshot.departedPlayers = snapshot.departedPlayers.filter(([uid]) => recoverable.has(uid));
+    snapshot.departedPlayers = snapshot.departedPlayers.filter(([uid, player]) => recoverable.has(uid) ||
+      (this.cloud && typeof player.playerToken === 'string'));
     snapshot.clubPracticeAiCount = Number.isInteger(this.opts.aiCount) ? this.aiCount : null;
     snapshot.turnTimeLimitMs = this.turnTimeLimitMs;
     snapshot.allInRunoutDelayMs = this.allInRunoutDelayMs;
@@ -428,6 +463,7 @@ class RoomServer {
   }
 
   exportSnapshot() {
+    if (this.cloud) throw new Error('云端房间不能导出迁移快照');
     this._scheduleHandOverCooldown();
     return this._snapshot(Date.now());
   }
@@ -1192,13 +1228,14 @@ class RoomServer {
     if (seat === null || seat === undefined) {
       if (!spectator || this._stopped || this.roomClosing) return;
       if (spectator.ws === ws) spectator.ws = null;
-      if ((this.cloud || spectator.walk || this.sng) && !this._hasRoomHumans()) {
+      if (this.cloud && this.saveCredentials) this._scheduleRestoredRoomEmpty();
+      if ((this.cloud || spectator.walk || this.sng) && !this._hasRoomHumans() && !this.walkEmptyTimer) {
         clearTimeout(this.walkEmptyTimer);
         this.walkEmptyTimer = setTimeout(() => {
           if (!this._hasRoomHumans()) this._triggerRoomEmpty();
         }, this.offlineLeaveMs || 15_000);
         this.walkEmptyTimer.unref?.();
-      } else if (!this._hasRoomHumans()) {
+      } else if (!this._hasRoomHumans() && !this.walkEmptyTimer) {
         this._triggerRoomEmpty();
         return;
       }
@@ -1213,12 +1250,24 @@ class RoomServer {
     if (this._stopped || this.roomClosing) return;
     try { this.engine.setPlayerConnected(seat, false); } catch (_) { /* ignore */ }
     if (!p.leftTable) this._scheduleOfflineLeave(p);
-    if (!this._hasRoomHumans()) {
+    if (this.cloud && this.saveCredentials) this._scheduleRestoredRoomEmpty();
+    if (!this._hasRoomHumans() && !this.walkEmptyTimer) {
       this._triggerRoomEmpty();
       return;
     }
     if (!this.pendingHandoff) this._replaceOfflineHost();
     this._broadcast();
+  }
+
+  _scheduleRestoredRoomEmpty() {
+    if (this._stopped || this.roomClosing || this.walkEmptyTimer || this._onlineHumans().length > 0) return;
+    // Saved seats are held until authenticated members return; do not let
+    // those reservations keep an entirely empty restored cloud room alive.
+    this.walkEmptyTimer = setTimeout(() => {
+      this.walkEmptyTimer = null;
+      if (this._onlineHumans().length === 0) this._triggerRoomEmpty();
+    }, this.offlineLeaveMs || 60_000);
+    this.walkEmptyTimer.unref?.();
   }
 
   _remainingHumans() {
@@ -1391,6 +1440,7 @@ class RoomServer {
         this._clearHandoff();
         this._beginHandoff(this._promoteHost(this._onlineHumans()));
       }
+      if (this.cloud && this.saveCredentials) this._scheduleRestoredRoomEmpty();
       this._broadcast();
       return;
     }
@@ -1432,6 +1482,7 @@ class RoomServer {
       this._triggerRoomEmpty();
       return;
     }
+    if (this.cloud && this.saveCredentials) this._scheduleRestoredRoomEmpty();
     const nextHost = handoffHost ? this._promoteHost(this._onlineHumans()) : null;
     this._syncSng();
     if (nextHost) this._beginHandoff(nextHost);
@@ -1497,6 +1548,11 @@ class RoomServer {
         // Preserve seat resizing while ensuring neither base nor upper floor
         // desk settings can re-enable coaching on a cloud room.
         msg.allowCoach = false;
+      }
+      if (this.cloud && msg.type === CLIENT_MSG.ACTION && msg.actionId != null &&
+          (typeof msg.actionId !== 'string' || msg.actionId.length > 16_384)) {
+        this._sendError(ws, ERROR_CODES.BAD_MESSAGE, '动作编号无效');
+        return;
       }
       if (msg.type === CLIENT_MSG.SEND_GIFT || msg.type === CLIENT_MSG.PEEK_CARDS) {
         const entry = this.social.members.get(ws);
@@ -1673,6 +1729,10 @@ class RoomServer {
 
   _bind(ws, player, reconnected, msg = {}) {
     this._clearOfflineTimer(player.seatIndex);
+    if (this.cloud) {
+      clearTimeout(this.walkEmptyTimer);
+      this.walkEmptyTimer = null;
+    }
     if (this.pendingHandoff) msg = {};
     if (this.walkModeLocked) player.walk = this.walkEnabled;
     else if (msg.walk === true) player.walk = true;
@@ -1736,6 +1796,13 @@ class RoomServer {
     const clientUid = sanitizeClientUid(msg.clientUid) || sanitizeClientUid(msg.playerId);
     const suppliedToken = typeof msg.playerToken === 'string' ? msg.playerToken : null;
     if (this.saveCredentials) {
+      if (this.cloud && !this.hostHasConnected) {
+        const savedHost = this._currentHost();
+        if (!savedHost || savedHost.clientUid !== clientUid || savedHost.playerToken !== suppliedToken) {
+          this._sendError(ws, ERROR_CODES.PLAYER_ID_IN_USE, '请等待房主使用原有连接凭据恢复房间');
+          return;
+        }
+      }
       const { byUid, byToken, byAlias } = this.saveCredentials;
       const claimedUid = byAlias.get(clientUid) ?? clientUid;
       const expected = byUid.get(claimedUid);
